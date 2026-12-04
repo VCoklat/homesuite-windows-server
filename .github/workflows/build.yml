@@ -58,6 +58,7 @@ jobs:
       - name: Build Office (newoffice)
         working-directory: office-src
         run: |
+          git apply --whitespace=nowarn ../patches/office/homesuite.patch
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm -r run prepare
           pnpm run build
@@ -235,13 +236,15 @@ jobs:
             return $code
           }
           foreach ($u in "https://localhost:9401/", "https://localhost:9401/sw.js", "https://localhost:9401/manifest.json", "https://localhost:9401/public/hs/chat-192.png",
-                         "https://localhost:9402/", "https://localhost:9402/manifest.json",
+                         "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js") {
             $code = Get-Https $u
             Write-Host "GET $u -> $code"
             if ($code -ne "200") { Write-Host "::error::$u answered $code"; $ok = $false }
           }
+          $m = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9402/manifest.json | ConvertFrom-Json
+          if (-not $m.file_handlers) { Write-Host "::error::office manifest has no file_handlers"; $ok = $false } else { Write-Host "office opens: $(($m.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }) -join ' ')" }
           $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9401/index.html | Select-String -Pattern "Content-Encoding"
           Write-Host "chat index.html: $enc"
           # chat: the homeserver through the chat port, sign up with the token, the bridge bot

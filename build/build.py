@@ -141,6 +141,128 @@ def part_chat(out, v, args, record):
     record["cinny"] = v["CINNY"] + " + HomeSuite WhatsApp-style patch"
 
 
+OFFICE_EXTS = {
+    "word": ("docx", "doc", "docm", "dotx", "dotm", "dot", "odt", "ott", "fodt", "rtf", "txt", "htm", "html", "mht", "epub", "fb2"),
+    "cell": ("xlsx", "xls", "xlsm", "xlsb", "xltx", "xltm", "xlt", "ods", "ots", "fods", "csv"),
+    "slide": ("pptx", "ppt", "pptm", "ppsx", "ppsm", "pps", "potx", "potm", "pot", "odp", "otp", "fodp"),
+    "pdf": ("pdf", "xps", "oxps", "djvu"),
+}
+# file_handlers wants MIME type -> extensions; Windows registers the extensions
+OFFICE_TYPES = {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx", ".docm", ".dotx", ".dotm"],
+    "application/msword": [".doc", ".dot"],
+    "application/vnd.oasis.opendocument.text": [".odt", ".ott", ".fodt"],
+    "application/rtf": [".rtf"],
+    "application/epub+zip": [".epub"],
+    "application/x-fictionbook+xml": [".fb2"],
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx", ".xlsm", ".xlsb", ".xltx", ".xltm"],
+    "application/vnd.ms-excel": [".xls", ".xlt"],
+    "application/vnd.oasis.opendocument.spreadsheet": [".ods", ".ots", ".fods"],
+    "text/csv": [".csv"],
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm"],
+    "application/vnd.ms-powerpoint": [".ppt", ".pps", ".pot"],
+    "application/vnd.oasis.opendocument.presentation": [".odp", ".otp", ".fodp"],
+    "application/pdf": [".pdf"],
+    "application/vnd.ms-xpsdocument": [".xps", ".oxps"],
+    "image/vnd.djvu": [".djvu"],
+}
+assert sorted(e for v in OFFICE_TYPES.values() for e in v) == sorted("." + e for v in OFFICE_EXTS.values() for e in v if e not in ("txt", "htm", "html", "mht"))
+
+# Fonts kept offline: what blank documents use (PowerPoint's theme names DengXian, served by Noto Sans SC) and
+# the faces standing in for the usual Office fonts. Any other font still loads, and is kept, once a document uses it.
+OFFICE_PACK_FAMILIES = ("Arial", "Times New Roman", "Courier New", "Calibri", "Carlito", "Caladea", "Georgia", "Verdana",
+                        "Trebuchet MS", "Comic Sans MS", "Impact", "Open Sans", "Noto Sans", "OpenSymbol", "Noto Sans SC")
+EDITOR_LANGS = ("en", "id")
+
+
+def trim_office(dest):
+    """Leave out what HomeSuite never loads: Internet Explorer builds, the Visio viewer, the phone and embed apps
+    (phones get the desktop editor), 40+ editor languages, the desktop app's PNG twins of the font sprites."""
+    gone = 0
+
+    def rm(p):
+        nonlocal gone
+        if os.path.isdir(p):
+            for b, _, fs in os.walk(p):
+                gone += sum(os.path.getsize(os.path.join(b, f)) for f in fs)
+            shutil.rmtree(p)
+        elif os.path.isfile(p):
+            gone += os.path.getsize(p)
+            os.remove(p)
+
+    for rel in ("sdkjs/visio", "web-apps/apps/visioeditor", "web-apps/vendor/monaco/monaco-for-ie",
+                "sdkjs/pdf/src/engine/drawingfile_native.js", "embed-demo.html", "llms.txt", "es", "fr", "it",
+                "es.html", "fr.html", "it.html"):
+        rm(os.path.join(dest, *rel.split("/")))
+    for base, dirs, files in os.walk(dest, topdown=True):
+        rel = os.path.relpath(base, dest).replace("\\", "/")
+        for d in list(dirs):
+            if d == "ie" or (rel.startswith("web-apps/apps/") and rel.count("/") == 2 and d in ("mobile", "embed")):
+                rm(os.path.join(base, d))
+                dirs.remove(d)
+        for f in files:
+            p = os.path.join(base, f)
+            if rel.endswith("/locale") and f.endswith(".json") and f[:-5] not in EDITOR_LANGS:
+                rm(p)
+            elif rel == "sdkjs/common/Images" and f.endswith(".png") and os.path.exists(p + ".bin"):
+                rm(p)
+    print(f"  office: left out {gone // (1024 * 1024)} MB that HomeSuite never loads", flush=True)
+
+
+def write_office_pack(dest):
+    """offline-pack.json: what the service worker fetches in the background so every editor opens offline."""
+    files = ["/", "/home", "/editor", "/history", "/manifest.json"]
+    # the pages' own bundles, followed import by import; the opt-in AI panel (6 MB, online only) stays out
+    adir = os.path.join(dest, "assets")
+    ref = re.compile(r"([A-Za-z0-9_.-]+\.[A-Za-z0-9_-]{8}\.(?:js|css|woff2))")
+    shell, todo = set(), []
+    for page in ("index.html", "home.html", "editor.html", "history.html"):
+        if os.path.exists(os.path.join(dest, page)):
+            todo += ref.findall(open(os.path.join(dest, page), encoding="utf-8").read())
+    while todo:
+        a = todo.pop()
+        if a in shell or a.startswith("agent-plugin") or not os.path.isfile(os.path.join(adir, a)):
+            continue
+        shell.add(a)
+        if a.endswith((".js", ".css")):
+            todo += ref.findall(open(os.path.join(adir, a), encoding="utf-8", errors="replace").read())
+    for base, _, fs in os.walk(dest):
+        rel = os.path.relpath(base, dest).replace("\\", "/")
+        top = rel.split("/")[0]
+        for f in fs:
+            path = "/" + (f if rel == "." else rel + "/" + f)
+            if f.endswith((".gz", ".map", ".md", ".txt")) or f == ".precompressed":
+                continue
+            if rel == ".":
+                if f.endswith((".js", ".json")) and f not in ("sw.js", "document_editor_service_worker.js", "offline-pack.json"):
+                    files.append(path)
+                continue
+            if top == "assets" and f not in shell:
+                continue
+            if top in ("assets", "img", "libs", "hs"):
+                files.append(path)
+            elif top in ("sdkjs", "web-apps"):
+                # the macro editor, help and the biggest-screen theme previews load only when asked for
+                if "/monaco/" in path or "/help/" in path or f == "cmap.bin" or re.search(r"@(3\.5|4|4\.5|5)x\.", f):
+                    continue
+                files.append(path)
+    catalog = open(os.path.join(dest, "sdkjs", "common", "AllFonts.js"), encoding="utf-8-sig").read()
+    names = json.loads(re.search(r'__fonts_files"\] = (\[.*?\]);', catalog, re.S).group(1))
+    found = set()
+    for fam, nums in re.findall(r'\["([^"]+)",([-0-9,]+)\]', re.search(r'__fonts_infos"\] = \[(.*?)\];', catalog, re.S).group(1)):
+        if fam in OFFICE_PACK_FAMILIES:
+            found.add(fam)
+            nums = [int(x) for x in nums.split(",")]
+            files += ["/fonts/" + names[nums[i]] for i in (0, 2, 4, 6) if i < len(nums) and nums[i] >= 0]
+    if found != set(OFFICE_PACK_FAMILIES):
+        sys.exit(f"font catalog changed, not found: {sorted(set(OFFICE_PACK_FAMILIES) - found)}")
+    size = sum(os.path.getsize(os.path.join(dest, *p.strip("/").split("/"))) for p in files
+               if os.path.isfile(os.path.join(dest, *p.strip("/").split("/"))))
+    with open(os.path.join(dest, "offline-pack.json"), "w", encoding="utf-8") as o:
+        json.dump({"files": sorted(set(files))}, o, separators=(",", ":"))
+    print(f"  office: offline pack of {len(files)} files, {size // (1024 * 1024)} MB", flush=True)
+
+
 def part_office(out, v, args, record):
     dest = os.path.join(out, "apps", "office")
     copytree(args.office_dist, dest, skip=lambda r: r in ("_headers", "_redirects", "sitemap.xml", "robots.txt"))
@@ -159,13 +281,18 @@ def part_office(out, v, args, record):
                 open(p, "w", encoding="utf-8").write(s2)
                 changed += 1
     print(f"  office: cleaned {changed} pages", flush=True)
+    trim_office(dest)
+    write_office_pack(dest)
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))
-    m.update(name="HomeSuite Office", short_name="Office", id="/", start_url="/", scope="/",
+    m.update(name="HomeSuite Office", short_name="Office", id="/", start_url="/home", scope="/",
              theme_color="#2b6cd8", icons=[
                  {"src": "/hs/office-192.png", "sizes": "192x192", "type": "image/png"},
                  {"src": "/hs/office-512.png", "sizes": "512x512", "type": "image/png"},
-                 {"src": "/hs/office-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}])
+                 {"src": "/hs/office-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+             # installed on a PC, the app can be picked as the default for these files ("Open with")
+             file_handlers=[{"action": "/editor?open=launch", "accept": OFFICE_TYPES}],
+             launch_handler={"client_mode": "focus-existing"})
     json.dump(m, open(mpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     record["newoffice"] = v["NEWOFFICE"]
 

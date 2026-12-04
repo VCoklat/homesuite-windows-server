@@ -40,8 +40,20 @@ tersimpan di data\chat di PC Anda sendiri.
 
 OFFICE DAN PDF
 Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim
-ke server. Setelah dibuka sekali, keduanya tetap jalan tanpa internet dan tanpa server.
-Editor PDF cukup besar (sekitar 120 MB); unduhan pertama di HP butuh waktu, berikutnya dari cache.
+ke server. Setelah halaman Office dibuka sekali, semua editornya (Word, Excel, PowerPoint, PDF)
+diunduh di latar belakang (sekitar 160 MB, lewat jaringan rumah jauh lebih kecil karena dikompres),
+lalu jalan tanpa internet dan tanpa server, termasuk dokumen baru dan file dari perangkat.
+Editor PDF (aplikasi PDF terpisah) sekitar 120 MB; unduhan pertama di HP butuh waktu.
+
+Office sebagai aplikasi default (PC Windows, Chrome atau Edge):
+  1. Buka Office (https://<IP-PC>:9402), klik ikon Instal di ujung kanan kolom alamat.
+  2. Klik kanan sebuah file .docx > Buka dengan > Pilih aplikasi lain > HomeSuite Office,
+     centang "Selalu gunakan aplikasi ini". Ulangi untuk .xlsx, .pptx, dan format lain bila mau.
+  Format yang didaftarkan: docx doc docm dotx dotm dot odt ott fodt rtf epub fb2, xlsx xls xlsm xlsb
+  xltx xltm xlt ods ots fods csv, pptx ppt pptm ppsx ppsm pps potx potm pot odp otp fodp,
+  pdf xps oxps djvu. File yang dibuka dengan cara ini disimpan kembali ke file aslinya (Ctrl+S),
+  selama formatnya sama. Di Android dan iPhone, browser belum mendukung "buka dengan" untuk
+  aplikasi web; buka file lewat tombol Buka di dalam aplikasi Office.
 
 CARI
 Mesin pencari degoog menggabungkan hasil dari beberapa mesin pencari tanpa pelacakan.

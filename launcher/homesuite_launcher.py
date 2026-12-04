@@ -592,6 +592,9 @@ http://:{ports['portal']} {{
 	header @hashed Cache-Control "public, max-age=31536000, immutable"
 	@fonts path /fonts/*
 	header @fonts Content-Type font/ttf
+	# the spell checker bypasses the service worker, so the browser's own cache keeps it for offline use
+	@spell path /sdkjs/common/spell/*
+	header @spell Cache-Control "public, max-age=2592000"
 	@x2t path /sdkjs/common/wasm/x2t/x2t.wasm.br
 	header @x2t {{
 		Content-Encoding br

@@ -1,0 +1,527 @@
+From e06bfd7e875ccf103c6416f7fe4509dcbfe85371 Mon Sep 17 00:00:00 2001
+From: HomeSuite <homesuite@localhost>
+Date: Fri, 4 Dec 2026 12:45:40 +0000
+Subject: [PATCH] HomeSuite: offline for every editor, every Office format,
+ open with the installed app
+
+---
+ bin/locale-fill.mjs                        |   2 +-
+ index.ts                                   |  41 +++++++-
+ lib/document.ts                            |   5 +-
+ lib/open-file.ts                           |   5 +-
+ lib/save-target.ts                         |   8 ++
+ packages/shared/src/document-utils.ts      |  42 ++++++---
+ packages/shared/src/i18n.ts                |  51 +---------
+ public/open-local.js                       |   5 +-
+ public/sdkjs/common/wasm/x2t/x2t_helper.js |   9 +-
+ public/sw.js                               | 104 +++++++++++++++++----
+ src/layouts/AppLayout.astro                |   2 +
+ 11 files changed, 191 insertions(+), 83 deletions(-)
+
+diff --git a/bin/locale-fill.mjs b/bin/locale-fill.mjs
+index 17fbde7..b928969 100644
+--- a/bin/locale-fill.mjs
++++ b/bin/locale-fill.mjs
+@@ -40,7 +40,7 @@ const APPS_DIR = resolve(ROOT, 'public/web-apps/apps');
+  * list here so this build script never has to import the browser-facing i18n
+  * module and boot an I18n instance inside Node.
+  */
+-const LOCALES = ['en', 'zh-CN', 'ja', 'ko', 'de', 'es', 'pt'];
++const LOCALES = ['en', 'zh-CN', 'ja', 'ko', 'de', 'es', 'pt', 'id'];
+ 
+ /**
+  * Site locale -> vendor locale file. The vendor uses bare language codes with a
+diff --git a/index.ts b/index.ts
+index 49d58aa..094cfd9 100644
+--- a/index.ts
++++ b/index.ts
+@@ -88,7 +88,12 @@ window.showControlPanel = showControlPanel;
+ // loading screen instead of racing to remove it afterwards.
+ const params = getAllQueryString();
+ const opensSomething = Boolean(
+-  params['file'] || params['src'] || params['new'] || params['saved'] || params['open'] === 'local',
++  params['file'] ||
++  params['src'] ||
++  params['new'] ||
++  params['saved'] ||
++  params['open'] === 'local' ||
++  params['open'] === 'launch',
+ );
+ if (opensSomething) document.body.classList.add('opening-document');
+ 
+@@ -140,6 +145,9 @@ const createNewOnLoad = ['docx', 'xlsx', 'pptx'].includes(newExt) && !documentUr
+ // IndexedDB via public/open-local.js — take it out and open it on boot.
+ const openParam = params['open'];
+ const openLocalOnLoad = openParam === 'local' && !documentUrl && !createNewOnLoad;
++// `?open=launch`: the installed app was started from a file ("Open with", or the default app for .docx and
++// friends); the browser hands the file over through window.launchQueue (manifest file_handlers).
++const openLaunchOnLoad = openParam === 'launch' && !documentUrl && !createNewOnLoad;
+ // `?saved=<id>`: which of this browser's saved documents to open. Every
+ // editing session stamps its own id here (see lib/history/session.ts), so a
+ // reload comes back to the same document instead of a second blank one, and
+@@ -155,7 +163,7 @@ const openLocalOnLoad = openParam === 'local' && !documentUrl && !createNewOnLoa
+ const savedParam = params['saved'] ?? '';
+ 
+ const isEmbedded = document.body.classList.contains('embed-mode');
+-if (!(documentUrl || isEmbedded || createNewOnLoad || openLocalOnLoad || savedParam)) {
++if (!(documentUrl || isEmbedded || createNewOnLoad || openLocalOnLoad || openLaunchOnLoad || savedParam)) {
+   // Bare /editor with nothing to open: the app homepage is /home, and the
+   // marketing page is /. A stale deep link with no document named has nothing
+   // to show here either.
+@@ -213,6 +221,35 @@ void (async () => {
+     return;
+   }
+ 
++  if (openLaunchOnLoad && !isEmbedded) {
++    type LaunchHandle = FileSystemFileHandle & { kind: string };
++    const lq = (
++      window as unknown as {
++        launchQueue?: { setConsumer: (f: (p: { files: readonly LaunchHandle[] }) => void) => void };
++      }
++    ).launchQueue;
++    const handle = await new Promise<LaunchHandle | null>((resolve) => {
++      if (!lq) return resolve(null);
++      lq.setConsumer((p) => resolve(p.files.find((f) => f.kind === 'file') ?? null));
++      window.setTimeout(() => resolve(null), 3000);
++    });
++    if (handle) {
++      await openLocalFile(await handle.getFile());
++      const docId = new URL(window.location.href).searchParams.get('saved');
++      if (docId) {
++        const { linkSaveTarget } = await import('./lib/save-target');
++        await linkSaveTarget(docId, handle as never);
++      }
++      const cleaned = new URL(window.location.href);
++      cleaned.searchParams.delete('open');
++      window.history.replaceState(null, '', cleaned);
++      startAutosaveIndicator();
++      return;
++    }
++    window.location.replace('/home');
++    return;
++  }
++
+   if (openLocalOnLoad && !isEmbedded) {
+     const { takePendingFile } = await import('./lib/pending-open');
+     const file = await takePendingFile();
+diff --git a/lib/document.ts b/lib/document.ts
+index d931eea..78848dd 100644
+--- a/lib/document.ts
++++ b/lib/document.ts
+@@ -4,6 +4,7 @@ import { t } from '@ranuts/shared/i18n';
+ import './toast';
+ import { handleDocumentOperation, loadEditorApi } from './converter';
+ import { showLoading } from './loading';
++import { DOCUMENT_TYPE_MAP } from '@ranuts/shared/document-utils';
+ import { startDocumentSession } from './history/session';
+ 
+ // Import UI functions with type-only to avoid circular dependency
+@@ -29,7 +30,9 @@ fileInput.type = 'file';
+ // engine reads OpenDocument and the legacy text formats too, and leaving them
+ // out here greys them out in the picker for no reason -- the file the user was
+ // sent is right there and cannot be selected.
+-fileInput.accept = '.docx,.xlsx,.pptx,.doc,.xls,.ppt,.csv,.pdf,.odt,.ods,.odp,.rtf,.txt';
++fileInput.accept = Object.keys(DOCUMENT_TYPE_MAP)
++  .map((ext) => `.${ext}`)
++  .join(',');
+ fileInput.style.display = 'none';
+ document.body.appendChild(fileInput);
+ 
+diff --git a/lib/open-file.ts b/lib/open-file.ts
+index c7bb032..173ec77 100644
+--- a/lib/open-file.ts
++++ b/lib/open-file.ts
+@@ -10,9 +10,12 @@
+ import { getLanguage, withLocale } from '@ranuts/shared/i18n';
+ import { stashPendingFile } from './pending-open';
+ import { markSavedToDisk, putSnapshot } from './history/store';
++import { DOCUMENT_TYPE_MAP } from '@ranuts/shared/document-utils';
+ 
+ /** Keep in step with the app's own picker and public/open-local.js. */
+-export const ACCEPT = '.docx,.xlsx,.pptx,.doc,.xls,.ppt,.csv,.pdf';
++export const ACCEPT = Object.keys(DOCUMENT_TYPE_MAP)
++  .map((ext) => `.${ext}`)
++  .join(',');
+ 
+ /**
+  * Open a picked file, and keep a copy of it in this browser's library.
+diff --git a/lib/save-target.ts b/lib/save-target.ts
+index 9db7b70..c7e5ab4 100644
+--- a/lib/save-target.ts
++++ b/lib/save-target.ts
+@@ -141,6 +141,9 @@ export async function saveToDiskFile(docId: string, file: File, description: str
+ 
+   const existing = await readTarget(docId);
+   let handle = existing?.handle ?? null;
++  // Never write one format into a file named for another (a .doc opened from disk saves as .docx).
++  const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toLowerCase() : '');
++  if (handle && extOf(existing?.name || '') !== extOf(file.name)) handle = null;
+ 
+   if (handle && !(await ensureWritable(handle))) {
+     await forgetSaveTarget(docId);
+@@ -181,6 +184,11 @@ export async function saveToDiskFile(docId: string, file: File, description: str
+ }
+ 
+ /** Test seam: forget every handle this page is holding. */
++/** Remember a file handle the system gave us (opened with this app), so Save writes straight back to it. */
++export async function linkSaveTarget(docId: string, handle: FileHandle): Promise<void> {
++  await writeTarget({ docId, handle, name: handle.name, linkedAt: Date.now() });
++}
++
+ export function resetSaveTargetsForTests(): void {
+   sessionTargets.clear();
+ }
+diff --git a/packages/shared/src/document-utils.ts b/packages/shared/src/document-utils.ts
+index f87a1a3..f6cf399 100644
+--- a/packages/shared/src/document-utils.ts
++++ b/packages/shared/src/document-utils.ts
+@@ -35,17 +35,7 @@ export const parseReadonly = (value: string | undefined): boolean => {
+  * Get document type from file extension
+  */
+ export function getDocumentType(fileType: string): string | null {
+-  const type = fileType.toLowerCase();
+-  if (type === 'docx' || type === 'doc') {
+-    return 'word';
+-  } else if (type === 'xlsx' || type === 'xls' || type === 'csv') {
+-    return 'cell';
+-  } else if (type === 'pptx' || type === 'ppt') {
+-    return 'slide';
+-  } else if (type === 'pdf') {
+-    return 'pdf';
+-  }
+-  return null;
++  return DOCUMENT_TYPE_MAP[fileType.toLowerCase()] ?? null;
+ }
+ 
+ /**
+@@ -93,15 +83,45 @@ export function getDocumentMimeType(fileNameOrExt: string): string {
+ export const DOCUMENT_TYPE_MAP: Record<string, DocumentType> = {
+   docx: 'word',
+   doc: 'word',
++  docm: 'word',
++  dotx: 'word',
++  dotm: 'word',
++  dot: 'word',
+   odt: 'word',
++  ott: 'word',
++  fodt: 'word',
+   rtf: 'word',
+   txt: 'word',
++  htm: 'word',
++  html: 'word',
++  mht: 'word',
++  epub: 'word',
++  fb2: 'word',
+   xlsx: 'cell',
+   xls: 'cell',
++  xlsm: 'cell',
++  xlsb: 'cell',
++  xltx: 'cell',
++  xltm: 'cell',
++  xlt: 'cell',
+   ods: 'cell',
++  ots: 'cell',
++  fods: 'cell',
+   csv: 'cell',
+   pptx: 'slide',
+   ppt: 'slide',
++  pptm: 'slide',
++  ppsx: 'slide',
++  ppsm: 'slide',
++  pps: 'slide',
++  potx: 'slide',
++  potm: 'slide',
++  pot: 'slide',
+   odp: 'slide',
++  otp: 'slide',
++  fodp: 'slide',
+   pdf: 'pdf',
++  xps: 'pdf',
++  oxps: 'pdf',
++  djvu: 'pdf',
+ };
+diff --git a/packages/shared/src/i18n.ts b/packages/shared/src/i18n.ts
+index 3ef463d..b4daa01 100644
+--- a/packages/shared/src/i18n.ts
++++ b/packages/shared/src/i18n.ts
+@@ -108,53 +108,8 @@ export const withLocale = (url: string, lang: Language): string => {
+  * as 4-letter codes and otherwise uses the primary subtag, falling back to
+  * English when the file is missing -- so anything returned here is safe.
+  */
+-export const EDITOR_UI_LOCALES: readonly string[] = [
+-  'ar',
+-  'az',
+-  'be',
+-  'bg',
+-  'ca',
+-  'cs',
+-  'da',
+-  'de',
+-  'el',
+-  'en',
+-  'es',
+-  'eu',
+-  'fi',
+-  'fr',
+-  'gl',
+-  'he',
+-  'hu',
+-  'hy',
+-  'id',
+-  'it',
+-  'ja',
+-  'ko',
+-  'lo',
+-  'lv',
+-  'ms',
+-  'nl',
+-  'no',
+-  'pl',
+-  'pt',
+-  'pt-PT',
+-  'ro',
+-  'ru',
+-  'si',
+-  'sk',
+-  'sl',
+-  'sq',
+-  'sr',
+-  'sr-Cyrl',
+-  'sv',
+-  'tr',
+-  'uk',
+-  'ur',
+-  'vi',
+-  'zh-CN',
+-  'zh-TW',
+-];
++// HomeSuite ships only these two editor languages (the rest are left out of the build).
++export const EDITOR_UI_LOCALES: readonly string[] = ['en', 'id'];
+ 
+ /**
+  * The message table's shape and every locale's table live under ./i18n/ --
+@@ -287,7 +242,7 @@ class I18n {
+     const savedLang = this.normalizeLanguage(this.localStorage('document-lang'));
+     if (savedLang) {
+       if (!detectedLang) detectedLang = savedLang;
+-      if (!editorLocale) editorLocale = resolveEditorLocale(savedLang);
++      // HomeSuite: the pages store their own (English) shell language; the editor keeps following the device
+     }
+ 
+     // 4. If not found in localStorage, try navigator.language(s)
+diff --git a/public/open-local.js b/public/open-local.js
+index a91a2e5..8579332 100644
+--- a/public/open-local.js
++++ b/public/open-local.js
+@@ -138,7 +138,10 @@
+     var input = document.createElement('input');
+     input.type = 'file';
+     // Keep in sync with the app's picker (lib/document.ts).
+-    input.accept = '.docx,.xlsx,.pptx,.doc,.xls,.ppt,.csv,.pdf';
++    input.accept =
++      '.docx,.doc,.docm,.dotx,.dotm,.dot,.odt,.ott,.fodt,.rtf,.txt,.htm,.html,.mht,.epub,.fb2,' +
++      '.xlsx,.xls,.xlsm,.xlsb,.xltx,.xltm,.xlt,.ods,.ots,.fods,.csv,' +
++      '.pptx,.ppt,.pptm,.ppsx,.ppsm,.pps,.potx,.potm,.pot,.odp,.otp,.fodp,.pdf,.xps,.oxps,.djvu';
+     input.style.display = 'none';
+     document.body.appendChild(input);
+ 
+diff --git a/public/sdkjs/common/wasm/x2t/x2t_helper.js b/public/sdkjs/common/wasm/x2t/x2t_helper.js
+index b336e0d..5d5c048 100644
+--- a/public/sdkjs/common/wasm/x2t/x2t_helper.js
++++ b/public/sdkjs/common/wasm/x2t/x2t_helper.js
+@@ -409,7 +409,14 @@
+             csv: 'cell',
+             pptx: 'slide',
+             ppt: 'slide',
+-            odp: 'slide'
++            odp: 'slide',
++            // HomeSuite: every format the engine reads (keep in step with DOCUMENT_TYPE_MAP in packages/shared)
++            docm: 'word', dotx: 'word', dotm: 'word', dot: 'word', ott: 'word', fodt: 'word',
++            htm: 'word', html: 'word', mht: 'word', epub: 'word', fb2: 'word',
++            xlsm: 'cell', xlsb: 'cell', xltx: 'cell', xltm: 'cell', xlt: 'cell', ots: 'cell', fods: 'cell',
++            pptm: 'slide', ppsx: 'slide', ppsm: 'slide', pps: 'slide', potx: 'slide', potm: 'slide', pot: 'slide',
++            otp: 'slide', fodp: 'slide',
++            xps: 'pdf', oxps: 'pdf', djvu: 'pdf'
+         };
+ 
+         this.WORKING_DIRS = [
+diff --git a/public/sw.js b/public/sw.js
+index 6aee9d9..9fb6f98 100644
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -19,7 +19,16 @@ const CORE_CACHE = `document-editor-core-${CACHE_VERSION}`;
+ const RUNTIME_CACHE = `document-editor-runtime-${VENDOR_VERSION}`;
+ const RUNTIME_PREFIX = 'document-editor-runtime-';
+ 
+-const ASSETS_TO_CACHE = ['./', './index.html', './editor', './editor.html', './manifest.json', './img/64.png'];
++const ASSETS_TO_CACHE = [
++  './',
++  './index.html',
++  './editor',
++  './editor.html',
++  './home',
++  './history',
++  './manifest.json',
++  './img/64.png',
++];
+ 
+ // Unhashed but deploy-coupled: stable filenames whose *content* changes every deploy.
+ // Mirrors the group public/_headers pins to `Cache-Control: no-cache` — keep the two in sync.
+@@ -42,7 +51,7 @@ const DEPLOY_COUPLED = /^\/(?:sw-register|open-local|landing-prefetch|history-re
+ // and on-demand font duplication a single session in one language never
+ // touches -- a full proportional scale-up would over-reserve. Starting
+ // estimate, not a measured figure; tune against real session traces.
+-const MAX_RUNTIME_ITEMS = 2000;
++const MAX_RUNTIME_ITEMS = 4000;
+ 
+ // The trees bin/build.sh hashes into VENDOR_VERSION, i.e. everything the
+ // runtime cache is named after and exists to keep. Everything ELSE in there
+@@ -279,6 +288,8 @@ self.addEventListener('activate', (event) => {
+       .then(() => pruneAppAssets(RUNTIME_CACHE)),
+   );
+   self.clients.claim();
++  // HomeSuite: start the offline pack right away; page requests keep the worker alive while it runs
++  warmOfflinePack();
+ });
+ 
+ // Fetch event: Strategy-based resource handling
+@@ -309,7 +320,11 @@ self.addEventListener('fetch', (event) => {
+   //
+   // Must stay AHEAD of the vendor branch below, which would otherwise claim
+   // /sdkjs/common/spell/ along with the rest of the tree.
+-  if (url.pathname.includes('/sdkjs/common/spell/')) return;
++  if (url.pathname.includes('/sdkjs/common/spell/')) {
++    // HomeSuite: still untouched online; offline, the copy from the offline pack
++    if (!self.navigator.onLine) event.respondWith(matchOffline(event.request, false, true));
++    return;
++  }
+ 
+   // 4b. The vendored editor, served cache-first: the network is consulted only
+   // when the entry is missing, so a warm cache puts nothing on the wire.
+@@ -337,18 +352,22 @@ self.addEventListener('fetch', (event) => {
+         .then((cache) => cache.match(event.request))
+         .then((cached) => {
+           if (cached) return cached;
+-          return fetch(event.request).then((networkResponse) => {
+-            if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+-              // waitUntil, not fire-and-forget: respondWith settles as soon as the
+-              // response is handed over, and a worker with no outstanding work may
+-              // be terminated right then -- taking a half-written entry with it.
+-              // The bigger the file the likelier that is, which is backwards: the
+-              // 13.7 MB SDK is the one entry most worth keeping. Surfaced as a CI
+-              // flake where the last file of a warm-up was missing from the cache.
+-              event.waitUntil(putInRuntimeCache(event.request, networkResponse.clone()));
+-            }
+-            return networkResponse;
+-          });
++          // offline: the pack stored these without the loader's query string (?_dc=, ?lang=...)
++          const offline = () => matchOffline(event.request, false, true).then((hit) => hit || Response.error());
++          return fetch(event.request)
++            .catch(offline)
++            .then((networkResponse) => {
++              if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
++                // waitUntil, not fire-and-forget: respondWith settles as soon as the
++                // response is handed over, and a worker with no outstanding work may
++                // be terminated right then -- taking a half-written entry with it.
++                // The bigger the file the likelier that is, which is backwards: the
++                // 13.7 MB SDK is the one entry most worth keeping. Surfaced as a CI
++                // flake where the last file of a warm-up was missing from the cache.
++                event.waitUntil(putInRuntimeCache(event.request, networkResponse.clone()));
++              }
++              return networkResponse;
++            });
+         }),
+     );
+     return;
+@@ -370,6 +389,9 @@ self.addEventListener('fetch', (event) => {
+   // Same strategy as HTML: these files must match the HTML of the current deploy.
+   const isNetworkFirst = isHtml || DEPLOY_COUPLED.test(url.pathname);
+ 
++  // HomeSuite: every visit to a page tops up the offline pack, so the whole suite works without a network
++  if (event.request.mode === 'navigate' || warming) event.waitUntil(warmOfflinePack());
++
+   if (isNetworkFirst) {
+     // Strategy: Network-First for HTML/navigation and for deploy-coupled assets.
+     // `cache: 'no-cache'` forces revalidation with the server instead of
+@@ -388,11 +410,11 @@ self.addEventListener('fetch', (event) => {
+             return networkResponse;
+           }
+           // If status is not 200, try cache
+-          return caches.match(event.request).then((cached) => cached || networkResponse);
++          return matchOffline(event.request, isHtml).then((cached) => cached || networkResponse);
+         })
+         .catch(() => {
+           // If fetch fails (offline), try cache
+-          return caches.match(event.request);
++          return matchOffline(event.request, isHtml);
+         }),
+     );
+   } else {
+@@ -438,3 +460,51 @@ self.addEventListener('fetch', (event) => {
+     );
+   }
+ });
++
++// ---- HomeSuite: offline for every editor, not only the ones already opened once
++// A page URL carries ?new= / ?saved= / ?open=; offline, any cached copy of that page will do.
++// Vendor files are asked for with cache-busting queries and sometimes a doubled slash (themes//themes.js).
++const matchOffline = (request, isHtml, isVendor) => {
++  if (!isVendor) {
++    return caches
++      .match(request)
++      .then((hit) => hit || (isHtml ? caches.match(request, { ignoreSearch: true }) : undefined));
++  }
++  const url = new URL(request.url);
++  return caches.match(url.origin + url.pathname.replace(/\/{2,}/g, '/'), { ignoreSearch: true });
++};
++
++// offline-pack.json (written by the HomeSuite build): the app shell plus every editor's engine, interface and
++// the fonts a new document uses. Fetched in the background, a few at a time, skipping what is already cached;
++// a worker stopped halfway simply carries on at the next visit.
++let warming = null;
++const warmOfflinePack = () => {
++  if (warming) return warming;
++  warming = fetch('/offline-pack.json', { cache: 'no-cache' })
++    .then((r) => (r.ok ? r.json() : null))
++    .then(async (pack) => {
++      if (!pack || !Array.isArray(pack.files)) return;
++      const [core, runtime] = await Promise.all([caches.open(CORE_CACHE), caches.open(RUNTIME_CACHE)]);
++      const todo = [];
++      for (const path of pack.files) {
++        const cache = VENDOR_ASSET.test(path) ? runtime : core;
++        if (!(await cache.match(path))) todo.push([cache, path]);
++      }
++      const next = async () => {
++        for (let item = todo.shift(); item; item = todo.shift()) {
++          try {
++            const res = await fetch(item[1], { cache: 'no-cache' });
++            if (res.ok) await item[0].put(item[1], res);
++          } catch {
++            return; // offline or storage full: try again on a later visit
++          }
++        }
++      };
++      await Promise.all([next(), next(), next(), next()]);
++    })
++    .catch(() => {})
++    .finally(() => {
++      warming = null;
++    });
++  return warming;
++};
+diff --git a/src/layouts/AppLayout.astro b/src/layouts/AppLayout.astro
+index f44d542..86a5b7e 100644
+--- a/src/layouts/AppLayout.astro
++++ b/src/layouts/AppLayout.astro
+@@ -98,6 +98,8 @@ const home = homePath(locale);
+     <div class="overlay-inner" data-i18n="homeDropOverlay">Drop to open</div>
+   </div>
+ 
++  <!-- HomeSuite: the installed app starts here, so this page keeps the offline copy up to date too -->
++  <script src="/sw-register.js" is:inline defer></script>
+   <script>
+     import '../scripts/app';
+   </script>
+-- 
+2.43.0
+
