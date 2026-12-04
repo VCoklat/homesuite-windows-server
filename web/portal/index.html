@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111b21">
+<title>HomeSuite</title>
+<link rel="icon" href="/icons/home.svg">
+<link rel="apple-touch-icon" href="/icons/home-180.png">
+<style>
+  :root { color-scheme: light dark; --bg:#f0f2f5; --card:#fff; --text:#111b21; --muted:#54656f; --line:#e9edef; --accent:#008069; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b141a; --card:#111b21; --text:#e9edef; --muted:#8696a0; --line:#222d34; --accent:#00a884; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:880px; margin:0 auto; padding:28px 18px 60px; }
+  h1 { font-size:26px; margin:0 0 4px; display:flex; align-items:center; gap:12px; }
+  h1 img { width:40px; height:40px; }
+  h2 { font-size:18px; margin:32px 0 10px; }
+  .sub { color:var(--muted); margin:0 0 22px; }
+  .apps { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:14px; }
+  .app { display:flex; gap:12px; align-items:center; padding:14px; border-radius:14px; background:var(--card); color:inherit; text-decoration:none; border:1px solid var(--line); }
+  .app:hover { border-color:var(--accent); }
+  .app img { width:48px; height:48px; flex-shrink:0; }
+  .app b { display:block; font-size:16px; }
+  .app span { color:var(--muted); font-size:13px; }
+  .app.off { opacity:.45; pointer-events:none; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
+  .btn { display:inline-block; background:var(--accent); color:#fff; padding:9px 16px; border-radius:20px; text-decoration:none; font-weight:600; }
+  details { border-top:1px solid var(--line); padding:10px 0; }
+  details:first-of-type { border-top:none; }
+  summary { cursor:pointer; font-weight:600; }
+  ol { padding-left:20px; margin:8px 0; }
+  code { background:var(--bg); padding:1px 5px; border-radius:4px; }
+  .note { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><img src="/icons/home.svg" alt="">HomeSuite</h1>
+  <p class="sub">Chat, office, PDF, dan pencarian di server Anda sendiri. Semua aplikasi bisa dipasang di HP sebagai aplikasi (PWA) dan tetap bisa dibuka saat offline.</p>
+
+  <div class="apps" id="apps">
+    <a class="app" data-app="chat"><img src="/icons/chat.svg" alt=""><div><b>Chat</b><span>WhatsApp di server sendiri</span></div></a>
+    <a class="app" data-app="office"><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span></div></a>
+    <a class="app" data-app="pdf"><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span></div></a>
+    <a class="app" data-app="search"><img src="/icons/search.svg" alt=""><div><b>Cari</b><span>Mesin pencari tanpa pelacakan</span></div></a>
+  </div>
+
+  <h2>Langkah pertama di setiap perangkat: pasang sertifikat</h2>
+  <div class="card">
+    <p style="margin-top:0">Aplikasi dibuka lewat <b>https</b>, karena HP hanya mau memasang aplikasi web dan menyimpannya untuk offline di halaman https. Sertifikatnya dibuat sendiri oleh server ini, jadi setiap perangkat perlu memercayainya <b>sekali saja</b>.</p>
+    <p><a class="btn" href="/homesuite-ca.crt" download>Unduh sertifikat HomeSuite</a></p>
+    <details>
+      <summary>Android</summary>
+      <ol>
+        <li>Ketuk tombol di atas untuk mengunduh <code>homesuite-ca.crt</code>.</li>
+        <li>Buka <b>Setelan &gt; Keamanan &amp; privasi &gt; Setelan keamanan lainnya &gt; Enkripsi &amp; kredensial &gt; Instal sertifikat &gt; Sertifikat CA</b> (namanya sedikit berbeda di tiap merek; cari "sertifikat CA" di Setelan).</li>
+        <li>Pilih <b>Tetap instal</b>, lalu pilih file yang tadi diunduh.</li>
+        <li>Buka aplikasi di atas di Chrome, lalu menu <b>⋮ &gt; Instal aplikasi</b> (atau Tambahkan ke layar utama).</li>
+      </ol>
+    </details>
+    <details>
+      <summary>iPhone / iPad</summary>
+      <ol>
+        <li>Buka halaman ini di <b>Safari</b> dan ketuk tombol di atas, lalu pilih <b>Izinkan</b>.</li>
+        <li>Buka <b>Pengaturan &gt; Profil Diunduh</b> dan ketuk <b>Instal</b>.</li>
+        <li>Buka <b>Pengaturan &gt; Umum &gt; Mengenai &gt; Pengaturan Kepercayaan Sertifikat</b> dan nyalakan <b>HomeSuite Local Root</b>.</li>
+        <li>Buka aplikasi di Safari, ketuk <b>Bagikan &gt; Tambahkan ke Layar Utama</b>.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Windows (PC ini atau laptop lain)</summary>
+      <ol>
+        <li>Di PC server: klik kanan <code>Pasang-Sertifikat.cmd</code> di folder HomeSuite &gt; <b>Run as administrator</b>.</li>
+        <li>Di laptop lain: unduh sertifikat, klik dua kali, <b>Install Certificate &gt; Local Machine &gt; Place all certificates in: Trusted Root Certification Authorities</b>.</li>
+        <li>Buka ulang browser. Di Chrome/Edge, klik ikon <b>Instal</b> di ujung kanan kolom alamat.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Tanpa sertifikat: lewat Tailscale</summary>
+      <p class="note">Kalau semua perangkat Anda ada di Tailscale, Tailscale bisa memberi alamat https dengan sertifikat asli, jadi tidak perlu memasang sertifikat di atas. Jalankan sekali di PowerShell PC server, untuk tiap aplikasi:<br>
+      <code>tailscale serve --bg --https=9401 https+insecure://localhost:9401</code><br>
+      (ulangi dengan 9402, 9403, 9404), lalu buka <code>https://&lt;nama-pc&gt;.&lt;tailnet&gt;.ts.net:9401</code>.</p>
+    </details>
+  </div>
+
+  <h2>Mulai chat WhatsApp</h2>
+  <div class="card">
+    <ol style="margin:0">
+      <li>Buka <b>Chat</b>, pilih <b>Register</b>. Token pendaftaran tertulis di jendela HomeSuite dan di <code>data\chat\registration-token.txt</code>.</li>
+      <li>Ketuk ikon chat baru, isi <code>@whatsappbot:home.lan</code> (ganti <code>home.lan</code> bila Anda mengubah <code>CHAT_SERVER_NAME</code>), lalu kirim <code>login qr</code>.</li>
+      <li>Di HP: WhatsApp &gt; <b>Perangkat tertaut &gt; Tautkan perangkat</b>, lalu pindai QR-nya. Chat Anda muncul dalam beberapa menit.</li>
+    </ol>
+    <p class="note">Sematkan, arsipkan, atau bisukan chat lewat klik kanan (tekan lama di HP) pada chat. Kotak cari di atas daftar mencari nama chat, kontak, dan isi pesan.</p>
+  </div>
+</main>
+<script>
+  fetch('/ports.json', { cache: 'no-store' }).then(r => r.json()).then(p => {
+    document.querySelectorAll('.app').forEach(a => {
+      const port = p[a.dataset.app];
+      if (!port) { a.classList.add('off'); a.querySelector('span').textContent = 'mati di homesuite.env'; return; }
+      a.href = 'https://' + location.hostname + ':' + port + '/';
+    });
+  }).catch(() => {});
+</script>
+</body>
+</html>

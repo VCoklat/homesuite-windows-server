@@ -1,0 +1,57 @@
+HomeSuite Server untuk Windows
+==============================
+
+Isi folder ini: Chat (WhatsApp di server sendiri, tampilan mirip WhatsApp), Office (Word, Excel,
+PowerPoint), PDF, dan mesin pencari. Semuanya portabel: tidak perlu instal, tidak perlu Docker.
+Data tersimpan di folder "data".
+
+MENJALANKAN
+1. Klik dua kali HomeSuite-Server.exe. Jendela hitam terbuka; biarkan tetap terbuka.
+2. Browser membuka halaman awal: http://localhost:9400
+   Dari HP atau laptop lain di jaringan yang sama: http://<IP-PC-ini>:9400
+   (IP-nya tertulis di jendela hitam.)
+3. Windows mungkin bertanya soal firewall: pilih Allow / Izinkan untuk jaringan Private.
+
+PORT (tidak bentrok dengan TubeHaus)
+  9400  halaman awal (http)         9401  Chat        9402  Office
+  9403  PDF                         9404  Cari
+  Bisa diganti di homesuite.env.
+
+SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
+Aplikasi dibuka lewat https supaya bisa dipasang di HP (PWA) dan dibuka saat offline.
+Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya sekali:
+  - PC ini: klik kanan Pasang-Sertifikat.cmd > Run as administrator.
+  - HP/laptop lain: buka http://<IP-PC>:9400, unduh sertifikat, ikuti petunjuk di halaman itu.
+  - Atau pakai Tailscale (lihat halaman awal), maka sertifikat tidak perlu dipasang.
+
+CHAT WHATSAPP
+1. Buka Chat (https://<IP-PC>:9401), pilih Register. Token pendaftaran ada di jendela hitam dan di
+   data\chat\registration-token.txt.
+2. Ketuk ikon chat baru, isi @whatsappbot:home.lan, lalu kirim:  login qr
+3. Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
+   Chat WhatsApp Anda muncul dalam beberapa menit dan langsung tergabung ke akun Anda.
+Fitur: satu daftar chat (pribadi dan grup), cari nama chat, kontak, dan isi pesan dari kotak cari
+di atas daftar, filter Belum dibaca/Disematkan/Grup, sematkan dan arsipkan chat (klik kanan, atau
+tekan lama di HP), bisukan notifikasi, sematkan pesan di dalam chat, tema hijau terang/gelap.
+Panggilan suara/video WhatsApp TIDAK bisa diteruskan oleh bridge (batasan WhatsApp linked device);
+notifikasi panggilan masuk tetap muncul sebagai pesan.
+Pesan di server ini tidak dienkripsi ulang (supaya pencarian jalan dan HP tidak berat); isinya
+tersimpan di data\chat di PC Anda sendiri.
+
+OFFICE DAN PDF
+Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim
+ke server. Setelah dibuka sekali, keduanya tetap jalan tanpa internet dan tanpa server.
+Editor PDF cukup besar (sekitar 120 MB); unduhan pertama di HP butuh waktu, berikutnya dari cache.
+
+CARI
+Mesin pencari degoog menggabungkan hasil dari beberapa mesin pencari tanpa pelacakan.
+Halaman pengaturan: https://<IP-PC>:9404/settings  (kata sandinya ada di jendela hitam dan di
+data\search\settings-password.txt). Pencarian baru butuh internet; pencarian yang pernah dibuka
+tetap bisa dilihat saat offline.
+
+JALAN OTOMATIS SAAT WINDOWS MENYALA
+Klik kanan install-service.ps1 > Run with PowerShell. Ini juga membuka port di firewall dan
+memasang sertifikat di PC ini. Untuk berhenti: uninstall-service.ps1.
+
+LOG
+data\logs\homesuite.log

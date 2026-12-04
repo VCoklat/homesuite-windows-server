@@ -1,0 +1,21 @@
+HomeSuite Server bundles these open-source programs. Each keeps its own license; the full AGPL-3.0
+text is in AGPL-3.0.txt next to this file. The source code of every part, including HomeSuite's own
+changes (patches/ and web/ in the HomeSuite repository), is available from the links below and in
+the HomeSuite repository.
+
+Chat web app   Cinny                 AGPL-3.0           https://github.com/cinnyapp/cinny
+               changed by HomeSuite (WhatsApp-style list and bubbles, pin, archive, search,
+               offline): patches/cinny/homesuite.patch
+Homeserver     Tuwunel               Apache-2.0         https://github.com/matrix-construct/tuwunel
+WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautrix/whatsapp
+Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
+               includes ONLYOFFICE web editors (AGPL-3.0); HomeSuite removes the visitor
+               statistics script and the remote logo
+PDF            PdfCraft (web)        MIT or Apache-2.0  https://github.com/storytold/pdfcraft
+Search         degoog                AGPL-3.0           https://github.com/degoog-org/degoog
+               HomeSuite adds an offline page to its service worker
+Runtime        Bun                   MIT                https://github.com/oven-sh/bun
+Web server     Caddy                 Apache-2.0         https://github.com/caddyserver/caddy
+
+WhatsApp is a trademark of WhatsApp LLC. HomeSuite is not affiliated with or endorsed by WhatsApp
+or Meta; the chat app only connects to your own WhatsApp account through linked devices.

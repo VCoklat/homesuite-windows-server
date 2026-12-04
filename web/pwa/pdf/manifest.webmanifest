@@ -1,0 +1,20 @@
+{
+  "name": "HomeSuite PDF",
+  "short_name": "PDF",
+  "description": "Baca, susun, dan edit PDF di browser (PdfCraft)",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "lang": "id",
+  "background_color": "#f1f1f3",
+  "theme_color": "#d93a3a",
+  "icons": [
+    { "src": "/hs/pdf-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/hs/pdf-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/hs/pdf-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    { "action": "/", "accept": { "application/pdf": [".pdf"] } }
+  ]
+}
