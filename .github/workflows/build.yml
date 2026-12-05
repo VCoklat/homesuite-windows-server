@@ -274,7 +274,7 @@ jobs:
           Write-Host "folder: $([math]::Round($size / 1MB)) MB"
           foreach ($d in "apps", "bin", "python", "suwayomi", "tubehaus") {
             $s = (Get-ChildItem -Recurse "$r/$d" -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-            Write-Host "  $d: $([math]::Round($s / 1MB)) MB"
+            Write-Host "  ${d}: $([math]::Round($s / 1MB)) MB"
           }
           if (-not $ok) { exit 1 }
 
