@@ -298,11 +298,23 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
         &stamp[..12]
     ));
     if data.exists() {
-        fs::rename(data, &keep).map_err(|e| {
-            format!(
+        // this program's own log is in data\logs; a virus scanner may hold a file for a moment too
+        crate::util::close_log();
+        let mut moved = fs::rename(data, &keep);
+        for _ in 0..10 {
+            if moved.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            moved = fs::rename(data, &keep);
+        }
+        let reopen = || crate::util::open_log(&data.join("logs").join("homesuite.log"));
+        if let Err(e) = moved {
+            reopen();
+            return Err(format!(
                 "could not move the current data folder aside (is HomeSuite still running?): {e}"
-            )
-        })?;
+            ));
+        }
         // what a backup leaves out (logs, VS Code's server program) is carried over
         for rel in ["logs", "code/cli", "code/cli-data"] {
             let (from, to) = (keep.join(rel), staging.join(rel));
@@ -312,6 +324,8 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
             }
         }
     }
-    fs::rename(&staging, data).map_err(|e| e.to_string())?;
+    let done = fs::rename(&staging, data).map_err(|e| e.to_string());
+    crate::util::open_log(&data.join("logs").join("homesuite.log"));
+    done?;
     Ok(keep)
 }

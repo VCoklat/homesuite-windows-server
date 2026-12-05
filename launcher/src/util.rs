@@ -25,6 +25,11 @@ pub fn open_log(path: &Path) {
     *LOG.lock().unwrap() = OpenOptions::new().create(true).append(true).open(path).ok();
 }
 
+/// lets go of the log file (Windows cannot move a folder while a file in it is open)
+pub fn close_log() {
+    *LOG.lock().unwrap() = None;
+}
+
 pub fn say(tag: &str, msg: &str) {
     let line = format!("[{tag}] {msg}");
     let mut log = LOG.lock().unwrap();
