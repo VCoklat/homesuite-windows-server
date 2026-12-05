@@ -1,0 +1,66 @@
+{
+  "createdBy": "Redirector v3.5.3",
+  "createdAt": "2026-12-01T00:00:00.000Z",
+  "redirects": [
+    {
+      "description": "Gambar reddit.com/media -> Redlib",
+      "exampleUrl": "https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Fabc123.jpeg",
+      "exampleResult": "http://localhost:8484/img/abc123.jpeg",
+      "error": null,
+      "includePattern": "^https?://(?:www\\.|old\\.|new\\.)?reddit\\.com/media\\?url=https?(?:%3A|:)(?:%2F|/)(?:%2F|/)i\\.redd\\.it(?:%2F|/)([^&]+).*$",
+      "excludePattern": "",
+      "patternDesc": "",
+      "redirectUrl": "http://localhost:8484/img/$1",
+      "patternType": "R",
+      "processMatches": "urlDecode",
+      "disabled": false,
+      "grouped": false,
+      "appliesTo": ["main_frame"]
+    },
+    {
+      "description": "Reddit -> Redlib",
+      "exampleUrl": "https://www.reddit.com/r/indonesia/comments/abc123/judul/",
+      "exampleResult": "http://localhost:8484/r/indonesia/comments/abc123/judul/",
+      "error": null,
+      "includePattern": "^https?://(?:www\\.|old\\.|new\\.|np\\.|m\\.|i\\.)?reddit\\.com/(.*)$",
+      "excludePattern": "^https?://[^/]*reddit\\.com/(?:login|settings|account|prefs|media\\?)",
+      "patternDesc": "",
+      "redirectUrl": "http://localhost:8484/$1",
+      "patternType": "R",
+      "processMatches": "noProcessing",
+      "disabled": false,
+      "grouped": false,
+      "appliesTo": ["main_frame"]
+    },
+    {
+      "description": "Link pendek redd.it -> Redlib",
+      "exampleUrl": "https://redd.it/abc123",
+      "exampleResult": "http://localhost:8484/abc123",
+      "error": null,
+      "includePattern": "^https?://redd\\.it/(.*)$",
+      "excludePattern": "",
+      "patternDesc": "",
+      "redirectUrl": "http://localhost:8484/$1",
+      "patternType": "R",
+      "processMatches": "noProcessing",
+      "disabled": false,
+      "grouped": false,
+      "appliesTo": ["main_frame"]
+    },
+    {
+      "description": "Gambar i.redd.it -> Redlib",
+      "exampleUrl": "https://i.redd.it/abc123.jpeg",
+      "exampleResult": "http://localhost:8484/img/abc123.jpeg",
+      "error": null,
+      "includePattern": "^https?://i\\.redd\\.it/(.*)$",
+      "excludePattern": "",
+      "patternDesc": "",
+      "redirectUrl": "http://localhost:8484/img/$1",
+      "patternType": "R",
+      "processMatches": "noProcessing",
+      "disabled": false,
+      "grouped": false,
+      "appliesTo": ["main_frame"]
+    }
+  ]
+}

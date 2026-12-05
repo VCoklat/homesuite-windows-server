@@ -1,0 +1,344 @@
+//! Logging, settings (homesuite.env), small helpers shared by every part.
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::net::{SocketAddr, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
+
+static LOG: Mutex<Option<File>> = Mutex::new(None);
+
+pub fn open_log(path: &Path) {
+    if let Some(d) = path.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    // a log over 20 MB starts again (the previous one is kept as .old)
+    if fs::metadata(path)
+        .map(|m| m.len() > 20 << 20)
+        .unwrap_or(false)
+    {
+        let _ = fs::rename(path, path.with_extension("log.old"));
+    }
+    *LOG.lock().unwrap() = OpenOptions::new().create(true).append(true).open(path).ok();
+}
+
+pub fn say(tag: &str, msg: &str) {
+    let line = format!("[{tag}] {msg}");
+    let mut log = LOG.lock().unwrap();
+    println!("{line}");
+    if let Some(f) = log.as_mut() {
+        let _ = writeln!(f, "{} {line}", timestamp());
+    }
+}
+
+#[macro_export]
+macro_rules! say {
+    ($tag:expr, $($a:tt)*) => { $crate::util::say($tag, &format!($($a)*)) };
+}
+
+/// local time on Windows, UTC elsewhere: "2026-12-05 08:01:02"
+pub fn timestamp() -> String {
+    #[cfg(windows)]
+    unsafe {
+        let mut t = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        return format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        );
+    }
+    #[allow(unreachable_code)]
+    {
+        let s = now_secs() as i64;
+        let (y, m, d) = civil(s.div_euclid(86400));
+        let r = s.rem_euclid(86400);
+        format!(
+            "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+            r / 3600,
+            r / 60 % 60,
+            r % 60
+        )
+    }
+}
+
+/// (hour, minute) now, local time on Windows
+pub fn local_hm() -> (u32, u32) {
+    let t = timestamp();
+    (
+        t[11..13].parse().unwrap_or(0),
+        t[14..16].parse().unwrap_or(0),
+    )
+}
+
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// homesuite.env (and the real environment, which wins)
+#[derive(Clone, Default)]
+pub struct Cfg {
+    pub map: BTreeMap<String, String>,
+}
+
+impl Cfg {
+    pub fn load(files: &[PathBuf]) -> Cfg {
+        let mut map = BTreeMap::new();
+        for p in files {
+            if let Ok(text) = fs::read_to_string(p) {
+                for raw in text.trim_start_matches('\u{feff}').lines() {
+                    let line = raw.trim();
+                    if line.is_empty() || line.starts_with('#') {
+                        continue;
+                    }
+                    let Some((k, v)) = line.split_once('=') else {
+                        continue;
+                    };
+                    let mut k = k.trim();
+                    if k.len() > 4 && k[..4].eq_ignore_ascii_case("set ") {
+                        k = k[4..].trim();
+                    }
+                    let mut v = v.trim();
+                    if v.len() >= 2
+                        && (v.starts_with('"') && v.ends_with('"')
+                            || v.starts_with('\'') && v.ends_with('\''))
+                    {
+                        v = &v[1..v.len() - 1];
+                    } else if let Some(i) = v.find(" #") {
+                        v = v[..i].trim_end();
+                    }
+                    map.insert(k.to_string(), v.to_string());
+                }
+            }
+        }
+        const PREFIXES: &[&str] = &[
+            "HOMESUITE_",
+            "PORTAL_",
+            "CHAT_",
+            "OFFICE_",
+            "PDF_",
+            "SEARCH_",
+            "DEGOOG_",
+            "CODE_",
+            "BACKUP_",
+            "TUBEHAUS_",
+            "HT_",
+            "REDLIB_",
+            "RSS_",
+            "FILES_",
+            "MANGA_",
+        ];
+        for (k, v) in std::env::vars() {
+            if map.contains_key(&k) || PREFIXES.iter().any(|p| k.starts_with(p)) {
+                map.insert(k, v);
+            }
+        }
+        Cfg { map }
+    }
+
+    pub fn get(&self, k: &str) -> Option<&str> {
+        self.map
+            .get(k)
+            .map(|s| s.as_str())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn str(&self, k: &str, default: &str) -> String {
+        self.get(k).unwrap_or(default).to_string()
+    }
+
+    pub fn on(&self, k: &str) -> bool {
+        self.on_or(k, true)
+    }
+
+    pub fn on_or(&self, k: &str, default: bool) -> bool {
+        match self.map.get(k) {
+            None => default,
+            Some(v) => !matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "off" | "false" | "no" | ""
+            ),
+        }
+    }
+
+    pub fn num(&self, k: &str, default: u64) -> u64 {
+        self.get(k)
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(default)
+    }
+
+    pub fn port(&self, k: &str, default: u16) -> u16 {
+        self.get(k)
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(default)
+    }
+}
+
+pub fn port_busy(port: u16) -> bool {
+    TcpStream::connect_timeout(
+        &SocketAddr::from(([127, 0, 0, 1], port)),
+        Duration::from_millis(400),
+    )
+    .is_ok()
+}
+
+pub fn random_token(bytes: usize) -> String {
+    use base64::Engine;
+    use rand::RngCore;
+    let mut b = vec![0u8; bytes];
+    rand::thread_rng().fill_bytes(&mut b);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+/// the secret in `file`; made (random) on first use
+pub fn secret_file(file: &Path, bytes: usize) -> String {
+    if let Ok(s) = fs::read_to_string(file) {
+        let s = s.trim().to_string();
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    let s = random_token(bytes);
+    if let Some(d) = file.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let _ = fs::write(file, format!("{s}\n"));
+    s
+}
+
+/// this PC's name and IPv4 addresses (LAN, Tailscale, ...), for the https certificate and the start page
+pub fn local_addresses() -> Vec<String> {
+    let mut names: Vec<String> = vec!["localhost".into(), "127.0.0.1".into()];
+    let host = hostname();
+    if !host.is_empty() {
+        names.push(host.to_lowercase());
+    }
+    if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
+        if s.connect("10.255.255.255:1").is_ok() {
+            if let Ok(a) = s.local_addr() {
+                names.push(a.ip().to_string());
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(out) = hidden_command("ipconfig").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let re = regex_lite::Regex::new(r"IPv4[^:\r\n]*:\s*([0-9.]+)").unwrap();
+        for c in re.captures_iter(&text) {
+            names.push(c[1].to_string());
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(out) = std::process::Command::new("hostname").arg("-I").output() {
+        for ip in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            if ip.contains('.') {
+                names.push(ip.to_string());
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    names.retain(|n| !n.is_empty() && !n.starts_with("169.254.") && seen.insert(n.clone()));
+    names
+}
+
+pub fn lan_ip(hosts: &[String]) -> Option<String> {
+    hosts
+        .iter()
+        .find(|h| is_ipv4(h) && *h != "127.0.0.1")
+        .cloned()
+}
+
+pub fn is_ipv4(s: &str) -> bool {
+    s.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+pub fn hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()))
+        .unwrap_or_default()
+}
+
+/// a command that opens no console window on Windows
+pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
+pub fn toml_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+pub fn yaml_str(s: &str) -> String {
+    toml_str(s)
+}
+
+/// the fixed (local) drives other than the Windows drive, like ["D:\\", "E:\\"]
+pub fn other_drives() -> Vec<String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+        let mask = GetLogicalDrives();
+        let system = std::env::var("SystemDrive")
+            .unwrap_or_else(|_| "C:".into())
+            .to_uppercase();
+        let mut out = vec![];
+        for (i, letter) in ('A'..='Z').enumerate() {
+            let d = format!("{letter}:");
+            if mask >> i & 1 == 1 && d != system {
+                let w: Vec<u16> = format!("{d}\\").encode_utf16().chain(Some(0)).collect();
+                if GetDriveTypeW(w.as_ptr()) == 3 {
+                    out.push(format!("{d}\\"));
+                }
+            }
+        }
+        return out;
+    }
+    #[cfg(not(windows))]
+    vec![]
+}
+
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// lowers this thread's priority (background work that must not slow the apps down)
+pub fn background_thread() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_IDLE,
+        };
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::nice(10);
+    }
+}

@@ -1,0 +1,702 @@
+//! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, VS Code, a media player,
+//! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
+//! whole front: it starts the apps (most only when first opened), serves every page itself (https
+//! with its own local certificates), backs everything up and fetches updates.
+mod apps;
+mod backup;
+mod media;
+mod precompress;
+mod proc;
+mod sites;
+mod tls;
+mod update;
+mod util;
+mod web;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use proc::{Phase, Service};
+use util::*;
+
+struct Args {
+    root: Option<PathBuf>,
+    no_browser: bool,
+    exit_after_healthy: bool,
+    command: Option<(String, Option<String>)>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut a = Args {
+        root: None,
+        no_browser: false,
+        exit_after_healthy: false,
+        command: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(s) = it.next() {
+        match s.as_str() {
+            "--root" => a.root = it.next().map(PathBuf::from),
+            "--no-browser" => a.no_browser = true,
+            "--exit-after-healthy" => {
+                a.exit_after_healthy = true;
+                a.no_browser = true;
+            }
+            "--update" | "--backup" | "--doctor" | "--hash-password" => {
+                a.command = Some((s.clone(), None))
+            }
+            "--restore" | "--import-tubehaus" => {
+                a.command = Some((
+                    s.clone(),
+                    Some(it.next().ok_or(format!("{s} needs a path"))?),
+                ))
+            }
+            "-h" | "--help" => {
+                println!(
+                    "HomeSuite-Server.exe [--no-browser] [--root <folder>]\n\
+                     \x20 --backup                 back up the data folder now (to BACKUP_DIR)\n\
+                     \x20 --restore <zip>          put a backup back (HomeSuite must be closed)\n\
+                     \x20 --update                 fetch the parts that changed in the newest release\n\
+                     \x20 --import-tubehaus <dir>  take over the data of a TubeHaus Server folder\n\
+                     \x20 --doctor                 the TubeHaus server's self-check\n\
+                     \x20 --hash-password          a hash for TUBEHAUS_PASSWORD_HASH (TUBEHAUS_AUTH=basic)"
+                );
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown option {other} (see --help)")),
+        }
+    }
+    Ok(a)
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let root = args.root.clone().unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."))
+    });
+    let root = std::fs::canonicalize(&root).map(strip_unc).unwrap_or(root);
+    let _ = std::env::set_current_dir(&root);
+    update::cleanup(&root);
+    let env_path = root.join("homesuite.env");
+    if !env_path.exists() && root.join("homesuite.env.example").exists() {
+        let _ = std::fs::copy(root.join("homesuite.env.example"), &env_path);
+    }
+    let cfg = Cfg::load(&[env_path]);
+    let data = cfg
+        .get("HOMESUITE_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data"));
+    let _ = std::fs::create_dir_all(&data);
+    open_log(&data.join("logs").join("homesuite.log"));
+
+    let code = match args.command.clone() {
+        Some((c, arg)) => match command(&c, arg.as_deref(), &root, &data, &cfg) {
+            Ok(()) => 0,
+            Err(e) => {
+                say!("launcher", "{e}");
+                1
+            }
+        },
+        None => {
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 4))
+                .unwrap_or(2);
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(threads)
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(serve(root, data, cfg, args))
+        }
+    };
+    ExitCode::from(code as u8)
+}
+
+/// \\?\C:\... (what canonicalize gives on Windows) as plain C:\...
+fn strip_unc(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
+fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> Result<(), String> {
+    let portal = cfg.port("PORTAL_PORT", 9400);
+    match c {
+        "--update" => update::run(root, cfg),
+        "--hash-password" => {
+            eprint!("Password: ");
+            let mut pw = String::new();
+            std::io::stdin()
+                .read_line(&mut pw)
+                .map_err(|e| e.to_string())?;
+            let pw = pw.trim_end_matches(['\r', '\n']);
+            if pw.is_empty() {
+                return Err("no password given".into());
+            }
+            let h = bcrypt::hash(pw, 12).map_err(|e| e.to_string())?;
+            println!("TUBEHAUS_PASSWORD_HASH={h}");
+            Ok(())
+        }
+        "--restore" => {
+            if port_busy(portal) {
+                return Err("HomeSuite is running: close its window first, then restore".into());
+            }
+            let kept = backup::restore(Path::new(arg.unwrap()), data)?;
+            say!(
+                "backup",
+                "restored. The data from before is kept in {}",
+                kept.display()
+            );
+            Ok(())
+        }
+        "--backup" => {
+            if port_busy(portal) {
+                // running: it stops and restarts its apps around the copy itself
+                let url = format!("http://127.0.0.1:{portal}");
+                ureq::post(&format!("{url}/backup"))
+                    .call()
+                    .map_err(|e| e.to_string())?;
+                say!("backup", "started; waiting until it is done");
+                loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let s: serde_json::Value = ureq::get(&format!("{url}/status.json"))
+                        .call()
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.into_string().map_err(|e| e.to_string()))
+                        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))?;
+                    if s["backup"]["running"] != true {
+                        return match s["backup"]["error"].as_str() {
+                            Some(e) => Err(format!("backup failed: {e}")),
+                            None => {
+                                say!(
+                                    "backup",
+                                    "done: {}",
+                                    s["backup"]["file"].as_str().unwrap_or("?")
+                                );
+                                Ok(())
+                            }
+                        };
+                    }
+                }
+            }
+            let b = backup::Backup::new(data.to_path_buf(), cfg, root);
+            let (p, size) = backup::write_zip(data, &b.dest, b.keep)?;
+            say!("backup", "done: {} ({} MB)", p.display(), size >> 20);
+            Ok(())
+        }
+        "--import-tubehaus" => import_tubehaus(Path::new(arg.unwrap()), root, data),
+        "--doctor" => {
+            let hosts = local_addresses();
+            let env = apps::Env {
+                root,
+                data,
+                cfg,
+                hosts: &hosts,
+            };
+            let spec = apps::tubehaus(&env, 8080).ok_or("TubeHaus is not in this folder")?;
+            let st = hidden_command(&spec.program)
+                .args(&spec.args)
+                .arg("--doctor")
+                .envs(spec.env.iter().map(|(a, b)| (a, b)))
+                .current_dir(&spec.cwd)
+                .status();
+            st.map(|_| ()).map_err(|e| e.to_string())
+        }
+        _ => Err(format!("unknown command {c}")),
+    }
+}
+
+/// takes over a TubeHaus Server folder's data (and its settings, appended to homesuite.env)
+fn import_tubehaus(from: &Path, root: &Path, data: &Path) -> Result<(), String> {
+    let src = if from.join("data").is_dir() {
+        from.join("data")
+    } else {
+        from.to_path_buf()
+    };
+    if !src.is_dir() {
+        return Err(format!("{}: no data folder there", from.display()));
+    }
+    let rd = std::fs::read_dir(&src).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if matches!(name.as_str(), "logs" | "caddy" | "chat" | "caddy-chat") {
+            continue;
+        }
+        let to = if matches!(name.as_str(), "rss" | "files" | "manga" | "redlib") {
+            data.join(&name)
+        } else {
+            data.join("tubehaus").join(&name)
+        };
+        if to.exists() {
+            say!("import", "{} is there already: left as it is", to.display());
+            continue;
+        }
+        copy_all(&e.path(), &to).map_err(|e| format!("{name}: {e}"))?;
+        n += 1;
+    }
+    let env = from.join("tubehaus.env");
+    if let Ok(text) = std::fs::read_to_string(&env) {
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            .collect();
+        if !lines.is_empty() {
+            let mut out = std::fs::read_to_string(root.join("homesuite.env")).unwrap_or_default();
+            out.push_str("\n# ---- taken over from TubeHaus Server\n");
+            for l in lines {
+                out.push_str(l);
+                out.push('\n');
+            }
+            std::fs::write(root.join("homesuite.env"), out).map_err(|e| e.to_string())?;
+        }
+    }
+    say!("import", "done: {n} folders copied from {}", src.display());
+    Ok(())
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_all(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+fn site_port(cfg: &Cfg) -> u16 {
+    // TUBEHAUS_SITE as TubeHaus had it (":8080", "http://:8080"); a domain name is not served here
+    let site = cfg.str("TUBEHAUS_SITE", ":8080");
+    let s = site
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches("http://")
+        .trim_end_matches('/');
+    match s.rsplit_once(':').and_then(|(_, p)| p.parse().ok()) {
+        Some(p) => p,
+        None => {
+            say!("launcher", "TUBEHAUS_SITE={site}: only a port (:8080) is served; for a domain use Tailscale or a tunnel. Using 8080.");
+            8080
+        }
+    }
+}
+
+async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
+    say!(
+        "launcher",
+        "HomeSuite Server for Windows {}, folder {}",
+        env!("CARGO_PKG_VERSION"),
+        root.display()
+    );
+    let lan = cfg.on("HOMESUITE_LAN");
+    let p = |k: &str, d: u16| cfg.port(k, d);
+    let portal_port = p("PORTAL_PORT", 9400);
+    if port_busy(portal_port) {
+        say!("launcher", "port {portal_port} is already in use: is HomeSuite already running? (or change PORTAL_PORT in homesuite.env)");
+        return 1;
+    }
+    let mut hosts = local_addresses();
+    for h in cfg
+        .str("HOMESUITE_HOSTS", "")
+        .replace(',', " ")
+        .split_whitespace()
+    {
+        if !hosts.contains(&h.to_lowercase()) {
+            hosts.push(h.to_lowercase());
+        }
+    }
+    if !lan {
+        hosts = vec!["localhost".into(), "127.0.0.1".into()];
+    }
+    let ca = match tls::Ca::load_or_create(&data) {
+        Ok(c) => c,
+        Err(e) => {
+            say!("launcher", "certificates: {e}");
+            return 1;
+        }
+    };
+    let ca_path = ca.root_pem_path.clone();
+    let resolver = match tls::Resolver::new(ca, hosts.clone()) {
+        Ok(r) => Arc::new(r),
+        Err(e) => {
+            say!("launcher", "certificates: {e}");
+            return 1;
+        }
+    };
+    let tls_cfg = tls::server_config(resolver);
+    let any = |on_lan: bool, port: u16| {
+        SocketAddr::new(
+            if on_lan {
+                IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            } else {
+                IpAddr::V4(Ipv4Addr::LOCALHOST)
+            },
+            port,
+        )
+    };
+
+    let env = apps::Env {
+        root: &root,
+        data: &data,
+        cfg: &cfg,
+        hosts: &hosts,
+    };
+    let mut services: Vec<Arc<Service>> = vec![];
+    let mut ports = serde_json::Map::new();
+    let mut lines: Vec<String> = vec![];
+    let shown = lan_ip(&hosts).unwrap_or_else(|| "localhost".into());
+    let mut fatal = false;
+
+    macro_rules! site {
+        ($key:expr, $label:expr, $addr:expr, $tls:expr, $handler:expr, $scheme:expr) => {{
+            let addr: SocketAddr = $addr;
+            match web::listen(addr, $tls, $handler).await {
+                Ok(()) => {
+                    ports.insert($key.into(), addr.port().into());
+                    lines.push(format!(
+                        "{}: {}://{}:{}",
+                        $label,
+                        $scheme,
+                        shown,
+                        addr.port()
+                    ));
+                }
+                Err(e) => {
+                    say!(
+                        "launcher",
+                        "port {} ({}) could not be opened: {e}",
+                        addr.port(),
+                        $label
+                    );
+                    ports.insert($key.into(), 0.into());
+                }
+            }
+        }};
+    }
+
+    // ---- chat: always running (WhatsApp keeps arriving)
+    match apps::chat(&env) {
+        Some(chat) => {
+            let mut svcs: Vec<Arc<Service>> = chat.specs.into_iter().map(Service::new).collect();
+            let matrix = svcs[0].clone();
+            services.append(&mut svcs);
+            site!(
+                "chat",
+                "Chat",
+                any(lan, p("CHAT_PORT", 9401)),
+                Some(tls_cfg.clone()),
+                sites::chat(root.join("apps/chat"), matrix),
+                "https"
+            );
+            let _ = (chat.hs_port, chat.server_name);
+        }
+        None => {
+            ports.insert("chat".into(), 0.into());
+        }
+    }
+    // ---- office and PDF: files only, no program
+    if cfg.on("OFFICE_ENABLE") && root.join("apps/office").is_dir() {
+        site!(
+            "office",
+            "Office",
+            any(lan, p("OFFICE_PORT", 9402)),
+            Some(tls_cfg.clone()),
+            sites::office(root.join("apps/office")),
+            "https"
+        );
+    } else {
+        ports.insert("office".into(), 0.into());
+    }
+    if cfg.on("PDF_ENABLE") && root.join("apps/pdf").is_dir() {
+        site!(
+            "pdf",
+            "PDF",
+            any(lan, p("PDF_PORT", 9403)),
+            Some(tls_cfg.clone()),
+            sites::pdf(root.join("apps/pdf")),
+            "https"
+        );
+    } else {
+        ports.insert("pdf".into(), 0.into());
+    }
+    // ---- search, VS Code: started when first opened
+    if let Some(spec) = apps::search(&env) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        site!(
+            "search",
+            "Cari",
+            any(lan, p("SEARCH_PORT", 9404)),
+            Some(tls_cfg.clone()),
+            sites::proxied(s, "https", true),
+            "https"
+        );
+    } else {
+        ports.insert("search".into(), 0.into());
+    }
+    let mut code_token = None;
+    if let Some((spec, token)) = apps::code(&env) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        code_token = Some(token.clone());
+        site!(
+            "code",
+            "VS Code",
+            any(lan, p("CODE_PORT", 9405)),
+            Some(tls_cfg.clone()),
+            sites::code(s, token),
+            "https"
+        );
+    } else {
+        ports.insert("code".into(), 0.into());
+    }
+    // ---- media player: files, plus ffmpeg for what browsers cannot play
+    if cfg.on("PLAYER_ENABLE") && root.join("apps/player").is_dir() {
+        let m = Arc::new(media::Media {
+            ffmpeg: env.bin("ffmpeg"),
+            ffprobe: env.bin("ffprobe"),
+            dir: data.join("player"),
+            max_bytes: cfg.num("PLAYER_MAX_GB", 20) << 30,
+        });
+        m.clean(true);
+        site!(
+            "player",
+            "Pemutar",
+            any(lan, p("PLAYER_PORT", 9406)),
+            Some(tls_cfg.clone()),
+            sites::player(root.join("apps/player"), m),
+            "https"
+        );
+    } else {
+        ports.insert("player".into(), 0.into());
+    }
+    // ---- TubeHaus and its neighbours (plain http, on the ports they always had)
+    let tube_port = site_port(&cfg);
+    if let Some(spec) = apps::tubehaus(&env, tube_port) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        let auth = match cfg.str("TUBEHAUS_AUTH", "auto").to_lowercase().as_str() {
+            "none" => sites::TubeAuth::None,
+            "basic" => sites::TubeAuth::Basic {
+                user: cfg.str("TUBEHAUS_USER", ""),
+                hash: cfg.str("TUBEHAUS_PASSWORD_HASH", ""),
+            },
+            _ => sites::TubeAuth::Auto,
+        };
+        site!(
+            "tube",
+            "TubeHaus",
+            any(cfg.on("TUBEHAUS_LAN"), tube_port),
+            None,
+            sites::tubehaus(root.join("tubehaus/web"), s, auth),
+            "http"
+        );
+    } else {
+        ports.insert("tube".into(), 0.into());
+    }
+    let reddit_port = p("REDLIB_PORT", 8484);
+    if let Some(spec) = apps::redlib(&env) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        site!(
+            "reddit",
+            "Reddit",
+            any(cfg.on("REDLIB_LAN"), reddit_port),
+            None,
+            sites::proxied(s, "http", false),
+            "http"
+        );
+    } else {
+        ports.insert("reddit".into(), 0.into());
+    }
+    if let Some(spec) = apps::rss(&env, reddit_port) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        site!(
+            "rss",
+            "RSS",
+            any(cfg.on("RSS_LAN"), p("RSS_PORT", 7070)),
+            None,
+            sites::proxied(s, "http", false),
+            "http"
+        );
+    } else {
+        ports.insert("rss".into(), 0.into());
+    }
+    if let Some((spec, user, pw)) = apps::files(&env) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        site!(
+            "files",
+            "Files",
+            any(cfg.on("FILES_LAN"), p("FILES_PORT", 8585)),
+            None,
+            sites::proxied(s, "http", false),
+            "http"
+        );
+        if let Some(l) = lines.last_mut() {
+            l.push_str(&format!("  (user {user}, password {pw})"));
+        }
+    } else {
+        ports.insert("files".into(), 0.into());
+    }
+    if let Some(spec) = apps::manga(&env) {
+        let s = Service::new(spec);
+        services.push(s.clone());
+        site!(
+            "manga",
+            "Manga",
+            any(cfg.on("MANGA_LAN"), p("MANGA_PORT", 4567)),
+            None,
+            sites::proxied(s, "http", false),
+            "http"
+        );
+    } else {
+        ports.insert("manga".into(), 0.into());
+    }
+
+    // ---- backups
+    let backup = Arc::new(backup::Backup::new(data.clone(), &cfg, &root));
+    if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {
+        let at = cfg.str("BACKUP_TIME", "03:00");
+        let (h, m) = at
+            .split_once(':')
+            .and_then(|(h, m)| Some((h.trim().parse().ok()?, m.trim().parse().ok()?)))
+            .unwrap_or((3, 0));
+        backup.clone().schedule(services.clone(), (h, m));
+        say!(
+            "launcher",
+            "backup: every day at {h:02}:{m:02} to {}",
+            backup.dest.display()
+        );
+    }
+
+    // ---- the start page (plain http, so a phone can fetch the certificate before trusting it)
+    let portal = sites::portal(sites::Portal {
+        dir: root.join("apps/portal"),
+        ca: ca_path,
+        ports_json: serde_json::Value::Object(ports.clone()).to_string(),
+        backup: backup.clone(),
+        services: services.clone(),
+    });
+    if let Err(e) = web::listen(any(true, portal_port), None, portal).await {
+        say!("launcher", "port {portal_port}: {e}");
+        fatal = true;
+    }
+
+    // ---- wait for what always runs
+    let mut code = if fatal { 1 } else { 0 };
+    let always: Vec<Arc<Service>> = services
+        .iter()
+        .filter(|s| !s.is_on_demand())
+        .cloned()
+        .collect();
+    for s in &always {
+        if !s.ensure_up().await {
+            say!(
+                "launcher",
+                "{} is not answering yet; see its lines above",
+                s.spec.label
+            );
+            code = 1;
+        }
+    }
+    say!("launcher", "{}", "=".repeat(64));
+    say!(
+        "launcher",
+        "HomeSuite is up. Start page: http://localhost:{portal_port}{}",
+        if shown != "localhost" {
+            format!("  (other devices: http://{shown}:{portal_port})")
+        } else {
+            String::new()
+        }
+    );
+    for l in &lines {
+        say!("launcher", "{l}");
+    }
+    if let Some(t) = &code_token {
+        say!(
+            "launcher",
+            "VS Code token: {t}  (or open https://{shown}:{}/?tkn={t})",
+            p("CODE_PORT", 9405)
+        );
+    }
+    say!(
+        "launcher",
+        "Apps other than chat start when first opened and stop again when unused."
+    );
+    say!(
+        "launcher",
+        "Close this window (or press Ctrl+C) to stop everything."
+    );
+    say!("launcher", "{}", "=".repeat(64));
+
+    if args.exit_after_healthy {
+        for s in &services {
+            s.shutdown().await;
+        }
+        return code;
+    }
+    if !args.no_browser && cfg.on("HOMESUITE_OPEN_BROWSER") {
+        open_browser(&format!("http://localhost:{portal_port}"));
+    }
+    {
+        let root = root.clone();
+        std::thread::spawn(move || {
+            precompress::run(
+                &root,
+                &[
+                    "apps/chat",
+                    "apps/pdf",
+                    "apps/office",
+                    "apps/portal",
+                    "apps/player",
+                    "tubehaus/web",
+                ],
+            )
+        });
+    }
+    let _ = tokio::signal::ctrl_c().await;
+    say!("launcher", "stopping");
+    let all: Vec<_> = services
+        .iter()
+        .map(|s| {
+            let s = s.clone();
+            tokio::spawn(async move { s.shutdown().await })
+        })
+        .collect();
+    for t in all {
+        let _ = t.await;
+    }
+    let _ = Phase::Stopped;
+    code
+}
+
+fn open_browser(url: &str) {
+    #[cfg(windows)]
+    let _ = hidden_command("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
