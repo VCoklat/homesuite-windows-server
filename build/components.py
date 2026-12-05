@@ -17,6 +17,7 @@ PARTS = [
     ("office", [r"apps/office"]),
     ("pdf", [r"apps/pdf"]),
     ("player", [r"apps/player"]),
+    ("android", [r"apps/android"]),
     ("search", [r"apps/search"]),
     ("bun", [r"bin/bun(\.exe)?"]),
     ("tubehaus", [r"tubehaus", r"redirect"]),

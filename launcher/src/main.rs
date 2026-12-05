@@ -2,6 +2,7 @@
 //! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
 //! whole front: it starts the apps (most only when first opened), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
+mod android;
 mod apps;
 mod backup;
 mod media;
@@ -45,7 +46,7 @@ fn parse_args() -> Result<Args, String> {
                 a.exit_after_healthy = true;
                 a.no_browser = true;
             }
-            "--update" | "--backup" | "--doctor" | "--hash-password" => {
+            "--update" | "--backup" | "--doctor" | "--hash-password" | "--android-check" => {
                 a.command = Some((s.clone(), None))
             }
             "--restore" | "--import-tubehaus" => {
@@ -62,7 +63,8 @@ fn parse_args() -> Result<Args, String> {
                      \x20 --update                 fetch the parts that changed in the newest release\n\
                      \x20 --import-tubehaus <dir>  take over the data of a TubeHaus Server folder\n\
                      \x20 --doctor                 the TubeHaus server's self-check\n\
-                     \x20 --hash-password          a hash for TUBEHAUS_PASSWORD_HASH (TUBEHAUS_AUTH=basic)"
+                     \x20 --hash-password          a hash for TUBEHAUS_PASSWORD_HASH (TUBEHAUS_AUTH=basic)\n\
+                     \x20 --android-check          what the Android page would download from Google (nothing is fetched)"
                 );
                 std::process::exit(0);
             }
@@ -137,6 +139,7 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
     let portal = cfg.port("PORTAL_PORT", 9400);
     match c {
         "--update" => update::run(root, cfg),
+        "--android-check" => android::check(cfg),
         "--hash-password" => {
             eprint!("Password: ");
             let mut pw = String::new();
@@ -490,6 +493,22 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     } else {
         ports.insert("player".into(), 0.into());
     }
+    // ---- Android: the emulator starts when its page connects and stops when unused
+    if let Some(a) = android::Android::new(&env) {
+        let s = Service::new(a.spec());
+        let _ = a.svc.set(s.clone());
+        services.push(s);
+        site!(
+            "android",
+            "Android",
+            any(lan, p("ANDROID_PORT", 9407)),
+            Some(tls_cfg.clone()),
+            sites::android(root.join("apps/android/web"), a),
+            "https"
+        );
+    } else {
+        ports.insert("android".into(), 0.into());
+    }
     // ---- TubeHaus and its neighbours (plain http, on the ports they always had)
     let tube_port = site_port(&cfg);
     if let Some(spec) = apps::tubehaus(&env, tube_port) {
@@ -578,17 +597,25 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     // ---- backups
     let backup = Arc::new(backup::Backup::new(data.clone(), &cfg, &root));
     if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {
-        let at = cfg.str("BACKUP_TIME", "03:00");
-        let (h, m) = at
-            .split_once(':')
-            .and_then(|(h, m)| Some((h.trim().parse().ok()?, m.trim().parse().ok()?)))
-            .unwrap_or((3, 0));
-        backup.clone().schedule(services.clone(), (h, m));
-        say!(
-            "launcher",
-            "backup: every day at {h:02}:{m:02} to {}",
-            backup.dest.display()
-        );
+        match backup::Plan::parse(
+            &cfg.str("BACKUP_SCHEDULE", "daily"),
+            &cfg.str("BACKUP_TIME", "03:00"),
+        ) {
+            Some(plan) => {
+                say!(
+                    "launcher",
+                    "backup: {} to {}",
+                    plan.describe(),
+                    backup.dest.display()
+                );
+                backup.clone().schedule(services.clone(), plan);
+            }
+            None => say!(
+                "launcher",
+                "backup: only when asked (BACKUP_SCHEDULE={}): Backup.cmd or the start page",
+                cfg.str("BACKUP_SCHEDULE", "")
+            ),
+        }
     }
 
     // ---- the start page (plain http, so a phone can fetch the certificate before trusting it)

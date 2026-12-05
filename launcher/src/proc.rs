@@ -45,6 +45,8 @@ pub struct Spec {
     pub start_timeout: Duration,
     pub policy: Policy,
     pub prepare: Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>,
+    /// asks the app to close by itself before it is killed (the Android emulator saves its state)
+    pub stop: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 pub struct Service {
@@ -142,7 +144,8 @@ impl Service {
         self.stopping_all.store(true, Ordering::SeqCst);
         self.stop();
         let mut rx = self.phase_tx.subscribe();
-        let _ = tokio::time::timeout(Duration::from_secs(15), async {
+        let wait = if self.spec.stop.is_some() { 100 } else { 15 };
+        let _ = tokio::time::timeout(Duration::from_secs(wait), async {
             while *rx.borrow_and_update() != Phase::Stopped {
                 if rx.changed().await.is_err() {
                     break;
@@ -216,7 +219,7 @@ impl Service {
                     let exited = tokio::select! {
                         _ = ready => None,
                         code = child.wait() => Some(code),
-                        _ = until(&mut want_rx, false) => { killer.kill(); let _ = child.wait().await; Some(Ok(Default::default())) }
+                        _ = until(&mut want_rx, false) => { self.soft_stop(&mut child).await; killer.kill(); let _ = child.wait().await; Some(Ok(Default::default())) }
                     };
                     let code = match exited {
                         None => {
@@ -232,6 +235,7 @@ impl Service {
                             tokio::select! {
                                 code = child.wait() => Some(code),
                                 _ = until(&mut want_rx, false) => {
+                                    self.soft_stop(&mut child).await;
                                     killer.kill();
                                     let _ = child.wait().await;
                                     None
@@ -272,6 +276,20 @@ impl Service {
                 }
             }
         }
+    }
+
+    /// runs the app's own way of closing (if it has one) and gives it a minute to exit
+    async fn soft_stop(self: &Arc<Self>, child: &mut tokio::process::Child) {
+        if self.spec.stop.is_none() {
+            return;
+        }
+        let s = self.clone();
+        let ask = tokio::task::spawn_blocking(move || (s.spec.stop.as_ref().unwrap())());
+        let _ = tokio::time::timeout(Duration::from_secs(90), async {
+            let _ = ask.await;
+            let _ = child.wait().await;
+        })
+        .await;
     }
 
     fn spawn(&self) -> std::io::Result<(tokio::process::Child, Killer)> {
@@ -408,7 +426,11 @@ impl Killer {
                 );
                 let hp = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
                 if hp.is_null() {
-                    crate::say!("launcher", "process {pid}: could not open it to tie it to HomeSuite (error {})", windows_sys::Win32::Foundation::GetLastError());
+                    crate::say!(
+                        "launcher",
+                        "process {pid}: could not open it to tie it to HomeSuite (error {})",
+                        windows_sys::Win32::Foundation::GetLastError()
+                    );
                 } else {
                     if AssignProcessToJobObject(job, hp) == 0 {
                         crate::say!("launcher", "process {pid}: could not tie it to HomeSuite (error {}); it may outlive a crash", windows_sys::Win32::Foundation::GetLastError());

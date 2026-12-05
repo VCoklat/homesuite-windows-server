@@ -317,10 +317,28 @@ def part_player(out):
     open(sw, "w", encoding="utf-8").write(open(sw, encoding="utf-8").read().replace("'__VERSION__'", json.dumps(ver)))
 
 
+def part_android(out, v, record):
+    """The Android page and scrcpy's server (pushed onto the emulator). The emulator, adb and the Android
+    image come from Google on first use (HomeSuite-Server.exe fetches them into data\\android\\sdk)."""
+    dest = os.path.join(out, "apps", "android")
+    copytree(os.path.join(REPO, "web", "android"), os.path.join(dest, "web"))
+    icons(os.path.join(dest, "web", "hs"), "android")
+    ver = v["SCRCPY"].split()[-1]
+    blob = fetch(f"https://github.com/Genymobile/scrcpy/releases/download/{ver}/scrcpy-server-{ver}")
+    sums = fetch(f"https://github.com/Genymobile/scrcpy/releases/download/{ver}/SHA256SUMS.txt").decode()
+    want = next((l.split()[0] for l in sums.splitlines() if l.strip().endswith(f"scrcpy-server-{ver}")), None)
+    assert want and hashlib.sha256(blob).hexdigest() == want, "scrcpy-server checksum does not match"
+    with open(os.path.join(dest, "scrcpy-server.jar"), "wb") as f:
+        f.write(blob)
+    with open(os.path.join(dest, "scrcpy-version.txt"), "w") as f:
+        f.write(ver + "\n")
+    record["scrcpy-server"] = ver + " (Android emulator: fetched from Google on first use)"
+
+
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "code", "tube", "reddit", "rss", "files", "manga")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "code", "tube", "reddit", "rss", "files", "manga", "android")
 
 
 def part_chat(out, v, args, record):
@@ -570,6 +588,7 @@ def main():
     ap.add_argument("--no-pdf", action="store_true")
     ap.add_argument("--no-tubehaus", action="store_true")
     ap.add_argument("--no-manga", action="store_true", help="leave Suwayomi out (about 100 MB)")
+    ap.add_argument("--no-android", action="store_true", help="leave the Android page out")
     ap.add_argument("--with-whisper", action="store_true", help="whisper.cpp for TubeHaus' live captions")
     args = ap.parse_args()
 
@@ -597,6 +616,9 @@ def main():
         part_search(out, v, args, record)
     print("player", flush=True)
     part_player(out)
+    if not args.no_android:
+        print("android", flush=True)
+        part_android(out, v, record)
     print("ffmpeg", flush=True)
     part_ffmpeg(out, record, args)
     if not args.no_tubehaus:

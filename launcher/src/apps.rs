@@ -22,7 +22,7 @@ impl Env<'_> {
 
     /// PATH with bin\ first, and a home, AppData and temp folder of the app's own inside data\home,
     /// so nothing an app writes lands in C:\Users (portable: the whole folder moves as one)
-    fn base_env(&self, app: &str) -> Vec<(String, String)> {
+    pub fn base_env(&self, app: &str) -> Vec<(String, String)> {
         let path = std::env::var("PATH").unwrap_or_default();
         let sep = if cfg!(windows) { ";" } else { ":" };
         let home = self.data.join("home").join(app);
@@ -258,6 +258,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         start_timeout: Duration::from_secs(120),
         policy: Policy::Always,
         prepare: None,
+        stop: None,
     }];
     if have_bridge {
         specs.push(Spec {
@@ -278,6 +279,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
             start_timeout: Duration::from_secs(120),
             policy: Policy::Always,
             prepare: None,
+            stop: None,
         });
     }
     say!(
@@ -402,6 +404,7 @@ pub fn search(e: &Env) -> Option<Spec> {
         start_timeout: Duration::from_secs(90),
         policy: e.idle("SEARCH_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -536,6 +539,7 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
         // saved videos download inside the server: once started it keeps running unless set
         policy: e.idle("TUBEHAUS_IDLE_MIN", 0),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -588,6 +592,7 @@ pub fn redlib(e: &Env) -> Option<Spec> {
         start_timeout: Duration::from_secs(60),
         policy: e.idle("REDLIB_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -634,6 +639,7 @@ pub fn rss(e: &Env, reddit_port: u16) -> Option<Spec> {
         start_timeout: Duration::from_secs(60),
         policy: e.idle("RSS_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -701,6 +707,7 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
             start_timeout: Duration::from_secs(120),
             policy: e.idle("FILES_IDLE_MIN", 30),
             prepare: None,
+            stop: None,
         },
         user,
         password,
@@ -776,6 +783,7 @@ pub fn manga(e: &Env) -> Option<Spec> {
         start_timeout: Duration::from_secs(240),
         policy: e.idle("MANGA_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -852,6 +860,7 @@ pub fn code(e: &Env) -> Option<(Spec, String)> {
             } else {
                 Some(prepare)
             },
+            stop: None,
         },
         token,
     ))

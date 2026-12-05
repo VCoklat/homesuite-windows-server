@@ -78,6 +78,12 @@ pub fn local_hm() -> (u32, u32) {
     )
 }
 
+/// days since 1970-01-01 as "YYYY-MM-DD"
+pub fn date_of(days: i64) -> String {
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719468;
     let era = z.div_euclid(146097);

@@ -10,6 +10,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |
 | **VS Code** | 9405 | `code serve-web` resmi Microsoft (marketplace Microsoft: Copilot, Antigravity) + MinGit |
+| **Android** | 9407 | [Android Emulator](https://developer.android.com/studio/run/emulator) resmi Google (diunduh saat pertama dipakai) + server [scrcpy](https://github.com/Genymobile/scrcpy); tampilan di browser lewat WebCodecs, jembatannya di launcher Rust |
 | **Pemutar** | 9406 | pemutar video/musik PWA sendiri: offline untuk format browser, ffmpeg di PC untuk sisanya |
 | **TubeHaus** | 8080 (http) | [TubeHaus](https://github.com/biolend83/tubehaus), YouTube tanpa iklan |
 | **Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) |

@@ -3,8 +3,8 @@ HomeSuite Server untuk Windows
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
   Chat (WhatsApp di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
-  Cari (mesin pencari), VS Code + Git, TubeHaus (YouTube tanpa iklan), Reddit, pembaca RSS,
-  File PC dari HP, dan Manga.
+  Cari (mesin pencari), VS Code + Git, Android (emulator resmi Google), TubeHaus (YouTube tanpa
+  iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
 atau AppData. Semua data ada di folder "data". Folder ini bisa dipindah ke drive atau PC lain.
 
@@ -20,23 +20,29 @@ Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
   9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
-  9404  Cari                  9405  VS Code   9406  Pemutar
+  9404  Cari                  9405  VS Code   9406  Pemutar   9407  Android
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
 
 HEMAT MEMORI
-Aplikasi berat (Cari, TubeHaus, Reddit, RSS, File, Manga, VS Code) baru menyala saat dibuka:
+Aplikasi berat (Cari, TubeHaus, Reddit, RSS, File, Manga, VS Code, Android) baru menyala saat dibuka:
 halaman "sedang dinyalakan…" muncul beberapa detik, lalu aplikasinya terbuka. Setelah 30 menit
 tidak dipakai (VS Code 60 menit) aplikasi itu mati sendiri. Chat (WhatsApp) SELALU menyala supaya
 pesan terus masuk. Mau semuanya selalu menyala: HOMESUITE_ON_DEMAND=0 di homesuite.env.
 Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
 
 SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
-Chat, Office, PDF, Cari, VS Code, dan Pemutar dibuka lewat https supaya bisa dipasang di HP (PWA)
+Chat, Office, PDF, Cari, VS Code, Pemutar, dan Android dibuka lewat https supaya bisa dipasang di HP (PWA)
 dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya:
   - PC ini: klik kanan Pasang-Sertifikat.cmd > Run as administrator.
   - HP/laptop lain: buka http://<IP-PC>:9400, unduh sertifikat, ikuti petunjuk di halaman itu.
-  - Atau pakai Tailscale (lihat halaman awal), maka sertifikat tidak perlu dipasang.
+  - Atau pakai Tailscale, maka sertifikat tidak perlu dipasang: sekali saja nyalakan MagicDNS dan
+    HTTPS Certificates di https://login.tailscale.com/admin/dns, lalu klik dua kali
+    Tailscale-HTTPS.cmd. Semua aplikasi lalu ada di https://<nama-pc>.<tailnet>.ts.net:<port>
+    (port sama seperti di atas; TubeHaus, Reddit, dll. juga jadi https).
+  - Folder HomeSuite baru (ekstrak ulang tanpa folder data lama) membuat sertifikat baru. Pasang
+    lagi sertifikatnya, atau salin data\caddy\pki dari folder lama sebelum start pertama. Tanda
+    sertifikat belum dipercaya: Chat "Failed to connect", VS Code "WebSocket close ... 1006".
 
 CHAT WHATSAPP
 1. Buka Chat (https://<IP-PC>:9401), pilih Register. Token pendaftaran ada di jendela hitam dan di
@@ -94,6 +100,24 @@ seperti biasa. Saat pertama dibuka, HomeSuite mengunduh program VS Code dari Mic
 Git portabel (MinGit) sudah ada di dalamnya: terminal VS Code langsung bisa memakai git.
 Pengaturan, ekstensi, dan login tersimpan di data\code dan data\home\code.
 
+ANDROID
+https://<IP-PC>:9407 — ponsel Android (emulator resmi Google, dengan Google Play) di browser, juga
+dari HP lewat Tailscale. Sekali saja:
+  1. Klik kanan Aktifkan-Android.cmd > Run as administrator, lalu restart PC (menyalakan fitur
+     Windows "Windows Hypervisor Platform"; virtualisasi di BIOS juga harus aktif, biasanya sudah).
+  2. Buka halaman Android, tekan "Pasang sekarang": emulator dan Android diunduh dari Google
+     (sekitar 2 GB) ke data\android.
+Pemakaian: sentuh/klik = jari (multi-touch di HP), tombol Kembali/Beranda/Aplikasi terbaru di bawah,
+menu ⋮ untuk kualitas, suara, layar penuh, putar layar, volume, dan tempel teks. Di PC: ketik
+langsung, Esc = Kembali, klik kanan = Kembali, Ctrl+V menempel.
+Kualitas: Hemat (default, 24 fps, 540x960, ±850 kbps, cukup untuk 1 Mbps), Tajam (10 fps, untuk
+teks kecil), Lancar (60 fps, untuk game di Wi-Fi rumah).
+Hemat: emulator berjalan tanpa jendela dengan RAM 2 GB, menyala saat halaman dibuka, dan mati
+sendiri 15 menit setelah ditutup. Keadaannya disimpan, jadi menyala lagi dalam beberapa detik.
+Video didekode chip video perangkat (WebCodecs), juga di iPhone (Safari 16.4+).
+Satu perangkat sekaligus: membuka di tempat lain mengambil alih. Android tidak ikut backup (ukurannya
+GB); aplikasinya dipasang ulang dari Play Store. Setelan: bagian Android di homesuite.env.
+
 TUBEHAUS (YOUTUBE TANPA IKLAN)
 http://<IP-PC>:8080 — server baru meminta "setup code": 6 digit yang tertulis di jendela hitam.
 yt-dlp berjalan dengan Python bawaan folder ini, dan bun dipakai untuk tantangan JavaScript YouTube.
@@ -120,12 +144,15 @@ http://<IP-PC>:4567 — start pertama agak lama (1-2 menit). Tambah sumber: Sett
 Extension repositories, lalu Browse > Extensions. Data di data\manga.
 
 BACKUP
-Setiap hari jam 03:00 semua data (chat dan WhatsApp, manga, RSS, File, VS Code, TubeHaus, Cari,
+Setiap hari jam 03:00 (bisa diatur) semua data (chat dan WhatsApp, manga, RSS, File, VS Code, TubeHaus, Cari,
 sertifikat) disimpan ke satu file zip di folder "backups"; 7 backup terakhir disimpan. Saat backup,
 aplikasi berhenti sebentar lalu menyala lagi. Cache dan file sementara tidak ikut.
   - Backup sekarang: tombol "Backup sekarang" di halaman awal (dibuka di PC ini), atau Backup.cmd.
   - Simpan di drive lain (lebih aman): BACKUP_DIR=E:\Backup-HomeSuite di homesuite.env.
     Jam dan jumlah: BACKUP_TIME, BACKUP_KEEP.
+  - Jadwal: BACKUP_SCHEDULE di homesuite.env. Contoh: harian, "3 hari" (tiap 3 hari), mingguan,
+    "senin,kamis", bulanan (tanggal 1), "1,15" (tanggal 1 dan 15), atau manual (hanya saat diminta).
+    Backup yang terlewat karena PC mati dibuat saat HomeSuite berjalan lagi.
   - Mengembalikan: tutup HomeSuite, klik dua kali Restore.cmd, pilih file zip-nya. Data lama
     disimpan dulu sebagai folder data.before-restore-<tanggal>, jadi tidak ada yang hilang.
 
