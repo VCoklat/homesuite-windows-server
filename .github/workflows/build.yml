@@ -511,9 +511,16 @@ jobs:
           if ($code -ne "200") { Write-Host "::error::chat did not come back after the backup ($code)"; $ok = $false }
           # killing the launcher must take every app with it
           Stop-Process -Id $p.Id -Force
-          Start-Sleep 3
+          # a killed process is gone only once its pending disk writes finish (it still logged 3 s later once);
+          # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
+          $gone = $p.WaitForExit(60000)
+          Write-Host "launcher gone: $gone"
           $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "code", "ffmpeg", "node"
-          $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep 1
+            $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }
+            if (-not $left) { break }
+          }
           if ($left) {
             Write-Host "launcher started $($p.StartTime)"
             $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
