@@ -143,7 +143,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            tuwunel-src
             redlib-src
             launcher
           cache-on-failure: true
@@ -159,8 +158,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-Item target/release/HomeSuite-Server.exe | Select-Object Name, Length
 
+      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
+      # and build line stay the same
+      - name: Cached tuwunel.exe
+        id: tuwunel-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: tuwunel-bin/tuwunel.exe
+          # bump the last part when the build line below changes
+          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
+
       # jemalloc and io_uring are Linux-only, so only the portable features
       - name: Build tuwunel.exe (Matrix homeserver)
+        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
         working-directory: tuwunel-src
         shell: pwsh
         env:
@@ -169,7 +179,17 @@ jobs:
           $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
           cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Item target/release/tuwunel.exe | Select-Object Name, Length
+          New-Item -ItemType Directory -Force ../tuwunel-bin | Out-Null
+          Copy-Item target/release/tuwunel.exe ../tuwunel-bin/
+          Get-Item ../tuwunel-bin/tuwunel.exe | Select-Object Name, Length
+
+      # saved at once, so a later failing step does not throw the 30 minutes away
+      - name: Keep tuwunel.exe for the next runs
+        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tuwunel-bin/tuwunel.exe
+          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
       - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
         working-directory: redlib-src
@@ -249,7 +269,7 @@ jobs:
             --cinny-dist web-dist/cinny-src/dist `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
-            --tuwunel-exe tuwunel-src/target/release/tuwunel.exe `
+            --tuwunel-exe tuwunel-bin/tuwunel.exe `
             --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
             --yarr-exe yarr-src/yarr.exe `
@@ -341,11 +361,11 @@ jobs:
           }
           # VS Code takes the token once (302 with a cookie), then serves its workbench
           $html = ""
-          for ($i = 0; $i -lt 90 -and $html -notmatch "workbench"; $i++) {
-            $html = curl.exe -sS -L -c code-cookies.txt -b code-cookies.txt --ssl-no-revoke --cacert $ca "https://localhost:9405/?tkn=$code_token"
-            if ($html -notmatch "workbench") { Start-Sleep 2 }
+          for ($i = 0; $i -lt 90 -and $html -notmatch "Microsoft Corporation"; $i++) {
+            $html = (curl.exe -sS -L -c code-cookies.txt -b code-cookies.txt --ssl-no-revoke --cacert $ca "https://localhost:9405/?tkn=$code_token") -join "`n"
+            if ($html -notmatch "Microsoft Corporation") { Start-Sleep 2 }
           }
-          if ($html -notmatch "workbench") { Write-Host "::error::VS Code with its token did not show the workbench: $($html | Select-Object -First 5)"; $ok = $false } else { Write-Host "VS Code workbench opens with the token" }
+          if ($html -notmatch "Microsoft Corporation") { Write-Host "::error::VS Code with its token did not show the workbench: $($html.Substring(0, [math]::Min(300, $html.Length)))"; $ok = $false } else { Write-Host "VS Code workbench opens with the token" }
           $code = curl.exe -sS -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca -H "Accept: text/html" https://localhost:9405/
           if ($code -ne "401") { Write-Host "::error::VS Code without its token answered $code (expected 401)"; $ok = $false } else { Write-Host "VS Code asks for its token" }
           foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"))) {
