@@ -155,6 +155,8 @@ impl Cfg {
             "RSS_",
             "FILES_",
             "MANGA_",
+            "PLAYER_",
+            "ANDROID_",
         ];
         for (k, v) in std::env::vars() {
             if map.contains_key(&k) || PREFIXES.iter().any(|p| k.starts_with(p)) {
