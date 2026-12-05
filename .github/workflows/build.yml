@@ -334,12 +334,18 @@ jobs:
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
                          "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping",
-                         "https://localhost:9405/?tkn=$code_token",
                          "http://127.0.0.1:8080/api/p/health", "http://127.0.0.1:8484/settings", "http://127.0.0.1:7070/", "http://127.0.0.1:8585/", "http://127.0.0.1:4567/") {
             $code = Get-Url $u
             Write-Host "GET $u -> $code"
             if ($code -ne "200") { Write-Host "::error::$u answered $code"; $ok = $false }
           }
+          # VS Code takes the token once (302 with a cookie), then serves its workbench
+          $html = ""
+          for ($i = 0; $i -lt 90 -and $html -notmatch "workbench"; $i++) {
+            $html = curl.exe -sS -L -c code-cookies.txt -b code-cookies.txt --ssl-no-revoke --cacert $ca "https://localhost:9405/?tkn=$code_token"
+            if ($html -notmatch "workbench") { Start-Sleep 2 }
+          }
+          if ($html -notmatch "workbench") { Write-Host "::error::VS Code with its token did not show the workbench: $($html | Select-Object -First 5)"; $ok = $false } else { Write-Host "VS Code workbench opens with the token" }
           $code = curl.exe -sS -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca -H "Accept: text/html" https://localhost:9405/
           if ($code -ne "401") { Write-Host "::error::VS Code without its token answered $code (expected 401)"; $ok = $false } else { Write-Host "VS Code asks for its token" }
           foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"))) {
