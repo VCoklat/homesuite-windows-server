@@ -308,6 +308,14 @@ jobs:
           $code = $LASTEXITCODE
           Get-Content dist/HomeSuite-Server/data/logs/homesuite.log -Tail 80
           if ($code -ne 0) { exit 1 }
+          # every app must be gone once it has shut down
+          Start-Sleep 3
+          $root = (Resolve-Path dist/HomeSuite-Server).Path
+          $left = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }
+          if ($left) {
+            $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
+            Write-Host "::error::still running after --exit-after-healthy: $($left.Name -join ', ')"; exit 1
+          }
 
       - name: Start it from a folder whose name has spaces
         shell: pwsh
@@ -430,7 +438,11 @@ jobs:
           Start-Sleep 3
           $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "code", "ffmpeg", "node"
           $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }
-          if ($left) { Write-Host "::error::still running after the launcher was killed: $($left.Name -join ', ')"; $ok = $false } else { Write-Host "killing the launcher stopped every app too" }
+          if ($left) {
+            Write-Host "launcher started $($p.StartTime)"
+            $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
+            Write-Host "::error::still running after the launcher was killed: $($left.Name -join ', ')"; $ok = $false
+          } else { Write-Host "killing the launcher stopped every app too" }
           Get-Content "$root/data/logs/homesuite.log" -Tail 60
           if (-not $ok) { exit 1 }
 

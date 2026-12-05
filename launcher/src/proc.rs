@@ -407,8 +407,12 @@ impl Killer {
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
                 );
                 let hp = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-                if !hp.is_null() {
-                    AssignProcessToJobObject(job, hp);
+                if hp.is_null() {
+                    crate::say!("launcher", "process {pid}: could not open it to tie it to HomeSuite (error {})", windows_sys::Win32::Foundation::GetLastError());
+                } else {
+                    if AssignProcessToJobObject(job, hp) == 0 {
+                        crate::say!("launcher", "process {pid}: could not tie it to HomeSuite (error {}); it may outlive a crash", windows_sys::Win32::Foundation::GetLastError());
+                    }
                     CloseHandle(hp);
                 }
             }
