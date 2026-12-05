@@ -124,6 +124,12 @@ impl Android {
         ] {
             env.push((k.into(), v.to_string_lossy().to_string()));
         }
+        // Google Play images only let in an adb whose key they know: the emulator puts
+        // <ANDROID_EMULATOR_HOME>\adbkey.pub into the phone at boot, and adb signs with the same key
+        env.push((
+            "ADB_VENDOR_KEYS".into(),
+            user_home.join("adbkey").to_string_lossy().to_string(),
+        ));
         env.push(("ANDROID_ADB_SERVER_PORT".into(), adb_port.to_string()));
         let version = fs::read_to_string(e.root.join("apps/android/scrcpy-version.txt"))
             .map(|s| s.trim().trim_start_matches('v').to_string())
@@ -213,6 +219,7 @@ impl Android {
                 );
             }
             me.write_avd().map_err(|e| format!("AVD: {e}"))?;
+            me.adb_key()?;
             me.accel_check()
         });
         let me = self.clone();
@@ -290,6 +297,30 @@ impl Android {
             return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
         }
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    }
+
+    /// adb's key pair, made once before the first boot (see ADB_VENDOR_KEYS)
+    fn adb_key(&self) -> Result<(), String> {
+        let key = self
+            .env
+            .iter()
+            .find(|(k, _)| k == "ADB_VENDOR_KEYS")
+            .map(|(_, v)| PathBuf::from(v))
+            .unwrap();
+        if key.exists() && key.with_extension("pub").exists() {
+            return Ok(());
+        }
+        let o = self
+            .adb(&["keygen", &key.to_string_lossy()])
+            .output()
+            .map_err(|e| format!("adb keygen: {e}"))?;
+        if !key.with_extension("pub").exists() {
+            return Err(format!(
+                "adb keygen: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        Ok(())
     }
 
     /// the AVD's two files, written at every start (paths follow the folder when it moves)
@@ -613,13 +644,15 @@ impl Android {
         let t0 = std::time::Instant::now();
         let mut said = false;
         loop {
-            if let Ok(v) = self
+            match self
                 .adb_out(&["-s", &serial, "shell", "getprop", "sys.boot_completed"])
                 .await
             {
-                if v.trim() == "1" {
-                    return Ok(());
+                Ok(v) if v.trim() == "1" => return Ok(()),
+                Err(e) if e.contains("unauthorized") && t0.elapsed() > Duration::from_secs(120) => {
+                    return Err("Android menolak adb (unauthorized). Matikan Android, hapus folder data\\android\\avd, lalu buka lagi.".into());
                 }
+                _ => {}
             }
             if !said {
                 let _ = tx.try_send(Message::text(
