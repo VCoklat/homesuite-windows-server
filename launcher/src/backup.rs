@@ -42,7 +42,7 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "files" && two == "cache")
         || (top == "manga" && matches!(two, "tmp" | "cache"))
         || (top == "search" && two == "cache")
-        || (top == "code" && matches!(two, "server" | "cli" | "cli-data"))
+        || (top == "code" && matches!(two, "cli" | "cli-data"))
         || (top == "caddy" && matches!(two, "locks" | "certificates" | "acme"))
 }
 
@@ -304,7 +304,7 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
             )
         })?;
         // what a backup leaves out (logs, VS Code's server program) is carried over
-        for rel in ["logs", "code/server", "code/cli", "code/cli-data"] {
+        for rel in ["logs", "code/cli", "code/cli-data"] {
             let (from, to) = (keep.join(rel), staging.join(rel));
             if from.exists() && !to.exists() {
                 let _ = fs::create_dir_all(to.parent().unwrap());

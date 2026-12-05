@@ -823,12 +823,10 @@ pub fn code(e: &Env) -> Option<(Spec, String)> {
         "--connection-token-file".into(),
         token_file.to_string_lossy().to_string(),
         "--accept-server-license-terms".into(),
+        // settings (vscode\data) and extensions (vscode\extensions) live here and go into backups;
+        // the downloaded VS Code server itself is kept in cli-data (VSCODE_CLI_DATA_DIR) and is not backed up
         "--server-data-dir".into(),
-        dir.join("server").to_string_lossy().to_string(),
-        "--user-data-dir".into(),
-        dir.join("user").to_string_lossy().to_string(),
-        "--extensions-dir".into(),
-        dir.join("extensions").to_string_lossy().to_string(),
+        dir.join("vscode").to_string_lossy().to_string(),
     ];
     let prepare: Box<dyn Fn() -> Result<(), String> + Send + Sync> = Box::new(move || {
         if program_ready(&cli_dl) {
