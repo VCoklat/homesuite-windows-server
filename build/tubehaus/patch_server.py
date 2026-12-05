@@ -29,6 +29,9 @@ SERVER_FIXES = [
 def apply(path, fixes):
     with open(path, encoding="utf-8", newline="") as f:
         src = f.read()
+    # a Windows checkout may have CRLF line endings (upstream's .gitattributes: text=auto): patch as LF, write back as found
+    crlf = "\r\n" in src
+    src = src.replace("\r\n", "\n")
     for old, new, count in fixes:
         n = src.count(old)
         if n == 0 and new in src:
@@ -38,6 +41,8 @@ def apply(path, fixes):
             sys.exit(f"{path}: expected {count or 'some'} of {old!r}, found {n}; upstream changed, update build/patch_server.py")
         src = src.replace(old, new)
         print(f"{path}: patched {n}x {old[:60]}")
+    if crlf:
+        src = src.replace("\n", "\r\n")
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(src)
 
