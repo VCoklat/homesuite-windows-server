@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14111c">
+<title>Pemutar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="hs/player.svg">
+<link rel="apple-touch-icon" href="hs/player-180.png">
+<style>
+:root { --bg:#14111c; --panel:#1e1a29; --line:#2e2840; --fg:#ece8f6; --dim:#9d95b3; --acc:#8f68f0; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, "Segoe UI", sans-serif; }
+body { display:flex; flex-direction:column; }
+header { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); }
+header h1 { font-size:16px; margin:0 auto 0 4px; font-weight:600; display:flex; align-items:center; gap:8px; }
+header h1 img { width:22px; height:22px; }
+button, select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:inherit; cursor:pointer; }
+button:hover, select:hover { border-color:var(--acc); }
+button.on { background:var(--acc); border-color:var(--acc); }
+main { flex:1; display:flex; min-height:0; }
+#stage { flex:1; position:relative; background:#000; display:flex; align-items:center; justify-content:center; min-width:0; overflow:hidden; }
+video { width:100%; height:100%; object-fit:contain; background:#000; }
+#empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; color:var(--dim); text-align:center; padding:20px; }
+#empty b { color:var(--fg); font-size:18px; }
+#audioart { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; pointer-events:none; }
+#audioart img { width:120px; height:120px; opacity:.9; }
+#audioart div { font-size:18px; max-width:80%; text-align:center; word-break:break-word; }
+#subs { position:absolute; left:5%; right:5%; bottom:84px; text-align:center; pointer-events:none; }
+#subs span { background:rgba(0,0,0,.72); color:#fff; padding:2px 8px; border-radius:4px; font-size:clamp(16px, 2.6vw, 30px); line-height:1.35; white-space:pre-line; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+#msg { position:absolute; top:12px; left:50%; transform:translateX(-50%); background:rgba(20,17,28,.92); border:1px solid var(--line); padding:8px 14px; border-radius:10px; display:none; max-width:90%; text-align:center; }
+#bar { position:absolute; left:0; right:0; bottom:0; padding:8px 12px 10px; background:linear-gradient(transparent, rgba(0,0,0,.85)); transition:opacity .25s; }
+#stage.idle #bar { opacity:0; }
+#stage.idle { cursor:none; }
+#seek { width:100%; accent-color:var(--acc); margin:0 0 6px; }
+.row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.row button, .row select { padding:4px 8px; background:rgba(30,26,41,.85); }
+#time { font-variant-numeric:tabular-nums; color:#ddd; margin:0 6px; }
+#vol { width:90px; accent-color:var(--acc); }
+.grow { flex:1; }
+aside { width:300px; border-left:1px solid var(--line); display:flex; flex-direction:column; background:var(--panel); }
+aside.hide { display:none; }
+aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:10px 12px 6px; display:flex; justify-content:space-between; }
+#list { list-style:none; margin:0; padding:0 6px 10px; overflow:auto; flex:1; }
+#list li { padding:7px 8px; border-radius:8px; cursor:pointer; display:flex; gap:8px; align-items:center; }
+#list li:hover { background:var(--line); }
+#list li.cur { background:var(--acc); }
+#list li .n { flex:1; word-break:break-word; }
+#list li .x { opacity:.6; background:none; border:0; padding:0 4px; }
+#list li .tag { font-size:11px; color:var(--dim); }
+#list li.cur .tag { color:#eee; }
+#drop { position:fixed; inset:0; background:rgba(143,104,240,.25); border:3px dashed var(--acc); display:none; align-items:center; justify-content:center; font-size:22px; z-index:9; }
+#prog { width:220px; accent-color:var(--acc); }
+@media (max-width: 720px) { aside { position:absolute; right:0; top:52px; bottom:0; width:85%; z-index:5; } #vol { width:60px; } .wide { display:none; } }
+kbd { background:var(--line); border-radius:4px; padding:0 5px; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><img src="hs/player.svg" alt="">Pemutar</h1>
+  <button id="open" title="Buka file video, audio atau subtitle (O)">Buka file</button>
+  <button id="togglelist" title="Daftar putar (L)">Daftar</button>
+  <input id="file" type="file" multiple hidden accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.mov,.ts,.m2ts,.mts,.vob,.3gp,.rm,.rmvb,.mpg,.mpeg,.wma,.ape,.ac3,.dts,.amr,.mka,.srt,.vtt,.ass,.ssa">
+</header>
+<main>
+  <div id="stage">
+    <video id="v" playsinline preload="metadata"></video>
+    <div id="audioart"><img src="hs/player.svg" alt=""><div id="arttitle"></div></div>
+    <div id="empty">
+      <b>Seret file video atau audio ke sini</b>
+      <div>atau tekan <button id="open2">Buka file</button></div>
+      <div style="max-width:520px">Format yang didukung browser diputar langsung di perangkat ini, juga tanpa internet.
+      Format lain (misalnya MKV dengan HEVC, AVI, WMV, FLV, AC3/DTS) diputar lewat server HomeSuite.</div>
+      <div class="wide" style="font-size:12px">Spasi putar/jeda · ←/→ 5 detik · J/L 10 detik · ↑/↓ volume · M bisu · F layar penuh · N/P berikutnya/sebelumnya · [ ] kecepatan · C subtitle</div>
+    </div>
+    <div id="subs"></div>
+    <div id="msg"></div>
+    <div id="bar">
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Posisi">
+      <div class="row">
+        <button id="prev" title="Sebelumnya (P)">⏮</button>
+        <button id="play" title="Putar/jeda (Spasi)">▶</button>
+        <button id="next" title="Berikutnya (N)">⏭</button>
+        <span id="time">0:00 / 0:00</span>
+        <span class="grow"></span>
+        <button id="mute" title="Bisu (M)">🔊</button>
+        <input id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <select id="speed" title="Kecepatan ([ ])">
+          <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="3">3×</option>
+        </select>
+        <select id="audio" title="Trek suara" hidden></select>
+        <select id="sub" title="Subtitle (C)"><option value="">Subtitle: mati</option></select>
+        <button id="loop" title="Ulangi: mati / satu / semua">↻</button>
+        <button id="pip" class="wide" title="Gambar dalam gambar">⧉</button>
+        <button id="full" title="Layar penuh (F)">⛶</button>
+      </div>
+    </div>
+  </div>
+  <aside id="side">
+    <h2><span>Daftar putar</span><button id="clear" title="Kosongkan">Kosongkan</button></h2>
+    <ul id="list"></ul>
+  </aside>
+</main>
+<div id="drop">Lepaskan untuk menambah ke daftar putar</div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const v = $('v'), stage = $('stage');
+const SUB_EXT = /\.(srt|vtt|ass|ssa)$/i;
+const VIDEO_EXT = /\.(mp4|m4v|mkv|webm|avi|wmv|flv|mov|ts|m2ts|mts|vob|3gp|rm|rmvb|mpg|mpeg|ogv|asf|divx|f4v)$/i;
+const isSafari = /^((?!chrome|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
+
+let list = [];          // {file, name, key, mode, server:{id,duration,audio,subs}, subs:[{label, cues}]}
+let cur = -1;
+let offset = 0;         // server stream: the time the stream starts at
+let loopMode = 0;       // 0 off, 1 one, 2 all
+let cues = null;        // shown subtitle cues [{s,e,t}]
+let audioIdx = 0;
+let seeking = false;
+
+// ------------------------------------------------------------------ small helpers
+function fmt(t) {
+  if (!isFinite(t) || t < 0) t = 0;
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t % 60);
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+}
+let msgTimer;
+function say(text, ms = 3500) {
+  const m = $('msg');
+  m.textContent = text; m.style.display = text ? 'block' : 'none';
+  clearTimeout(msgTimer);
+  if (text && ms) msgTimer = setTimeout(() => (m.style.display = 'none'), ms);
+}
+const keyOf = (f) => 'pos:' + f.name + ':' + f.size;
+const now = () => offset + (v.currentTime || 0);
+const duration = () => { const it = list[cur]; return it && it.mode !== 'native' && it.server ? it.server.duration : v.duration; };
+
+// ------------------------------------------------------------------ subtitles (own renderer: same for local and server playback)
+function parseTime(s) {
+  const p = s.trim().replace(',', '.').split(':').map(Number);
+  return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+}
+function parseVtt(text) {
+  const out = [];
+  const blocks = text.replace(/\r/g, '').split(/\n\n+/);
+  for (const b of blocks) {
+    const lines = b.split('\n');
+    const i = lines.findIndex((l) => l.includes('-->'));
+    if (i < 0) continue;
+    const [a, z] = lines[i].split('-->');
+    const t = lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').trim();
+    if (t) out.push({ s: parseTime(a), e: parseTime(z.trim().split(/\s+/)[0]), t });
+  }
+  return out.sort((x, y) => x.s - y.s);
+}
+function parseAss(text) {
+  const out = [];
+  let fmtCols = null;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (line.startsWith('Format:') && !fmtCols) fmtCols = line.slice(7).split(',').map((s) => s.trim().toLowerCase());
+    if (!line.startsWith('Dialogue:') || !fmtCols) continue;
+    const parts = line.slice(9).split(',');
+    const textCol = fmtCols.indexOf('text');
+    const get = (k) => parts[fmtCols.indexOf(k)];
+    const t = parts.slice(textCol).join(',').replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n').trim();
+    if (t) out.push({ s: parseTime(get('start')), e: parseTime(get('end')), t });
+  }
+  return out.sort((x, y) => x.s - y.s);
+}
+function showSubs() {
+  const box = $('subs');
+  if (!cues) { box.innerHTML = ''; return; }
+  const t = now();
+  const on = cues.filter((c) => c.s <= t && t < c.e).map((c) => c.t);
+  const html = on.length ? '<span></span>' : '';
+  if (box.dataset.t !== on.join('|')) {
+    box.dataset.t = on.join('|');
+    box.innerHTML = html;
+    if (html) box.firstChild.textContent = on.join('\n');
+  }
+}
+function fillSubMenu() {
+  const it = list[cur], sel = $('sub');
+  sel.innerHTML = '<option value="">Subtitle: mati</option>';
+  if (!it) return;
+  it.subs.forEach((s, i) => sel.add(new Option(s.label, 'l' + i)));
+  (it.server?.subs || []).forEach((s, i) => sel.add(new Option('Bawaan: ' + (s.title || s.lang || 'trek ' + (i + 1)), 's' + i)));
+  sel.add(new Option('Tambah file subtitle…', 'add'));
+}
+async function pickSub(val) {
+  const it = list[cur];
+  cues = null; showSubs();
+  if (!val || !it) return;
+  if (val === 'add') { $('sub').value = ''; return $('file').click(); }
+  if (val[0] === 'l') { cues = it.subs[+val.slice(1)].cues; return showSubs(); }
+  try {
+    const r = await fetch('api/subs/' + it.server.id + '.vtt?s=' + val.slice(1));
+    if (!r.ok) throw new Error(await r.text());
+    cues = parseVtt(await r.text());
+  } catch (e) { say('Subtitle tidak bisa ditampilkan: ' + e.message); $('sub').value = ''; }
+}
+async function addSubFile(f) {
+  const text = await f.text();
+  const parsed = /\.(ass|ssa)$/i.test(f.name) ? parseAss(text) : parseVtt(text);
+  if (!parsed.length) return say('File subtitle ' + f.name + ' kosong atau tidak dikenali');
+  // to the playing item, or the item with the same base name
+  const base = f.name.replace(/(\.[a-z]{2,3})?\.(srt|vtt|ass|ssa)$/i, '').toLowerCase();
+  let it = list.find((x) => x.name.replace(/\.[^.]+$/, '').toLowerCase() === base) || list[cur];
+  if (!it) return say('Buka videonya dulu, lalu tambahkan subtitle');
+  it.subs.push({ label: f.name, cues: parsed });
+  if (it === list[cur]) { fillSubMenu(); $('sub').value = 'l' + (it.subs.length - 1); cues = parsed; showSubs(); }
+  say('Subtitle ditambahkan: ' + f.name);
+}
+
+// ------------------------------------------------------------------ playlist
+function render() {
+  const ul = $('list');
+  ul.innerHTML = '';
+  list.forEach((it, i) => {
+    const li = document.createElement('li');
+    if (i === cur) li.className = 'cur';
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = it.name;
+    const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = it.mode === 'native' ? '' : it.mode ? 'server' : '';
+    const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.title = 'Hapus dari daftar';
+    x.onclick = (e) => { e.stopPropagation(); remove(i); };
+    li.append(n, tag, x);
+    li.onclick = () => play(i);
+    ul.append(li);
+  });
+  $('empty').style.display = list.length ? 'none' : 'flex';
+}
+function remove(i) {
+  list.splice(i, 1);
+  if (i === cur) { stop(); cur = -1; if (list.length) play(Math.min(i, list.length - 1)); }
+  else if (i < cur) cur--;
+  render();
+}
+async function addFiles(files, autoplay = true) {
+  const media = [], subs = [];
+  for (const f of files) (SUB_EXT.test(f.name) ? subs : media).push(f);
+  const first = list.length;
+  for (const f of media) list.push({ file: f, name: f.name, key: keyOf(f), mode: null, server: null, subs: [] });
+  render();
+  if (media.length && autoplay && (cur < 0 || v.paused)) await play(first);
+  for (const s of subs) await addSubFile(s);
+}
+
+// ------------------------------------------------------------------ playing
+let blobUrl = null;
+function stop() {
+  saveSpot();
+  v.pause(); v.removeAttribute('src'); v.load();
+  if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+  offset = 0; cues = null; showSubs();
+}
+function looksVideo(it) { return (it.file.type || '').startsWith('video/') || VIDEO_EXT.test(it.name); }
+
+// plays the file in this browser; false if the browser cannot (then the server converts it)
+function tryNative(it, at) {
+  return new Promise((resolve) => {
+    blobUrl = URL.createObjectURL(it.file);
+    let done = false;
+    const finish = (ok) => { if (done) return; done = true; v.onerror = null; v.onloadedmetadata = null; clearTimeout(timer); resolve(ok); };
+    v.onerror = () => finish(false);
+    v.onloadedmetadata = () => {
+      // a video whose picture the browser cannot decode loads as sound only
+      if (looksVideo(it) && !v.videoWidth) return finish(false);
+      // a sound track the browser cannot decode: the file plays silently (Chrome reports no audio)
+      if ('mozHasAudio' in v && !v.mozHasAudio && !looksVideo(it)) return finish(false);
+      finish(true);
+    };
+    const timer = setTimeout(() => finish(false), 15000);
+    v.src = blobUrl;
+    if (at) v.currentTime = at;
+  });
+}
+let serverOk = null;
+async function serverUp() {
+  try { const r = await fetch('api/ping', { cache: 'no-store' }); serverOk = r.ok; } catch (e) { serverOk = false; }
+  return serverOk;
+}
+function upload(it) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', 'api/upload');
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => e.lengthComputable && say('Mengirim ke server untuk diputar: ' + Math.round(e.loaded / e.total * 100) + '%', 0);
+    x.onload = () => {
+      if (x.status !== 200) return reject(new Error(x.responseText || ('HTTP ' + x.status)));
+      try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(e); }
+    };
+    x.onerror = () => reject(new Error('server tidak terjangkau'));
+    x.send(it.file);
+  });
+}
+function serverSrc(it, t) {
+  const id = it.server.id;
+  if (isSafari) return 'api/hls/' + id + '/' + audioIdx + '/index.m3u8';
+  return 'api/stream/' + id + '.mp4?t=' + t.toFixed(2) + '&a=' + audioIdx;
+}
+async function startServer(it, t, autoplay = true) {
+  if (isSafari) { offset = 0; v.src = serverSrc(it, 0); v.addEventListener('loadedmetadata', () => { if (t) v.currentTime = t; }, { once: true }); }
+  else { offset = t; v.src = serverSrc(it, t); }
+  if (autoplay) v.play().catch(() => {});
+}
+async function play(i, autoplay = true) {
+  if (i < 0 || i >= list.length) return;
+  stop();
+  cur = i; audioIdx = 0;
+  const it = list[i];
+  render(); fillSubMenu();
+  $('arttitle').textContent = it.name;
+  document.title = it.name + ' · Pemutar';
+  const at = +localStorage.getItem(it.key) || 0;
+  if (it.mode !== 'server' && await tryNative(it, at)) {
+    it.mode = 'native';
+  } else {
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+    v.removeAttribute('src');
+    if (!it.server) {
+      if (!(await serverUp())) {
+        render();
+        return say('Format ini tidak didukung browser. Untuk memutarnya, perangkat ini perlu tersambung ke server HomeSuite.', 9000);
+      }
+      try { it.server = await upload(it); }
+      catch (e) { render(); return say('Tidak bisa diputar: ' + e.message, 9000); }
+      say('');
+    }
+    it.mode = 'server';
+    await startServer(it, at, autoplay);
+  }
+  render(); fillSubMenu(); fillAudioMenu();
+  $('audioart').style.display = looksVideo(it) && (it.mode !== 'server' || it.server.video.length) ? 'none' : 'flex';
+  if (at > 5) say('Melanjutkan dari ' + fmt(at));
+  if (it.mode === 'native' && looksVideo(it)) checkSound(it);
+  if (autoplay) v.play().catch(() => {});
+  mediaSession(it);
+}
+// Chrome plays a video whose sound it cannot decode (AC3, DTS, ...) without sound and without an error
+function checkSound(it) {
+  if (!('webkitAudioDecodedByteCount' in v)) return;
+  const check = () => {
+    if (list[cur] !== it || it.mode !== 'native') return;
+    if (v.currentTime < 2) return v.addEventListener('timeupdate', check, { once: true });
+    if (v.webkitAudioDecodedByteCount > 0) return;
+    const m = $('msg');
+    m.innerHTML = 'Tidak ada suara? Suara di file ini mungkin tidak didukung browser. <button>Putar lewat server</button>';
+    m.style.display = 'block';
+    clearTimeout(msgTimer); msgTimer = setTimeout(() => (m.style.display = 'none'), 12000);
+    m.querySelector('button').onclick = () => { m.style.display = 'none'; const t = now(); it.mode = 'server'; localStorage.setItem(it.key, t.toFixed(1)); play(cur); };
+  };
+  v.addEventListener('timeupdate', check, { once: true });
+}
+function fillAudioMenu() {
+  const it = list[cur], sel = $('audio');
+  sel.innerHTML = '';
+  const tracks = it?.mode === 'server' ? it.server.audio : [];
+  if (it?.mode === 'native' && v.audioTracks && v.audioTracks.length > 1) {
+    for (let i = 0; i < v.audioTracks.length; i++) sel.add(new Option('Suara: ' + (v.audioTracks[i].label || v.audioTracks[i].language || 'trek ' + (i + 1)), i));
+  } else {
+    tracks.forEach((a, i) => sel.add(new Option('Suara: ' + (a.title || a.lang || 'trek ' + (i + 1)) + (a.channels > 2 ? ' ' + a.channels + 'ch' : ''), i)));
+  }
+  sel.hidden = sel.options.length < 2;
+  sel.value = audioIdx;
+}
+$('audio').onchange = async (e) => {
+  const it = list[cur]; const i = +e.target.value;
+  if (it.mode === 'native') { for (let k = 0; k < v.audioTracks.length; k++) v.audioTracks[k].enabled = k === i; return; }
+  const t = now(); audioIdx = i;
+  await startServer(it, t);
+};
+function seekTo(t) {
+  const it = list[cur]; if (!it) return;
+  const d = duration();
+  t = Math.max(0, Math.min(t, (isFinite(d) ? d : t) - 0.2));
+  if (it.mode === 'server' && !isSafari) {
+    // the server stream starts at the asked time: buffered parts are reused, the rest starts again there
+    const local = t - offset;
+    if (local >= 0 && v.buffered.length && local <= v.buffered.end(v.buffered.length - 1)) v.currentTime = local;
+    else startServer(it, t);
+  } else v.currentTime = t;
+  showSubs();
+}
+function saveSpot() {
+  const it = list[cur]; if (!it) return;
+  const t = now(), d = duration();
+  if (t > 10 && isFinite(d) && t < d - 15) localStorage.setItem(it.key, t.toFixed(1));
+  else localStorage.removeItem(it.key);
+}
+function next(step = 1, auto = false) {
+  if (!list.length) return;
+  let i = cur + step;
+  if (i >= list.length) { if (auto && loopMode !== 2) return; i = 0; }
+  if (i < 0) i = list.length - 1;
+  play(i);
+}
+function mediaSession(it) {
+  if (!('mediaSession' in navigator)) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: it.name, artist: 'HomeSuite', artwork: [{ src: 'hs/player-512.png', sizes: '512x512', type: 'image/png' }] });
+  const ms = navigator.mediaSession;
+  ms.setActionHandler('play', () => v.play()); ms.setActionHandler('pause', () => v.pause());
+  ms.setActionHandler('previoustrack', () => next(-1)); ms.setActionHandler('nexttrack', () => next(1));
+  try { ms.setActionHandler('seekto', (d) => seekTo(d.seekTime)); } catch (e) {}
+}
+
+// ------------------------------------------------------------------ controls
+v.addEventListener('timeupdate', () => {
+  const d = duration(), t = now();
+  if (!seeking && isFinite(d) && d > 0) $('seek').value = Math.round(t / d * 1000);
+  $('time').textContent = fmt(t) + ' / ' + fmt(d);
+  showSubs();
+  if (Math.floor(t) % 5 === 0) saveSpot();
+});
+v.addEventListener('play', () => ($('play').textContent = '⏸'));
+v.addEventListener('pause', () => { $('play').textContent = '▶'; saveSpot(); });
+v.addEventListener('ended', () => {
+  const it = list[cur]; if (it) localStorage.removeItem(it.key);
+  if (loopMode === 1) { seekTo(0); v.play(); } else next(1, true);
+});
+v.addEventListener('error', () => {
+  const it = list[cur];
+  if (it && it.mode === 'server' && v.error) say('Pemutaran dari server terputus. Tekan ▶ untuk mencoba lagi.', 6000);
+});
+v.addEventListener('click', () => (v.paused ? v.play() : v.pause()));
+v.addEventListener('dblclick', toggleFull);
+$('seek').addEventListener('input', () => { seeking = true; const d = duration(); $('time').textContent = fmt($('seek').value / 1000 * d) + ' / ' + fmt(d); });
+$('seek').addEventListener('change', () => { seeking = false; seekTo($('seek').value / 1000 * duration()); });
+$('play').onclick = () => { if (cur < 0 && list.length) return play(0); if (v.error && list[cur]) return play(cur); v.paused ? v.play() : v.pause(); };
+$('prev').onclick = () => (now() > 4 ? seekTo(0) : next(-1));
+$('next').onclick = () => next(1);
+$('vol').oninput = (e) => { v.volume = +e.target.value; v.muted = false; localStorage.setItem('vol', v.volume); };
+v.addEventListener('volumechange', () => { $('mute').textContent = v.muted || !v.volume ? '🔇' : '🔊'; $('vol').value = v.muted ? 0 : v.volume; });
+$('mute').onclick = () => (v.muted = !v.muted);
+$('speed').onchange = (e) => (v.playbackRate = +e.target.value);
+v.addEventListener('loadedmetadata', () => (v.playbackRate = +$('speed').value));
+$('sub').onchange = (e) => pickSub(e.target.value);
+$('loop').onclick = () => {
+  loopMode = (loopMode + 1) % 3;
+  $('loop').className = loopMode ? 'on' : '';
+  $('loop').textContent = ['↻', '↻1', '↻∞'][loopMode];
+  say(['Ulangi: mati', 'Ulangi: file ini', 'Ulangi: semua'][loopMode], 1500);
+};
+$('pip').onclick = () => (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.()).catch?.(() => {});
+function toggleFull() { document.fullscreenElement ? document.exitFullscreen() : (stage.requestFullscreen ? stage.requestFullscreen() : v.webkitEnterFullscreen?.()); }
+$('full').onclick = toggleFull;
+$('open').onclick = $('open2').onclick = () => $('file').click();
+$('file').onchange = (e) => { addFiles([...e.target.files]); e.target.value = ''; };
+$('togglelist').onclick = () => $('side').classList.toggle('hide');
+$('clear').onclick = () => { stop(); list = []; cur = -1; render(); document.title = 'Pemutar'; };
+if (innerWidth < 720) $('side').classList.add('hide');
+v.volume = +(localStorage.getItem('vol') ?? 1);
+
+let idleTimer;
+function wake() { stage.classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(() => !v.paused && stage.classList.add('idle'), 2500); }
+stage.addEventListener('mousemove', wake); stage.addEventListener('touchstart', wake, { passive: true });
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.target.tagName === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  const act = {
+    ' ': () => $('play').click(), k: () => $('play').click(),
+    arrowleft: () => seekTo(now() - 5), arrowright: () => seekTo(now() + 5),
+    j: () => seekTo(now() - 10), l: () => seekTo(now() + 10),
+    arrowup: () => (v.volume = Math.min(1, v.volume + 0.05)), arrowdown: () => (v.volume = Math.max(0, v.volume - 0.05)),
+    m: () => (v.muted = !v.muted), f: toggleFull, n: () => next(1), p: () => next(-1), o: () => $('file').click(),
+    '[': () => stepSpeed(-1), ']': () => stepSpeed(1),
+    c: () => { const s = $('sub'); const opts = [...s.options].filter((o) => o.value !== 'add'); const i = opts.findIndex((o) => o.value === s.value); s.value = opts[(i + 1) % opts.length].value; pickSub(s.value); say(s.selectedOptions[0].text, 1500); },
+  }[k];
+  if (!act && /^[0-9]$/.test(k)) { const d = duration(); if (isFinite(d)) seekTo(d * +k / 10); e.preventDefault(); return; }
+  if (act) { e.preventDefault(); act(); wake(); }
+});
+function stepSpeed(d) {
+  const s = $('speed'); s.selectedIndex = Math.max(0, Math.min(s.options.length - 1, s.selectedIndex + d));
+  v.playbackRate = +s.value; say('Kecepatan ' + s.value + '×', 1200);
+}
+
+// drag and drop
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if (e.dataTransfer?.types?.includes('Files')) { dragDepth++; $('drop').style.display = 'flex'; e.preventDefault(); } });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('drop').style.display = 'none'; } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').style.display = 'none'; addFiles([...e.dataTransfer.files]); });
+
+// opened from Windows ("Open with" / default app for video and audio)
+if ('launchQueue' in window) {
+  launchQueue.setConsumer(async (p) => {
+    if (!p.files?.length) return;
+    const files = await Promise.all(p.files.map((h) => h.getFile()));
+    const had = list.length;
+    await addFiles(files, false);
+    const firstNew = list.findIndex((it, i) => i >= had);
+    if (firstNew >= 0) play(firstNew);
+  });
+}
+addEventListener('beforeunload', saveSpot);
+document.addEventListener('visibilitychange', () => document.hidden && saveSpot());
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+render();
+</script>
+</body>
+</html>

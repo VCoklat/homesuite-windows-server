@@ -6,6 +6,22 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="PDF" />
     <script>
+      // opened from Windows ("Open with" / the default app for .pdf): the file is handed to PdfCraft
+      // as if it had been dropped onto it
+      if ('launchQueue' in window) {
+        launchQueue.setConsumer(async (params) => {
+          if (!params.files || !params.files.length) return;
+          const files = await Promise.all(params.files.map((h) => h.getFile()));
+          const drop = (tries) => {
+            const c = document.querySelector('canvas');
+            if (!c || !window.wasmBindings) return tries > 0 && setTimeout(() => drop(tries - 1), 250);
+            const dt = new DataTransfer();
+            files.forEach((f) => dt.items.add(f));
+            for (const t of ['dragenter', 'dragover', 'drop']) c.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true }));
+          };
+          setTimeout(() => drop(80), 300);
+        });
+      }
       if ('serviceWorker' in navigator) {
         addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
       }

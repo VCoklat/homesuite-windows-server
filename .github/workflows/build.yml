@@ -123,15 +123,54 @@ jobs:
           path: degoog-src
           fetch-depth: 1
 
+      # Redlib (Reddit) has no Windows release either; yarr (RSS) is built with its "Auto full text" patch
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.redlib_repo }}
+          ref: ${{ steps.v.outputs.redlib }}
+          path: redlib-src
+          fetch-depth: 1
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.yarr_repo }}
+          ref: ${{ steps.v.outputs.yarr }}
+          path: yarr-src
+          fetch-depth: 1
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tuwunel-src
+          workspaces: |
+            redlib-src
+            launcher
           cache-on-failure: true
+
+      # the launcher and web server (Rust): replaces the Python launcher and Caddy
+      - name: Build HomeSuite-Server.exe
+        working-directory: launcher
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item target/release/HomeSuite-Server.exe | Select-Object Name, Length
+
+      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
+      # and build line stay the same
+      - name: Cached tuwunel.exe
+        id: tuwunel-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: tuwunel-bin/tuwunel.exe
+          # bump the last part when the build line below changes
+          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
 
       # jemalloc and io_uring are Linux-only, so only the portable features
       - name: Build tuwunel.exe (Matrix homeserver)
+        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
         working-directory: tuwunel-src
         shell: pwsh
         env:
@@ -140,7 +179,31 @@ jobs:
           $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
           cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Item target/release/tuwunel.exe | Select-Object Name, Length
+          New-Item -ItemType Directory -Force ../tuwunel-bin | Out-Null
+          Copy-Item target/release/tuwunel.exe ../tuwunel-bin/
+          Get-Item ../tuwunel-bin/tuwunel.exe | Select-Object Name, Length
+
+      # saved at once, so a later failing step does not throw the 30 minutes away
+      - name: Keep tuwunel.exe for the next runs
+        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tuwunel-bin/tuwunel.exe
+          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
+
+      - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
+        working-directory: redlib-src
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          python ../build/tubehaus/patch_redlib.py .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          choco install nasm --no-progress -y
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+          cargo build --release --locked --bin redlib
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: actions/setup-go@v6
         with:
@@ -157,6 +220,24 @@ jobs:
           go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o mautrix-whatsapp.exe ./cmd/mautrix-whatsapp
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./mautrix-whatsapp.exe --version
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24.13.1"
+
+      - name: Build yarr.exe (RSS reader)
+        shell: pwsh
+        run: |
+          python build/tubehaus/patch_yarr.py yarr-src
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Push-Location yarr-src
+          npm ci --no-audit --no-fund
+          npm run build -- --minify
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:CGO_ENABLED = "1"
+          go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr.exe ./cmd/yarr
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -175,6 +256,12 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # only to trim the manga server's Java (jlink); nothing of this JDK ships
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.v.outputs.java }}
+
       - name: Assemble the folder
         shell: pwsh
         run: |
@@ -182,37 +269,67 @@ jobs:
             --cinny-dist web-dist/cinny-src/dist `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
-            --tuwunel-exe tuwunel-src/target/release/tuwunel.exe `
-            --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe
+            --tuwunel-exe tuwunel-bin/tuwunel.exe `
+            --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe `
+            --redlib-exe redlib-src/target/release/redlib.exe `
+            --yarr-exe yarr-src/yarr.exe `
+            --launcher-exe launcher/target/release/HomeSuite-Server.exe `
+            --jdk "$env:JAVA_HOME"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content dist/HomeSuite-Server/VERSIONS.txt
 
-      - name: Build HomeSuite-Server.exe
+      - name: The bundled tools run from the folder
         shell: pwsh
         run: |
-          pip install pyinstaller
-          # one folder, not --onefile: a single process (no unpacking to %TEMP%), so stopping it stops everything
-          pyinstaller --noconfirm --onedir --console --name HomeSuite-Server --contents-directory launcher-lib --distpath dist/launcher --workpath work launcher/homesuite_launcher.py
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Copy-Item -Recurse -Force dist/launcher/HomeSuite-Server/* dist/HomeSuite-Server/
+          $r = "dist/HomeSuite-Server"
+          $ok = $true
+          & "$r/python/python.exe" -m yt_dlp --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/python/python.exe" -c "import yt_dlp_ejs, Cryptodome, brotli, websockets; print('yt-dlp extras ok')"; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/bin/git/cmd/git.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/bin/bun.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
+          Write-Host "folder: $([math]::Round($size / 1MB)) MB"
+          foreach ($d in "apps", "bin", "python", "suwayomi", "tubehaus") {
+            $s = (Get-ChildItem -Recurse "$r/$d" -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            Write-Host "  ${d}: $([math]::Round($s / 1MB)) MB"
+          }
+          if (-not $ok) { exit 1 }
 
-      - name: Start it and wait for every app
+      # every app at once (nothing waits to be opened), then shut down
+      - name: Start everything and wait until each app answers
         shell: pwsh
+        env:
+          HOMESUITE_ON_DEMAND: "0"
         run: |
           dist/HomeSuite-Server/HomeSuite-Server.exe --no-browser --exit-after-healthy
-          if ($LASTEXITCODE -ne 0) { Get-Content dist/HomeSuite-Server/data/logs/homesuite.log -Tail 80; exit 1 }
+          $code = $LASTEXITCODE
+          Get-Content dist/HomeSuite-Server/data/logs/homesuite.log -Tail 80
+          if ($code -ne 0) { exit 1 }
+          # every app must be gone once it has shut down
+          Start-Sleep 3
+          $root = (Resolve-Path dist/HomeSuite-Server).Path
+          $left = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }
+          if ($left) {
+            $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
+            Write-Host "::error::still running after --exit-after-healthy: $($left.Name -join ', ')"; exit 1
+          }
 
       - name: Start it from a folder whose name has spaces
         shell: pwsh
         run: |
           $d = Join-Path $env:RUNNER_TEMP "HomeSuite Server (2)"
           Copy-Item -Recurse dist/HomeSuite-Server $d
+          Remove-Item -Recurse -Force "$d/data" -ErrorAction SilentlyContinue
           & "$d/HomeSuite-Server.exe" --no-browser --exit-after-healthy
           $code = $LASTEXITCODE
           if ($code -ne 0) { Get-Content "$d/data/logs/homesuite.log" -Tail 80 }
           Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
           if ($code -ne 0) { exit 1 }
 
-      - name: Start it and use every app over https
+      - name: Start it and use every app
         shell: pwsh
         run: |
           $root = "dist/HomeSuite-Server"
@@ -223,36 +340,65 @@ jobs:
             try { $ports = Invoke-RestMethod http://127.0.0.1:9400/ports.json } catch { Start-Sleep 1 }
           }
           Write-Host "portal: $($ports | ConvertTo-Json -Compress)"
+          foreach ($k in "chat", "office", "pdf", "search", "code", "player", "tube", "reddit", "rss", "files", "manga") {
+            if (-not $ports.$k) { Write-Host "::error::$k is not served"; $ok = $false }
+          }
           $ca = "$root/data/caddy/pki/authorities/local/root.crt"
           curl.exe -s -o portal-ca.crt http://127.0.0.1:9400/homesuite-ca.crt
           if ((Get-FileHash portal-ca.crt).Hash -ne (Get-FileHash $ca).Hash) { Write-Host "::error::the portal does not serve the CA"; $ok = $false }
-          # Windows' curl checks certificates with Schannel, which also asks for a revocation list that a local CA has not got
-          function Get-Https($url) {
-            for ($i = 0; $i -lt 60; $i++) {
-              $code = curl.exe -sS --ssl-no-revoke -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca $url
-              if ($code -eq "200") { return $code }
+          # Windows' curl checks certificates with Schannel, which also asks for a revocation list that a local CA has not got.
+          # Apps that start when opened answer 503 ("starting") at first: waited for, up to 3 minutes.
+          function Get-Url($url, $want = "200") {
+            for ($i = 0; $i -lt 90; $i++) {
+              $code = curl.exe -sS -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca $url
+              if ($code -eq $want) { return $code }
               Start-Sleep 2
             }
             return $code
           }
+          $code_token = (Get-Content "$root/data/code/token.txt").Trim()
           foreach ($u in "https://localhost:9401/", "https://localhost:9401/sw.js", "https://localhost:9401/manifest.json", "https://localhost:9401/public/hs/chat-192.png",
                          "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
-                         "https://localhost:9404/", "https://localhost:9404/sw.js") {
-            $code = Get-Https $u
+                         "https://localhost:9404/", "https://localhost:9404/sw.js",
+                         "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping",
+                         "http://127.0.0.1:8080/api/p/health", "http://127.0.0.1:8484/settings", "http://127.0.0.1:7070/", "http://127.0.0.1:8585/", "http://127.0.0.1:4567/") {
+            $code = Get-Url $u
             Write-Host "GET $u -> $code"
             if ($code -ne "200") { Write-Host "::error::$u answered $code"; $ok = $false }
           }
-          $m = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9402/manifest.json | ConvertFrom-Json
-          if (-not $m.file_handlers) { Write-Host "::error::office manifest has no file_handlers"; $ok = $false } else { Write-Host "office opens: $(($m.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }) -join ' ')" }
+          # VS Code takes the token once (302 with a cookie), then serves its workbench
+          $html = ""
+          for ($i = 0; $i -lt 90 -and $html -notmatch "Microsoft Corporation"; $i++) {
+            $html = (curl.exe -sS -L -c code-cookies.txt -b code-cookies.txt --ssl-no-revoke --cacert $ca "https://localhost:9405/?tkn=$code_token") -join "`n"
+            if ($html -notmatch "Microsoft Corporation") { Start-Sleep 2 }
+          }
+          if ($html -notmatch "Microsoft Corporation") { Write-Host "::error::VS Code with its token did not show the workbench: $($html.Substring(0, [math]::Min(300, $html.Length)))"; $ok = $false } else { Write-Host "VS Code workbench opens with the token" }
+          $code = curl.exe -sS -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca -H "Accept: text/html" https://localhost:9405/
+          if ($code -ne "401") { Write-Host "::error::VS Code without its token answered $code (expected 401)"; $ok = $false } else { Write-Host "VS Code asks for its token" }
+          foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"))) {
+            $j = curl.exe -s --ssl-no-revoke --cacert $ca $m[0] | ConvertFrom-Json
+            $exts = $j.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }
+            if ($exts -notcontains $m[1]) { Write-Host "::error::$($m[0]) does not open $($m[1])"; $ok = $false } else { Write-Host "$($m[0]) opens $($exts.Count) file types" }
+          }
+          $j = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9402/manifest.json | ConvertFrom-Json
+          if (($j.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }) -contains ".pdf") { Write-Host "::error::Office still claims .pdf"; $ok = $false }
+          # the player: a file browsers cannot play goes through ffmpeg
+          & "$root/bin/ffmpeg.exe" -v error -y -f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=f=440 -t 6 -c:v mpeg4 -c:a ac3 test.avi
+          $up = curl.exe -s --ssl-no-revoke --cacert $ca -X POST --data-binary "@test.avi" https://localhost:9406/api/upload | ConvertFrom-Json
+          Write-Host "player upload: $($up | ConvertTo-Json -Compress)"
+          curl.exe -s --ssl-no-revoke --cacert $ca -o stream.mp4 "https://localhost:9406/api/stream/$($up.id).mp4?t=2&a=0"
+          $probe = & "$root/bin/ffprobe.exe" -v error -show_entries stream=codec_name -of csv=p=0 stream.mp4
+          Write-Host "player stream: $($probe -join ', ')"
+          if (($probe -join ',') -notmatch 'h264' -or ($probe -join ',') -notmatch 'aac') { Write-Host "::error::the player's conversion did not give H.264/AAC"; $ok = $false }
           $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9401/index.html | Select-String -Pattern "Content-Encoding"
           Write-Host "chat index.html: $enc"
+          $st = Invoke-RestMethod http://127.0.0.1:9400/status.json
+          Write-Host "status: $(($st.apps | ForEach-Object { "$($_.name)=$($_.state)" }) -join ' ')"
           # chat: the homeserver through the chat port, sign up with the token, the bridge bot
           try {
             $c = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9401/config.json | ConvertFrom-Json
             Write-Host "chat config: $($c.homeserverList -join ', ')"
-            $v = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9401/_matrix/client/versions | ConvertFrom-Json
-            Write-Host "matrix versions: $($v.versions[-1])"
             $tok = (Get-Content "$root/data/chat/registration-token.txt").Trim()
             $sn = (Get-Content "$root/data/chat/server_name.txt").Trim()
             $base = "http://127.0.0.1:9411"
@@ -269,29 +415,71 @@ jobs:
             }
             if ($bot) { Write-Host "bridge bot is there: $($bot.displayname)" } else { Write-Host "::error::the WhatsApp bridge bot never appeared"; $ok = $false }
           } catch { Write-Host "::error::chat check failed: $($_.Exception.Message) $($_.ErrorDetails.Message)"; $ok = $false }
-          # search: a real query is up to the search engines (they often block CI), so only the page itself
-          $s = curl.exe -s --ssl-no-revoke --cacert $ca "https://localhost:9404/search?q=homesuite" -o NUL -w "%{http_code}"
-          Write-Host "search page -> $s"
+          # Redlib inside the RSS reader needs framing allowed
+          $csp = (Invoke-WebRequest http://127.0.0.1:8484/settings -UseBasicParsing).Headers["Content-Security-Policy"]
+          if ($csp -notmatch "frame-ancestors 'self' http:") { Write-Host "::warning::Redlib still forbids framing: $csp" }
+          # a backup while running: the apps pause, then answer again
+          $b = Invoke-RestMethod -Method Post http://127.0.0.1:9400/backup
+          for ($i = 0; $i -lt 300; $i++) { $st = Invoke-RestMethod http://127.0.0.1:9400/status.json; if (-not $st.backup.running) { break }; Start-Sleep 1 }
+          Write-Host "backup: $($st.backup | ConvertTo-Json -Compress)"
+          if (-not $st.backup.file -or $st.backup.error) { Write-Host "::error::the backup failed"; $ok = $false }
+          else {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $z = [IO.Compression.ZipFile]::OpenRead($st.backup.file)
+            $tops = $z.Entries | ForEach-Object { ($_.FullName -split '/')[0..1] -join '/' } | Sort-Object -Unique
+            $z.Dispose()
+            Write-Host "in the backup: $($tops -join ' ')"
+            foreach ($need in "chat/whatsapp", "rss/yarr.db", "code/token.txt") { if (-not ($tops | Where-Object { $_ -like "$need*" })) { Write-Host "::error::$need is not in the backup"; $ok = $false } }
+          }
+          $code = Get-Url "https://localhost:9401/_matrix/client/versions"
+          if ($code -ne "200") { Write-Host "::error::chat did not come back after the backup ($code)"; $ok = $false }
+          # killing the launcher must take every app with it
           Stop-Process -Id $p.Id -Force
           Start-Sleep 3
-          $left = Get-Process caddy, bun, tuwunel, mautrix-whatsapp -ErrorAction SilentlyContinue
-          if ($left) { Write-Host "::error::still running after the launcher was killed: $($left.Name -join ', ')"; $ok = $false } else { Write-Host "killing the launcher stopped every app too" }
-          Get-Content "$root/data/logs/homesuite.log" -Tail 40
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "code", "ffmpeg", "node"
+          $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }
+          if ($left) {
+            Write-Host "launcher started $($p.StartTime)"
+            $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
+            Write-Host "::error::still running after the launcher was killed: $($left.Name -join ', ')"; $ok = $false
+          } else { Write-Host "killing the launcher stopped every app too" }
+          Get-Content "$root/data/logs/homesuite.log" -Tail 60
           if (-not $ok) { exit 1 }
 
-      - name: Clean the test run's data and zip
+      - name: Restore the backup
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, caddy, bun, tuwunel, mautrix-whatsapp -ErrorAction SilentlyContinue | Stop-Process -Force
+          $root = "dist/HomeSuite-Server"
+          $zip = Get-ChildItem "$root/backups/*.zip" | Select-Object -First 1
+          & "$root/HomeSuite-Server.exe" --restore $zip.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "$root/data/chat/registration-token.txt")) { Write-Host "::error::restore lost the chat data"; exit 1 }
+          Get-ChildItem $root -Directory | Select-Object Name
+
+      - name: Clean the test run's data, split into update parts, zip
+        shell: pwsh
+        run: |
+          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, python, redlib, yarr, filebrowser, java, code -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
-          Remove-Item -Recurse -Force dist/HomeSuite-Server/data, dist/HomeSuite-Server/homesuite.env -ErrorAction SilentlyContinue
-          Get-ChildItem -Recurse -Filter *.gz dist/HomeSuite-Server/apps | Remove-Item -Force
-          Get-ChildItem -Recurse -Filter .precompressed dist/HomeSuite-Server/apps -Force | Remove-Item -Force
+          $r = "dist/HomeSuite-Server"
+          Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
+          Get-ChildItem -Recurse -Filter *.gz "$r/apps", "$r/tubehaus" | Remove-Item -Force
+          Get-ChildItem -Recurse -Filter .precompressed "$r/apps", "$r/tubehaus" -Force | Remove-Item -Force
+          python build/components.py $r dist/components
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Push-Location dist
           7z a -tzip -mx=9 -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Pop-Location
-          Get-Item dist/HomeSuite-Server-win64.zip | Select-Object Name, Length
+          # Lite: without the manga reader (its Java and jar are a large part of the size)
+          New-Item -ItemType Directory lite | Out-Null
+          Copy-Item -Recurse HomeSuite-Server lite/HomeSuite-Server
+          Remove-Item -Recurse -Force lite/HomeSuite-Server/suwayomi
+          python -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(p,'w'),indent=1)" lite/HomeSuite-Server/components.json
+          Push-Location lite
+          7z a -tzip -mx=9 -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location; Pop-Location
+          Get-Item dist/HomeSuite-Server-win64*.zip, dist/components/* | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v6
         with:
@@ -307,4 +495,5 @@ jobs:
           $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v" + (Get-Content RELEASE_VERSION).Trim() }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0 }
-          gh release create $tag dist/HomeSuite-Server-win64.zip --target "${{ github.sha }}" --title "HomeSuite Server for Windows $tag" --notes-file dist/HomeSuite-Server/VERSIONS.txt
+          $files = @("dist/HomeSuite-Server-win64.zip", "dist/HomeSuite-Server-win64-lite.zip") + (Get-ChildItem dist/components/* | ForEach-Object { $_.FullName })
+          gh release create $tag @files --target "${{ github.sha }}" --title "HomeSuite Server for Windows $tag" --notes-file dist/HomeSuite-Server/VERSIONS.txt

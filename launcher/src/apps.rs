@@ -1,0 +1,919 @@
+//! What each app runs: its program, settings files and environment.
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::proc::{Policy, Spec};
+use crate::say;
+use crate::util::*;
+
+pub struct Env<'a> {
+    pub root: &'a Path,
+    pub data: &'a Path,
+    pub cfg: &'a Cfg,
+    pub hosts: &'a [String],
+}
+
+impl Env<'_> {
+    pub fn bin(&self, name: &str) -> PathBuf {
+        self.root.join("bin").join(format!("{name}{EXE}"))
+    }
+
+    /// PATH with bin\ first, and a home, AppData and temp folder of the app's own inside data\home,
+    /// so nothing an app writes lands in C:\Users (portable: the whole folder moves as one)
+    fn base_env(&self, app: &str) -> Vec<(String, String)> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let home = self.data.join("home").join(app);
+        let mk = |rel: &str| {
+            let p = if rel.is_empty() {
+                home.clone()
+            } else {
+                home.join(rel)
+            };
+            let _ = fs::create_dir_all(&p);
+            p.to_string_lossy().to_string()
+        };
+        let mut v = vec![(
+            "PATH".into(),
+            format!("{}{sep}{path}", self.root.join("bin").display()),
+        )];
+        for (k, rel) in [
+            ("USERPROFILE", ""),
+            ("HOME", ""),
+            ("APPDATA", "AppData/Roaming"),
+            ("LOCALAPPDATA", "AppData/Local"),
+            ("TEMP", "Temp"),
+            ("TMP", "Temp"),
+            ("TMPDIR", "Temp"),
+            ("XDG_CACHE_HOME", ".cache"),
+            ("XDG_CONFIG_HOME", ".config"),
+            ("XDG_DATA_HOME", ".local/share"),
+        ] {
+            v.push((k.into(), mk(rel)));
+        }
+        v
+    }
+
+    /// idle minutes before an app that started on demand is stopped again (0: keep it running)
+    pub fn idle(&self, key: &str, default_min: u64) -> Policy {
+        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", true) {
+            return Policy::Always;
+        }
+        match self.cfg.num(key, default_min) {
+            0 => Policy::OnDemand { idle: None },
+            m => Policy::OnDemand {
+                idle: Some(Duration::from_secs(m * 60)),
+            },
+        }
+    }
+}
+
+fn os(v: &[&str]) -> Vec<OsString> {
+    v.iter().map(OsString::from).collect()
+}
+
+fn mkdir(p: &Path) -> PathBuf {
+    let _ = fs::create_dir_all(p);
+    p.to_path_buf()
+}
+
+// ------------------------------------------------------------------------------------------- chat
+pub struct Chat {
+    pub specs: Vec<Spec>,
+    pub hs_port: u16,
+    pub server_name: String,
+}
+
+/// WhatsApp over Matrix: Tuwunel (homeserver) + mautrix-whatsapp (bridge), always running
+pub fn chat(e: &Env) -> Option<Chat> {
+    let cfg = e.cfg;
+    let hs_exe = e.bin("tuwunel");
+    let wa_exe = e.bin("mautrix-whatsapp");
+    if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() || !e.root.join("apps/chat").is_dir() {
+        return None;
+    }
+    let hport = cfg.port("CHAT_HS_PORT", 9411);
+    let bport = cfg.port("CHAT_BRIDGE_PORT", 9412);
+    for (p, what) in [(hport, "CHAT_HS_PORT"), (bport, "CHAT_BRIDGE_PORT")] {
+        if port_busy(p) {
+            say!(
+                "launcher",
+                "port {p} is already in use: chat skipped; set {what} in homesuite.env"
+            );
+            return None;
+        }
+    }
+    let cdir = mkdir(&e.data.join("chat"));
+    let hsdir = mkdir(&cdir.join("homeserver"));
+    let asdir = mkdir(&cdir.join("appservices"));
+    let wadir = mkdir(&cdir.join("whatsapp"));
+
+    let name_file = cdir.join("server_name.txt");
+    let server_name = match fs::read_to_string(&name_file) {
+        Ok(s) => {
+            let s = s.trim().to_string();
+            if cfg.get("CHAT_SERVER_NAME").is_some_and(|n| n != s) {
+                say!(
+                    "launcher",
+                    "CHAT_SERVER_NAME is ignored: this chat server is already {s}"
+                );
+            }
+            s
+        }
+        Err(_) => {
+            let s = cfg
+                .str("CHAT_SERVER_NAME", "home.lan")
+                .trim()
+                .to_lowercase();
+            let ok = regex_lite::Regex::new(r"^[a-z0-9.-]+(:\d+)?$")
+                .unwrap()
+                .is_match(&s);
+            if !ok {
+                say!(
+                    "launcher",
+                    "CHAT_SERVER_NAME {s:?} is not a valid name: chat skipped"
+                );
+                return None;
+            }
+            let _ = fs::write(&name_file, format!("{s}\n"));
+            s
+        }
+    };
+    let token = cfg
+        .get("CHAT_REGISTRATION_TOKEN")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| secret_file(&cdir.join("registration-token.txt"), 18));
+    let registration = cfg.on("CHAT_REGISTRATION");
+
+    // the bridge: its config is made once (the bridge fills in every default), then it is yours
+    let mut have_bridge = wa_exe.exists();
+    let wa_cfg = wadir.join("config.yaml");
+    let wa_reg = asdir.join("whatsapp.yaml");
+    if have_bridge && !wa_cfg.exists() {
+        let backfill = cfg.num("CHAT_BACKFILL", 50);
+        let sn = yaml_str(&server_name);
+        let _ = fs::write(
+            &wa_cfg,
+            format!(
+                "homeserver:\n    address: http://127.0.0.1:{hport}\n    domain: {sn}\nappservice:\n    address: http://127.0.0.1:{bport}\n    hostname: 127.0.0.1\n    port: {bport}\n\
+                 database:\n    type: sqlite3-fk-wal\n    uri: file:whatsapp.db?_txlock=immediate\nbridge:\n    permissions:\n        {sn}: user\n\
+                 # rooms stay unencrypted on your own server: the web app only shows them, and search works\n\
+                 encryption:\n    allow: false\nbackfill:\n    enabled: {}\n    max_initial_messages: {backfill}\n    max_catchup_messages: 500\n\
+                 logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n",
+                backfill > 0
+            ),
+        );
+    }
+    if have_bridge {
+        // every person on this server links their own WhatsApp; nobody manages another's (user, not admin)
+        if let Ok(t) = fs::read_to_string(&wa_cfg) {
+            let from = format!(
+                "    permissions:\n        {}: admin\n",
+                yaml_str(&server_name)
+            );
+            if t.contains(&from) {
+                let _ = fs::write(
+                    &wa_cfg,
+                    t.replace(
+                        &from,
+                        &format!(
+                            "    permissions:\n        {}: user\n",
+                            yaml_str(&server_name)
+                        ),
+                    ),
+                );
+            }
+        }
+    }
+    if have_bridge && !wa_reg.exists() {
+        let ok = hidden_command(&wa_exe)
+            .args([
+                OsString::from("-g"),
+                "-c".into(),
+                wa_cfg.clone().into(),
+                "-r".into(),
+                wa_reg.clone().into(),
+            ])
+            .current_dir(&wadir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok || !wa_reg.exists() {
+            say!(
+                "launcher",
+                "mautrix-whatsapp could not make its registration: WhatsApp skipped"
+            );
+            have_bridge = false;
+        }
+    }
+    // double puppeting: WhatsApp chats join your account by themselves, and what you send from the
+    // phone shows as yours
+    if have_bridge {
+        if let Err(err) = double_puppet(&asdir, &wa_cfg, &server_name) {
+            say!(
+                "launcher",
+                "double puppeting not set up ({err}); accept the WhatsApp chats as invites instead"
+            );
+        }
+    }
+
+    let hs_cfg = cdir.join("tuwunel.toml");
+    let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
+    let _ = fs::write(
+        &hs_cfg,
+        format!(
+            "# made by HomeSuite-Server.exe at every start; put changes in tuwunel-extra.toml next to it\n[global]\nserver_name = {}\n\
+             database_path = {}\nappservice_dir = {}\n\n[global.http.listen]\naddress = [\"127.0.0.1\"]\nport = {hport}\n\n\
+             [global.federation]\nenable = false\n\n[global.registration]\nenable = {registration}\ntoken = {}\ndisplayname_suffix = \"\"\n\n\
+             [global.encryption]\nallow = false\n\n[global.presence]\nallow_local = false\nallow_incoming = false\nallow_outgoing = false\n\n\
+             [global.media.url_preview]\ndomain_explicit_allowlist = []\n\n[global.cache]\ncapacity_modifier = 0.25\n\n\
+             [global.rocksdb]\ncache_capacity_mb = {cache_mb}\nwrite_buffer_capacity_mb = 16\ndirect_io = false\n\n\
+             [global.logging]\nfilter = \"info\"\ncolors = false\n",
+            toml_str(&server_name),
+            toml_str(&hsdir.to_string_lossy()),
+            toml_str(&asdir.to_string_lossy()),
+            toml_str(&token)
+        ),
+    );
+    let mut args: Vec<OsString> = vec!["-c".into(), hs_cfg.into()];
+    let extra = cdir.join("tuwunel-extra.toml");
+    if extra.exists() {
+        args.extend(["-c".into(), extra.into()]);
+    }
+    let mut env = e.base_env("chat");
+    env.push(("RUST_LOG_STYLE".into(), "never".into()));
+    let mut specs = vec![Spec {
+        name: "matrix".into(),
+        label: "Chat server".into(),
+        program: hs_exe,
+        args,
+        env: env.clone(),
+        cwd: cdir.clone(),
+        port: hport,
+        health: Some("/_matrix/client/versions".into()),
+        start_timeout: Duration::from_secs(120),
+        policy: Policy::Always,
+        prepare: None,
+    }];
+    if have_bridge {
+        specs.push(Spec {
+            name: "whatsapp".into(),
+            label: "WhatsApp bridge".into(),
+            program: wa_exe,
+            args: vec![
+                "-c".into(),
+                wa_cfg.into(),
+                "-r".into(),
+                wa_reg.into(),
+                "--no-update".into(),
+            ],
+            env,
+            cwd: wadir,
+            port: bport,
+            health: None,
+            start_timeout: Duration::from_secs(120),
+            policy: Policy::Always,
+            prepare: None,
+        });
+    }
+    say!(
+        "launcher",
+        "chat: sign up as @<name>:{server_name}; {}",
+        if registration {
+            format!("sign-up token: {token}")
+        } else {
+            "sign-up is off (CHAT_REGISTRATION=0)".into()
+        }
+    );
+    if have_bridge {
+        say!("launcher", "chat: then message @whatsappbot:{server_name} with \"login qr\" and scan it in WhatsApp > Linked devices");
+    }
+    Some(Chat {
+        specs,
+        hs_port: hport,
+        server_name,
+    })
+}
+
+fn double_puppet(asdir: &Path, wa_cfg: &Path, server_name: &str) -> Result<(), String> {
+    let dp_reg = asdir.join("doublepuppet.yaml");
+    if !dp_reg.exists() {
+        let re = server_name.replace('.', "\\.");
+        fs::write(
+            &dp_reg,
+            format!(
+                "id: doublepuppet\nurl:\nas_token: {}\nhs_token: {}\nsender_localpart: {}\nrate_limited: false\nnamespaces:\n    users:\n        - regex: '@.*:{re}'\n          exclusive: false\n",
+                random_token(32),
+                random_token(32),
+                random_token(12).to_lowercase().replace(['-', '_'], "x")
+            ),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let reg = fs::read_to_string(&dp_reg).map_err(|e| e.to_string())?;
+    let tok = reg
+        .lines()
+        .find_map(|l| l.strip_prefix("as_token:"))
+        .map(|s| s.trim().to_string())
+        .ok_or("no as_token")?;
+    let want = format!("as_token:{tok}");
+    let text = fs::read_to_string(wa_cfg).map_err(|e| e.to_string())?;
+    if text.contains(&want) {
+        return Ok(());
+    }
+    let mut lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
+    let start = lines
+        .iter()
+        .position(|l| l.trim_end() == "double_puppet:")
+        .ok_or("no double_puppet section")?;
+    let sec = (start + 1..lines.len())
+        .find(|&i| lines[i].trim_end() == "    secrets:")
+        .ok_or("no secrets")?;
+    let mut end = sec + 1;
+    while end < lines.len() && (lines[end].starts_with("        ") || lines[end].trim().is_empty())
+    {
+        end += 1;
+    }
+    lines.splice(
+        sec + 1..end,
+        [
+            format!("        {}: {}", yaml_str(server_name), yaml_str(&want)),
+            String::new(),
+        ],
+    );
+    fs::write(wa_cfg, lines.join("\n")).map_err(|e| e.to_string())
+}
+
+// ------------------------------------------------------------------------------------------- search
+pub fn search(e: &Env) -> Option<Spec> {
+    let bun = e.bin("bun");
+    let app = e.root.join("apps/search");
+    if !e.cfg.on("SEARCH_ENABLE") || !bun.exists() || !app.is_dir() {
+        return None;
+    }
+    let port = e.cfg.port("SEARCH_INTERNAL_PORT", 9414);
+    let sdir = mkdir(&e.data.join("search"));
+    let pw = e
+        .cfg
+        .get("SEARCH_SETTINGS_PASSWORD")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| secret_file(&sdir.join("settings-password.txt"), 12));
+    let mut env = e.base_env("search");
+    for (k, v) in [
+        ("DEGOOG_PORT", port.to_string()),
+        ("DEGOOG_BIND_ADDRESS", "127.0.0.1".into()),
+        ("DEGOOG_DATA_DIR", sdir.to_string_lossy().into()),
+        ("DEGOOG_SETTINGS_PASSWORDS", pw.clone()),
+        (
+            "DEGOOG_DEFAULT_SEARCH_LANGUAGE",
+            e.cfg.str("SEARCH_LANGUAGE", "id"),
+        ),
+        ("NODE_ENV", "production".into()),
+        ("NO_COLOR", "1".into()),
+        (
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
+            sdir.join("cache").to_string_lossy().into(),
+        ),
+    ] {
+        env.push((k.into(), v));
+    }
+    for (k, v) in &e.cfg.map {
+        if k.starts_with("DEGOOG_") {
+            env.push((k.clone(), v.clone()));
+        }
+    }
+    say!(
+        "launcher",
+        "search: settings page /settings, password: {pw}"
+    );
+    Some(Spec {
+        name: "search".into(),
+        label: "Cari".into(),
+        program: bun,
+        args: os(&["run", "src/server/index.ts"]),
+        env,
+        cwd: app,
+        port,
+        health: Some("/readyz".into()),
+        start_timeout: Duration::from_secs(90),
+        policy: e.idle("SEARCH_IDLE_MIN", 30),
+        prepare: None,
+    })
+}
+
+// ------------------------------------------------------------------------------------------- tubehaus
+/// upstream's .env names, mapped to what the TubeHaus server reads
+const COMPOSE_MAP: &[(&str, &str)] = &[
+    ("TUBEHAUS_PREFETCH", "HT_VID_PREFETCH"),
+    ("TUBEHAUS_PUBLIC", "HT_PUBLIC_MODE"),
+    ("TUBEHAUS_MAX_ACCOUNTS", "HT_MAX_ACCOUNTS"),
+    ("TUBEHAUS_GUESTS", "HT_GUESTS"),
+    ("TUBEHAUS_SAVED_MAX_GB", "HT_SAVED_MAX_GB"),
+    ("TUBEHAUS_SUB_LANG", "HT_SUB_LANG"),
+    ("TUBEHAUS_CAPTION_LANG", "HT_WHISPER_LANG"),
+    ("TUBEHAUS_OIDC_ISSUER", "HT_OIDC_ISSUER"),
+    ("TUBEHAUS_OIDC_CLIENT_ID", "HT_OIDC_CLIENT_ID"),
+    ("TUBEHAUS_OIDC_CLIENT_SECRET", "HT_OIDC_CLIENT_SECRET"),
+    ("TUBEHAUS_OIDC_NAME", "HT_OIDC_NAME"),
+    ("TUBEHAUS_OIDC_ONLY", "HT_OIDC_ONLY"),
+    ("TUBEHAUS_MAX_VIEWERS", "HT_MAX_VIEWERS"),
+    ("TUBEHAUS_MAX_HEIGHT", "HT_MAX_HEIGHT"),
+    ("TUBEHAUS_RATE_PER_MIN", "HT_RATE_PER_MIN"),
+    ("TUBEHAUS_NAME", "HT_NAME"),
+    ("TUBEHAUS_LINKS", "HT_LINKS"),
+    ("TUBEHAUS_URL", "HT_PUBLIC_URL"),
+];
+
+pub fn python(e: &Env) -> PathBuf {
+    e.root.join("python").join(format!("python{EXE}"))
+}
+
+/// the TubeHaus server (Python), behind the TubeHaus site
+pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
+    let cfg = e.cfg;
+    let script = e.root.join("tubehaus/server/tubehaus_server.py");
+    let mut py = python(e);
+    if !cfg.on("TUBEHAUS_ENABLE") || !script.exists() {
+        return None;
+    }
+    if !py.exists() {
+        py = PathBuf::from(if cfg!(windows) { "python" } else { "python3" });
+    }
+    let port = cfg.port("TUBEHAUS_SERVER_PORT", 3010);
+    let state = mkdir(&e.data.join("tubehaus"));
+    let mut env = e.base_env("tubehaus");
+    for (k, v) in &cfg.map {
+        if k.starts_with("HT_") {
+            env.push((k.clone(), v.clone()));
+        }
+    }
+    for (k, ht) in COMPOSE_MAP {
+        if let (Some(v), None) = (cfg.get(k), cfg.get(ht)) {
+            env.push((ht.to_string(), v.to_string()));
+        }
+    }
+    env.push(("HT_SITE".into(), format!(":{public_port}")));
+    if cfg.get("HT_WARP") == Some("1") {
+        // Cloudflare WARP for Windows in proxy mode on port 40000
+        env.push(("HT_YT_PROXY".into(), "127.0.0.1:40000".into()));
+        env.push(("HT_WARP_ROTATE".into(), "1".into()));
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+        let p = env[0].1.clone();
+        env[0].1 = format!("{p};{pf}\\Cloudflare\\Cloudflare WARP");
+    } else {
+        env.push(("HT_YT_PROXY".into(), cfg.str("HT_PROXY", "")));
+        env.push(("HT_WARP_ROTATE".into(), "0".into()));
+    }
+    let dl = cfg
+        .get("HT_DOWNLOAD_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.join("dl"));
+    mkdir(&dl);
+    for (k, v) in [
+        ("HT_BIND", "127.0.0.1".to_string()),
+        ("HT_PORT", port.to_string()),
+        ("HT_STATE", state.to_string_lossy().into()),
+        ("HT_DOWNLOAD_DIR", dl.to_string_lossy().into()),
+        ("PYTHONUTF8", "1".into()),
+        ("PYTHONIOENCODING", "utf-8".into()),
+        ("PYTHONUNBUFFERED", "1".into()),
+    ] {
+        env.push((k.into(), v));
+    }
+    // yt-dlp runs from this same Python (no second Python unpacked on every call); its JavaScript
+    // challenges and the SABR helper run on bun (the search engine's runtime), so no deno is needed
+    let bun = e.bin("bun");
+    let deno = e.bin("deno");
+    let js = if deno.exists() { deno } else { bun };
+    if js.exists() {
+        let js = js.to_string_lossy().to_string();
+        if cfg.get("HT_DENO").is_none() {
+            env.push(("HT_DENO".into(), js.clone()));
+        }
+        if cfg.get("HT_JS").is_none() {
+            env.push(("HT_JS".into(), js.clone()));
+        }
+        if cfg.get("HT_YTDLP").is_none() && py.is_absolute() {
+            let rt = if js.to_lowercase().contains("deno") {
+                "deno"
+            } else {
+                "bun"
+            };
+            let cmd = serde_json::json!([
+                py.to_string_lossy(),
+                "-m",
+                "yt_dlp",
+                "--js-runtimes",
+                format!("{rt}:{js}")
+            ]);
+            env.push(("HT_YTDLP".into(), py.to_string_lossy().into()));
+            env.push(("HT_YTDLP_CMD".into(), cmd.to_string()));
+        }
+    }
+    let wdir = e.root.join("bin/whisper");
+    let (wbin, wmodel) = (
+        wdir.join(format!("whisper-cli{EXE}")),
+        wdir.join("ggml-base-q5_1.bin"),
+    );
+    if wbin.exists() && wmodel.exists() && cfg.get("HT_WHISPER_BIN").is_none() {
+        env.push(("HT_WHISPER_BIN".into(), wbin.to_string_lossy().into()));
+        env.push(("HT_WHISPER_MODEL".into(), wmodel.to_string_lossy().into()));
+    }
+    Some(Spec {
+        name: "tubehaus".into(),
+        label: "TubeHaus".into(),
+        program: py,
+        args: vec![script.into()],
+        env,
+        cwd: e.root.join("tubehaus"),
+        port,
+        health: Some("/api/p/health".into()),
+        start_timeout: Duration::from_secs(90),
+        // saved videos download inside the server: once started it keeps running unless set
+        policy: e.idle("TUBEHAUS_IDLE_MIN", 0),
+        prepare: None,
+    })
+}
+
+// ------------------------------------------------------------------------------------------- reddit, rss, files, manga
+pub fn redlib(e: &Env) -> Option<Spec> {
+    let exe = e.bin("redlib");
+    if !e.cfg.on("REDLIB_ENABLE") || !exe.exists() {
+        return None;
+    }
+    let port = e.cfg.port("REDLIB_INTERNAL_PORT", 9421);
+    let cwd = mkdir(&e.data.join("redlib")); // Redlib reads a .env from its working folder
+    let mut env = e.base_env("reddit");
+    for (k, v) in [
+        ("REDLIB_ENABLE_RSS", "on"),
+        ("REDLIB_ROBOTS_DISABLE_INDEXING", "on"),
+        ("REDLIB_DEFAULT_THEME", "dark"),
+        ("REDLIB_DEFAULT_USE_HLS", "on"),
+        ("REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION", "on"),
+    ] {
+        env.push((k.into(), v.into()));
+    }
+    for (k, v) in &e.cfg.map {
+        if k.starts_with("REDLIB_")
+            && !matches!(
+                k.as_str(),
+                "REDLIB_ENABLE"
+                    | "REDLIB_PORT"
+                    | "REDLIB_LAN"
+                    | "REDLIB_INTERNAL_PORT"
+                    | "REDLIB_IDLE_MIN"
+            )
+        {
+            env.push((k.clone(), v.clone()));
+        }
+    }
+    Some(Spec {
+        name: "reddit".into(),
+        label: "Reddit".into(),
+        program: exe,
+        args: vec![
+            "-a".into(),
+            "127.0.0.1".into(),
+            "-p".into(),
+            port.to_string().into(),
+        ],
+        env,
+        cwd,
+        port,
+        health: None,
+        start_timeout: Duration::from_secs(60),
+        policy: e.idle("REDLIB_IDLE_MIN", 30),
+        prepare: None,
+    })
+}
+
+pub fn rss(e: &Env, reddit_port: u16) -> Option<Spec> {
+    let exe = e.bin("yarr");
+    if !e.cfg.on("RSS_ENABLE") || !exe.exists() {
+        return None;
+    }
+    let port = e.cfg.port("RSS_INTERNAL_PORT", 9422);
+    let dir = mkdir(&e.data.join("rss"));
+    let mut env = e.base_env("rss");
+    // the reader refuses local addresses, except these: Redlib on this PC, for full text and pictures
+    let mut allow: Vec<String> = e
+        .hosts
+        .iter()
+        .map(|h| format!("{h}:{reddit_port}"))
+        .collect();
+    if let Some(a) = e.cfg.get("RSS_ALLOW_LOCAL") {
+        allow.push(a.to_string());
+    }
+    env.push(("YARR_ALLOW_LOCAL".into(), allow.join(",")));
+    for k in ["RSS_IMG_MAX_WIDTH", "RSS_IMG_QUALITY"] {
+        if let Some(v) = e.cfg.get(k) {
+            env.push((format!("YARR_{}", &k[4..]), v.into()));
+        }
+    }
+    if let Some(a) = e.cfg.get("RSS_AUTH") {
+        env.push(("YARR_AUTH".into(), a.into()));
+    }
+    Some(Spec {
+        name: "rss".into(),
+        label: "RSS".into(),
+        program: exe,
+        args: vec![
+            "-addr".into(),
+            format!("127.0.0.1:{port}").into(),
+            "-db".into(),
+            dir.join("yarr.db").into(),
+        ],
+        env,
+        cwd: dir,
+        port,
+        health: None,
+        start_timeout: Duration::from_secs(60),
+        policy: e.idle("RSS_IDLE_MIN", 30),
+        prepare: None,
+    })
+}
+
+pub fn files(e: &Env) -> Option<(Spec, String, String)> {
+    let exe = e.bin("filebrowser");
+    if !e.cfg.on("FILES_ENABLE") || !exe.exists() {
+        return None;
+    }
+    let port = e.cfg.port("FILES_INTERNAL_PORT", 9423);
+    let dir = mkdir(&e.data.join("files"));
+    mkdir(&dir.join("cache"));
+    let roots: Vec<String> = match e.cfg.get("FILES_ROOT") {
+        Some(r) => r
+            .split(';')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        None => std::iter::once(home_dir().to_string_lossy().to_string())
+            .chain(other_drives())
+            .collect(),
+    };
+    let sources: Vec<serde_json::Value> = roots
+        .iter()
+        .map(|p| {
+            let t = p.trim_end_matches(['\\', '/']);
+            let name = Path::new(t).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| t.replace(':', ""));
+            serde_json::json!({"path": p, "name": if name.is_empty() { "files".into() } else { name }, "config": {"defaultEnabled": true}})
+        })
+        .collect();
+    let user = e.cfg.str("FILES_USER", "admin");
+    let password = e
+        .cfg
+        .get("FILES_PASSWORD")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| secret_file(&dir.join("admin-password.txt"), 9));
+    let conf = serde_json::json!({
+        "http": {"port": port, "listen": "127.0.0.1"},
+        "server": {"sources": sources, "cacheDir": dir.join("cache"), "database": {"path": dir.join("filebrowser.sqlite")}, "disableUpdateCheck": true},
+        "auth": {"methods": {"password": {"enabled": true, "adminUsername": user, "minLength": 5, "signup": false}}},
+    });
+    let confpath = dir.join("config.yaml"); // JSON is valid YAML
+    let _ = fs::write(&confpath, serde_json::to_string_pretty(&conf).unwrap());
+    let mut env = e.base_env("files");
+    env.push((
+        "FILEBROWSER_CONFIG".into(),
+        confpath.to_string_lossy().into(),
+    ));
+    env.push(("FILEBROWSER_ADMIN_PASSWORD".into(), password.clone()));
+    if e.bin("ffmpeg").exists() {
+        env.push((
+            "FILEBROWSER_FFMPEG_PATH".into(),
+            e.root.join("bin").to_string_lossy().into(),
+        ));
+    }
+    Some((
+        Spec {
+            name: "files".into(),
+            label: "Files".into(),
+            program: exe,
+            args: vec!["-c".into(), confpath.into()],
+            env,
+            cwd: dir,
+            port,
+            health: None,
+            start_timeout: Duration::from_secs(120),
+            policy: e.idle("FILES_IDLE_MIN", 30),
+            prepare: None,
+        },
+        user,
+        password,
+    ))
+}
+
+pub fn manga(e: &Env) -> Option<Spec> {
+    let sw = e.root.join("suwayomi");
+    let jar = sw.join("bin/Suwayomi-Server.jar");
+    let java = sw.join("jre/bin").join(format!("java{EXE}"));
+    if !e.cfg.on("MANGA_ENABLE") || !jar.exists() || !java.exists() {
+        return None;
+    }
+    let port = e.cfg.port("MANGA_INTERNAL_PORT", 9424);
+    let dir = mkdir(&e.data.join("manga"));
+    mkdir(&dir.join("tmp"));
+    let prop = |k: &str, v: &str| format!("-Dsuwayomi.tachidesk.config.server.{k}={v}");
+    // the simple collector takes memory only as needed and hands it back when idle; out of memory
+    // ends Java at once so it is restarted instead of staying up but broken
+    let mut args = vec![
+        format!("-Xmx{}", e.cfg.str("MANGA_MAX_MEMORY", "1536m")),
+        "-Xss1m".into(),
+        "-XX:+UseSerialGC".into(),
+        "-XX:MinHeapFreeRatio=10".into(),
+        "-XX:MaxHeapFreeRatio=30".into(),
+        "-XX:+ExitOnOutOfMemoryError".into(),
+        "-XX:TieredStopAtLevel=1".into(),
+        "-XX:+UseCompressedOops".into(),
+        "-Xshare:auto".into(),
+        "--enable-native-access=ALL-UNNAMED".into(),
+        "-Dfile.encoding=UTF-8".into(),
+        prop("ip", "127.0.0.1"),
+        prop("port", &port.to_string()),
+        prop("rootDir", &dir.to_string_lossy()),
+        prop("systemTrayEnabled", "false"),
+        prop("initialOpenInBrowserEnabled", "false"),
+        // the built-in Chromium (KCEF) is a ~200 MB download that runs inside Java: off unless asked
+        prop(
+            "kcefEnabled",
+            if e.cfg.get("MANGA_WEBVIEW") == Some("1") {
+                "true"
+            } else {
+                "false"
+            },
+        ),
+        prop("webUIChannel", "BUNDLED"),
+        prop("webUIUpdateCheckInterval", "0"),
+        prop("maxSourcesInParallel", &e.cfg.str("MANGA_PARALLEL", "3")),
+        format!("-Djava.io.tmpdir={}", dir.join("tmp").display()),
+        format!(
+            "-Duser.home={}",
+            e.data.join("home").join("manga").display()
+        ),
+        "-Djava.util.prefs.userRoot=.".into(),
+    ];
+    if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
+        args.extend([
+            prop("authMode", "basic_auth"),
+            prop("authUsername", u),
+            prop("authPassword", p),
+        ]);
+    }
+    args.extend(["-jar".into(), jar.to_string_lossy().to_string()]);
+    Some(Spec {
+        name: "manga".into(),
+        label: "Manga".into(),
+        program: java,
+        args: args.into_iter().map(OsString::from).collect(),
+        env: e.base_env("manga"),
+        cwd: dir,
+        port,
+        health: Some("/".into()),
+        start_timeout: Duration::from_secs(240),
+        policy: e.idle("MANGA_IDLE_MIN", 30),
+        prepare: None,
+    })
+}
+
+// ------------------------------------------------------------------------------------------- vs code
+/// Microsoft's own VS Code server in the browser (its marketplace: Copilot, Antigravity, ...). Its
+/// license does not allow passing it on, so the CLI is fetched from Microsoft on first use, and the
+/// CLI fetches the server.
+pub fn code(e: &Env) -> Option<(Spec, String)> {
+    if !e.cfg.on("CODE_ENABLE") {
+        return None;
+    }
+    let port = e.cfg.port("CODE_INTERNAL_PORT", 9425);
+    let dir = mkdir(&e.data.join("code"));
+    let token = e
+        .cfg
+        .get("CODE_TOKEN")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| secret_file(&dir.join("token.txt"), 18));
+    let token_file = dir.join("connection-token");
+    let _ = fs::write(&token_file, &token);
+    let cli = e.root.join("bin").join(format!("code{EXE}"));
+    let cli_dl = dir.join("cli").join(format!("code{EXE}"));
+    let program = if cli.exists() { cli } else { cli_dl.clone() };
+    let mut env = e.base_env("code");
+    let git = e.root.join("bin/git");
+    if git.is_dir() {
+        let p = env[0].1.clone();
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        env[0].1 = format!(
+            "{}{sep}{}{sep}{p}",
+            git.join("cmd").display(),
+            git.join("usr/bin").display()
+        );
+    }
+    env.push((
+        "VSCODE_CLI_DATA_DIR".into(),
+        dir.join("cli-data").to_string_lossy().into(),
+    ));
+    let args = vec![
+        "serve-web".into(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string(),
+        "--connection-token-file".into(),
+        token_file.to_string_lossy().to_string(),
+        "--accept-server-license-terms".into(),
+        // settings (vscode\data) and extensions (vscode\extensions) live here and go into backups;
+        // the downloaded VS Code server itself is kept in cli-data (VSCODE_CLI_DATA_DIR) and is not backed up
+        "--server-data-dir".into(),
+        dir.join("vscode").to_string_lossy().to_string(),
+    ];
+    let prepare: Box<dyn Fn() -> Result<(), String> + Send + Sync> = Box::new(move || {
+        if program_ready(&cli_dl) {
+            return Ok(());
+        }
+        download_code_cli(&cli_dl)
+    });
+    let program_for_spec = program.clone();
+    Some((
+        Spec {
+            name: "code".into(),
+            label: "VS Code".into(),
+            program: program_for_spec,
+            args: args.into_iter().map(OsString::from).collect(),
+            env,
+            cwd: dir,
+            port,
+            health: None,
+            start_timeout: Duration::from_secs(900),
+            policy: e.idle("CODE_IDLE_MIN", 60),
+            prepare: if program == e.root.join("bin").join(format!("code{EXE}")) {
+                None
+            } else {
+                Some(prepare)
+            },
+        },
+        token,
+    ))
+}
+
+fn program_ready(p: &Path) -> bool {
+    fs::metadata(p)
+        .map(|m| m.len() > 1_000_000)
+        .unwrap_or(false)
+}
+
+fn download_code_cli(dest: &Path) -> Result<(), String> {
+    let (url, zip) = if cfg!(windows) {
+        (
+            "https://update.code.visualstudio.com/latest/cli-win32-x64/stable",
+            true,
+        )
+    } else {
+        (
+            "https://update.code.visualstudio.com/latest/cli-alpine-x64/stable",
+            false,
+        )
+    };
+    say!(
+        "launcher",
+        "VS Code: fetching Microsoft's VS Code CLI (first use)"
+    );
+    let resp = ureq::get(url)
+        .timeout(Duration::from_secs(600))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut buf = vec![];
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut buf).map_err(|e| e.to_string())?;
+    fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+    if zip {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(buf)).map_err(|e| e.to_string())?;
+        let mut f = z.by_name("code.exe").map_err(|e| e.to_string())?;
+        let mut out = fs::File::create(dest).map_err(|e| e.to_string())?;
+        std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+    } else {
+        let mut gz = flate2::read::GzDecoder::new(std::io::Cursor::new(buf));
+        let mut tar = vec![];
+        std::io::Read::read_to_end(&mut gz, &mut tar).map_err(|e| e.to_string())?;
+        // a one-file tar: the 512-byte header, then the file
+        let size = usize::from_str_radix(
+            std::str::from_utf8(&tar[124..135])
+                .unwrap_or("0")
+                .trim_matches(char::from(0))
+                .trim(),
+            8,
+        )
+        .unwrap_or(0);
+        fs::write(dest, &tar[512..512 + size]).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o755));
+        }
+    }
+    say!(
+        "launcher",
+        "VS Code: CLI ready; the server itself is fetched by it now (about 100 MB, once)"
+    );
+    Ok(())
+}

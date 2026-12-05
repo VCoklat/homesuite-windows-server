@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (Cinny, newoffice, degoog,
-Tuwunel, mautrix-whatsapp) plus release downloads (Caddy, Bun, PdfCraft web).
+Tuwunel, mautrix-whatsapp, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
+web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi, MinGit).
 
     python build/build.py --cinny-dist src-cinny/dist --office-dist src-office/dist \
-        --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ...
+        --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
+        --launcher-exe launcher/target/release/HomeSuite-Server.exe --jdk "$JAVA_HOME"
 
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
 --platform linux fetches Linux binaries, for a local test run.
 """
-import argparse, gzip, hashlib, io, json, os, re, shutil, sys, tarfile, urllib.request, zipfile
+import argparse, glob, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -29,8 +31,24 @@ def fetch(url):
     tok = os.environ.get("GITHUB_TOKEN")
     if tok and "api.github.com" in url:
         req.add_header("Authorization", f"Bearer {tok}")
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return r.read()
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return r.read()
+        except Exception as e:
+            if attempt == 3:
+                raise
+            print(f"  retry ({e})", flush=True)
+
+
+def gh_release(repo, tag="latest"):
+    path = "latest" if tag == "latest" else f"tags/{tag}"
+    return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/{path}"))
+
+
+def chmod_x(p):
+    if os.name != "nt":
+        os.chmod(p, 0o755)
 
 
 def safe_rel(name):
@@ -97,45 +115,217 @@ def part_bin(out, v, args, record):
     os.makedirs(bindir, exist_ok=True)
     win = args.platform == "windows"
     exe = ".exe" if win else ""
-    cv = v["CADDY"]
-    if win:
-        blob = fetch(f"https://github.com/caddyserver/caddy/releases/download/v{cv}/caddy_{cv}_windows_amd64.zip")
-        unzip_member(blob, "caddy.exe", os.path.join(bindir, "caddy.exe"))
-    else:
-        blob = fetch(f"https://github.com/caddyserver/caddy/releases/download/v{cv}/caddy_{cv}_linux_amd64.tar.gz")
-        with tarfile.open(fileobj=io.BytesIO(blob)) as t:
-            with t.extractfile("caddy") as s, open(os.path.join(bindir, "caddy"), "wb") as o:
-                shutil.copyfileobj(s, o)
-        os.chmod(os.path.join(bindir, "caddy"), 0o755)
-    record["caddy"] = cv
+    # one JavaScript runtime for everything: the search engine, TubeHaus' SABR helper and yt-dlp's challenges
+    bv = v["BUN"]
+    # the baseline build runs on older CPUs too (no AVX2 needed)
+    name = "bun-windows-x64-baseline" if win else "bun-linux-x64-baseline"
+    blob = fetch(f"https://github.com/oven-sh/bun/releases/download/bun-v{bv}/{name}.zip")
+    unzip_member(blob, "bun" + exe, os.path.join(bindir, "bun" + exe))
+    chmod_x(os.path.join(bindir, "bun" + exe))
+    record["bun"] = bv
 
-    if args.degoog_dir:
-        bv = v["BUN"]
-        # the baseline build runs on older CPUs too (no AVX2 needed)
-        name = "bun-windows-x64-baseline" if win else "bun-linux-x64-baseline"
-        blob = fetch(f"https://github.com/oven-sh/bun/releases/download/bun-v{bv}/{name}.zip")
-        unzip_member(blob, "bun" + exe, os.path.join(bindir, "bun" + exe))
-        if not win:
-            os.chmod(os.path.join(bindir, "bun"), 0o755)
-        record["bun"] = bv
-
-    for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP")):
+    for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
+                            (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR")):
         if flag:
             shutil.copyfile(flag, os.path.join(bindir, name + exe))
-            if not win:
-                os.chmod(os.path.join(bindir, name), 0o755)
-            record[name] = v[key]
+            chmod_x(os.path.join(bindir, name + exe))
+            record[name] = v[key] + (" + auto full text" if name == "yarr" else "")
+    if args.launcher_exe:
+        shutil.copyfile(args.launcher_exe, os.path.join(out, "HomeSuite-Server" + exe))
+        chmod_x(os.path.join(out, "HomeSuite-Server" + exe))
+
+
+def part_tubehaus(out, v, record):
+    """TubeHaus (server + web), patched to run from this folder: yt-dlp from the bundled Python, bun for deno."""
+    repo, ref = v["TUBEHAUS"].split()
+    tmp = tempfile.mkdtemp(prefix="tubehaus-src-")
+    src = os.path.join(tmp, "tubehaus")
+    # line endings as upstream has them (git on Windows would turn them into CRLF; the patches match LF)
+    subprocess.check_call(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
+                           "--branch", ref, f"https://github.com/{repo}", src])
+    sha = subprocess.check_output(["git", "-C", src, "rev-parse", "HEAD"], text=True).strip()
+    dest = os.path.join(out, "tubehaus")
+    for d in ("server", "web"):
+        shutil.copytree(os.path.join(src, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__", "build", "*.pyc"))
+    shutil.copyfile(os.path.join(src, "LICENSE"), os.path.join(dest, "LICENSE-tubehaus.txt"))
+    shutil.rmtree(tmp, ignore_errors=True)
+    subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_server.py"),
+                           os.path.join(dest, "server", "tubehaus_server.py")])
+    copytree(os.path.join(REPO, "extras", "redirect"), os.path.join(out, "redirect"))
+    record["tubehaus"] = f"{ref} ({sha[:12]})"
+
+
+def part_python(out, v, args, record):
+    """Python (the embeddable zip: a plain folder, nothing installed) with yt-dlp in it. yt-dlp runs as
+    python -m yt_dlp, so there is no second Python inside a yt-dlp.exe."""
+    if args.platform != "windows":
+        print("  python: Windows only (a Linux test uses the system Python)", flush=True)
+        return
+    pv = v["PYTHON"]
+    pdir = os.path.join(out, "python")
+    with zipfile.ZipFile(io.BytesIO(fetch(f"https://www.python.org/ftp/python/{pv}/python-{pv}-embed-amd64.zip"))) as z:
+        z.extractall(pdir)
+    site = os.path.join(pdir, "Lib", "site-packages")
+    major_minor = "".join(pv.split(".")[:2])
+    # wheels for the bundled Python and Windows, whatever Python and system run this build
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-compile",
+                           "--target", site, "--platform", "win_amd64", "--python-version", pv.rsplit(".", 1)[0],
+                           "--implementation", "cp", "--only-binary=:all:", args.ytdlp_spec])
+    for junk in glob.glob(os.path.join(site, "bin")) + glob.glob(os.path.join(site, "share")) + glob.glob(os.path.join(site, "**", "__pycache__"), recursive=True):
+        shutil.rmtree(junk, ignore_errors=True)
+    pth = os.path.join(pdir, f"python{major_minor}._pth")
+    lines = open(pth, encoding="utf-8").read().splitlines()
+    if "Lib\\site-packages" not in lines:
+        lines.insert(1, "Lib\\site-packages")
+    open(pth, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    ver = [d for d in os.listdir(site) if re.match(r"yt_dlp-.*\.dist-info$", d)]
+    record["python"] = pv
+    record["yt-dlp"] = ver[0][7:-10] if ver else args.ytdlp_spec
+
+
+def part_ffmpeg(out, record, args):
+    """ffmpeg: TubeHaus' HD saves, FileBrowser's previews and the player's conversions. The "shared" build keeps
+    the codecs in DLLs that ffmpeg.exe and ffprobe.exe share (150 MB less than two static exes)."""
+    if args.platform != "windows":
+        print("  ffmpeg: Windows only (a Linux test uses the system ffmpeg)", flush=True)
+        return
+    bindir = os.path.join(out, "bin")
+    with zipfile.ZipFile(io.BytesIO(fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"))) as z:
+        got = set()
+        for m in z.infolist():
+            parts = m.filename.split("/")
+            b = parts[-1]
+            if len(parts) >= 2 and parts[-2] == "bin" and (b in ("ffmpeg.exe", "ffprobe.exe") or b.lower().endswith(".dll")):
+                with z.open(m) as src, open(os.path.join(bindir, b), "wb") as o:
+                    shutil.copyfileobj(src, o)
+                got.add(b)
+    if not {"ffmpeg.exe", "ffprobe.exe"} <= got or not any(g.startswith("avcodec") for g in got):
+        sys.exit(f"ffmpeg shared zip: missing exes or DLLs, got {sorted(got)}")
+    record["ffmpeg"] = "BtbN master-latest win64-gpl-shared"
+
+
+def part_tools(out, v, args, record):
+    """yarr (when the workflow did not build it), FileBrowser, Suwayomi, MinGit, whisper.cpp (optional)."""
+    if args.platform != "windows":
+        print("  tools: Windows only", flush=True)
+        return
+    bindir = os.path.join(out, "bin")
+    if not args.yarr_exe:
+        repo, tag = v["YARR"].split()
+        with zipfile.ZipFile(io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/yarr_windows_amd64.zip"))) as z:
+            names = [m for m in z.namelist() if os.path.basename(m) in ("yarr", "yarr.exe")]
+            with z.open(names[0]) as src, open(os.path.join(bindir, "yarr.exe"), "wb") as o:
+                shutil.copyfileobj(src, o)
+        record["yarr"] = tag
+
+    repo, tag = v["FILEBROWSER"].split()
+    with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
+        f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+    record["filebrowser"] = tag
+
+    if not args.no_manga:
+        repo, tag = v["SUWAYOMI"].split()
+        blob = fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-windows-x64.zip")
+        swdir = os.path.join(out, "suwayomi")
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            for m in z.infolist():
+                parts = m.filename.split("/", 1)
+                if len(parts) < 2 or m.is_dir():
+                    continue
+                rel = parts[1]
+                if not (rel.startswith("jre/") or rel == "bin/Suwayomi-Server.jar"):
+                    continue
+                d = os.path.join(swdir, *safe_rel(rel).split("/"))
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                with z.open(m) as src, open(d, "wb") as o:
+                    shutil.copyfileobj(src, o)
+        if not os.path.exists(os.path.join(swdir, "bin", "Suwayomi-Server.jar")) or not os.path.exists(os.path.join(swdir, "jre", "bin", "java.exe")):
+            sys.exit("Suwayomi zip: no bin/Suwayomi-Server.jar or jre/bin/java.exe")
+        record["suwayomi"] = tag
+        if args.jdk:
+            jlink_manga(swdir, args.jdk, record)
+
+    if v.get("MINGIT"):
+        repo, tag = v["MINGIT"].split()
+        rel = gh_release(repo, tag)
+        asset = next((a for a in rel["assets"] if re.match(r"^MinGit-[0-9.]+(\.windows\.\d+)?-64-bit\.zip$", a["name"])), None)
+        if not asset:
+            sys.exit(f"no MinGit 64-bit zip in {repo} {rel['tag_name']}")
+        gdir = os.path.join(bindir, "git")
+        with zipfile.ZipFile(io.BytesIO(fetch(asset["browser_download_url"]))) as z:
+            for m in z.infolist():
+                if m.is_dir():
+                    continue
+                d = os.path.join(gdir, *safe_rel(m.filename).split("/"))
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                with z.open(m) as src, open(d, "wb") as o:
+                    shutil.copyfileobj(src, o)
+        record["git"] = rel["tag_name"] + " (MinGit)"
+
+    if args.with_whisper:
+        rel = gh_release("ggml-org/whisper.cpp")
+        blob = fetch(f"https://github.com/ggml-org/whisper.cpp/releases/download/{rel['tag_name']}/whisper-bin-x64.zip")
+        wdir = os.path.join(bindir, "whisper")
+        os.makedirs(wdir, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            names = [m for m in z.namelist() if os.path.basename(m) == "whisper-cli.exe"]
+            if not names:
+                sys.exit("whisper-cli.exe not in whisper-bin-x64.zip")
+            folder = os.path.dirname(names[0])
+            for m in z.infolist():
+                if os.path.dirname(m.filename) == folder and not m.is_dir():
+                    with z.open(m) as s_, open(os.path.join(wdir, os.path.basename(m.filename)), "wb") as o:
+                        shutil.copyfileobj(s_, o)
+        with open(os.path.join(wdir, "ggml-base-q5_1.bin"), "wb") as f:
+            f.write(fetch("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"))
+        record["whisper.cpp"] = rel["tag_name"]
+
+
+# What Suwayomi's own Java has, less the developer tools (debugger, compiler, attach, RMI)
+MANGA_MODULES = ("java.base,java.datatransfer,java.xml,java.prefs,java.desktop,java.instrument,java.logging,java.management,"
+                 "java.security.sasl,java.naming,java.net.http,java.scripting,java.security.jgss,java.transaction.xa,java.sql,"
+                 "java.sql.rowset,java.xml.crypto,jdk.crypto.ec,jdk.management,jdk.net,jdk.unsupported,jdk.unsupported.desktop,"
+                 "jdk.zipfs,jdk.localedata,jdk.charsets")
+
+
+def jlink_manga(swdir, jdk, record):
+    """A smaller Java for the manga server: only the modules it uses, no debug symbols, compressed."""
+    jre = os.path.join(swdir, "jre")
+    want = open(os.path.join(jre, "release"), encoding="utf-8").read()
+    have = subprocess.check_output([os.path.join(jdk, "bin", "java"), "-version"], stderr=subprocess.STDOUT, text=True)
+    major = lambda t: (re.search(r'(?:JAVA_VERSION="|version ")(\d+)', t) or [None, "?"])[1]
+    if major(want) != major(have):
+        print(f"  manga: JDK {major(have)} differs from Suwayomi's Java {major(want)}; its own Java is kept", flush=True)
+        return
+    before = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(jre) for f in fs)
+    new = os.path.join(swdir, "jre-new")
+    subprocess.check_call([os.path.join(jdk, "bin", "jlink"), "--add-modules", MANGA_MODULES, "--strip-debug", "--no-header-files",
+                           "--no-man-pages", "--compress", "zip-6", "--include-locales", "en,id", "--output", new])
+    after = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(new) for f in fs)
+    shutil.rmtree(jre)
+    os.rename(new, jre)
+    record["manga java"] = f"jlink {major(have)} ({before >> 20} MB -> {after >> 20} MB)"
+    print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
+
+
+def part_player(out):
+    dest = os.path.join(out, "apps", "player")
+    copytree(os.path.join(REPO, "web", "player"), dest)
+    icons(os.path.join(dest, "hs"), "player")
+    ver = hashlib.sha256(open(os.path.join(dest, "index.html"), "rb").read()).hexdigest()[:12]
+    sw = os.path.join(dest, "sw.js")
+    open(sw, "w", encoding="utf-8").write(open(sw, encoding="utf-8").read().replace("'__VERSION__'", json.dumps(ver)))
 
 
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "code", "tube", "reddit", "rss", "files", "manga")
 
 
 def part_chat(out, v, args, record):
     dest = os.path.join(out, "apps", "chat")
-    # source maps are only for debugging; config.json is answered by Caddy
+    # source maps are only for debugging; config.json is answered by the launcher
     copytree(args.cinny_dist, dest, skip=lambda r: r.endswith(".map") or r in ("config.json", "netlify.toml"))
     icons(os.path.join(dest, "public", "hs"), "chat")
     record["cinny"] = v["CINNY"] + " + HomeSuite WhatsApp-style patch"
@@ -162,16 +352,23 @@ OFFICE_TYPES = {
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm"],
     "application/vnd.ms-powerpoint": [".ppt", ".pps", ".pot"],
     "application/vnd.oasis.opendocument.presentation": [".odp", ".otp", ".fodp"],
-    "application/pdf": [".pdf"],
+    # .pdf belongs to PdfCraft (the PDF app), so Windows offers one HomeSuite app for PDFs
     "application/vnd.ms-xpsdocument": [".xps", ".oxps"],
     "image/vnd.djvu": [".djvu"],
 }
-assert sorted(e for v in OFFICE_TYPES.values() for e in v) == sorted("." + e for v in OFFICE_EXTS.values() for e in v if e not in ("txt", "htm", "html", "mht"))
+assert sorted(e for v in OFFICE_TYPES.values() for e in v) == sorted("." + e for v in OFFICE_EXTS.values() for e in v if e not in ("txt", "htm", "html", "mht", "pdf"))
 
 # Fonts kept offline: what blank documents use (PowerPoint's theme names DengXian, served by Noto Sans SC) and
 # the faces standing in for the usual Office fonts. Any other font still loads, and is kept, once a document uses it.
 OFFICE_PACK_FAMILIES = ("Arial", "Times New Roman", "Courier New", "Calibri", "Carlito", "Caladea", "Georgia", "Verdana",
                         "Trebuchet MS", "Comic Sans MS", "Impact", "Open Sans", "Noto Sans", "OpenSymbol", "Noto Sans SC")
+# The faces the editor puts in for fonts it does not ship (Cambria -> Caladea, Tahoma and Segoe UI -> DejaVu Sans,
+# Consolas -> DejaVu Sans Mono, Arial Narrow -> Liberation Sans Narrow, Symbol and Wingdings -> Symbola/OpenSymbol, ...),
+# so documents that use them also open offline with the right look. Kept if the catalog has them.
+OFFICE_PACK_EXTRA = ("Arial Black", "Andale Mono", "DejaVu Sans", "DejaVu Sans Condensed", "DejaVu Sans Mono", "DejaVu Serif",
+                     "Liberation Sans", "Liberation Serif", "Liberation Mono", "Liberation Sans Narrow", "Open Sans Light",
+                     "Open Sans Semibold", "Open Sans Extrabold", "Ubuntu", "Symbola", "Webdings", "Noto Naskh Arabic",
+                     "Noto Sans Hebrew", "Noto Emoji")
 EDITOR_LANGS = ("en", "id")
 
 
@@ -250,12 +447,14 @@ def write_office_pack(dest):
     names = json.loads(re.search(r'__fonts_files"\] = (\[.*?\]);', catalog, re.S).group(1))
     found = set()
     for fam, nums in re.findall(r'\["([^"]+)",([-0-9,]+)\]', re.search(r'__fonts_infos"\] = \[(.*?)\];', catalog, re.S).group(1)):
-        if fam in OFFICE_PACK_FAMILIES:
+        if fam in OFFICE_PACK_FAMILIES or fam in OFFICE_PACK_EXTRA:
             found.add(fam)
             nums = [int(x) for x in nums.split(",")]
             files += ["/fonts/" + names[nums[i]] for i in (0, 2, 4, 6) if i < len(nums) and nums[i] >= 0]
-    if found != set(OFFICE_PACK_FAMILIES):
+    if not set(OFFICE_PACK_FAMILIES) <= found:
         sys.exit(f"font catalog changed, not found: {sorted(set(OFFICE_PACK_FAMILIES) - found)}")
+    if set(OFFICE_PACK_EXTRA) - found:
+        print(f"  office: not in the font catalog (left out): {sorted(set(OFFICE_PACK_EXTRA) - found)}", flush=True)
     size = sum(os.path.getsize(os.path.join(dest, *p.strip("/").split("/"))) for p in files
                if os.path.isfile(os.path.join(dest, *p.strip("/").split("/"))))
     with open(os.path.join(dest, "offline-pack.json"), "w", encoding="utf-8") as o:
@@ -363,7 +562,15 @@ def main():
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
+    ap.add_argument("--redlib-exe")
+    ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
+    ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")
+    ap.add_argument("--jdk", help="a JDK of the same major version as Suwayomi's Java, to trim it with jlink")
+    ap.add_argument("--ytdlp-spec", default="yt-dlp[default]", help="pip requirement for yt-dlp")
     ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--no-tubehaus", action="store_true")
+    ap.add_argument("--no-manga", action="store_true", help="leave Suwayomi out (about 100 MB)")
+    ap.add_argument("--with-whisper", action="store_true", help="whisper.cpp for TubeHaus' live captions")
     args = ap.parse_args()
 
     v = versions()
@@ -388,6 +595,17 @@ def main():
     if args.degoog_dir:
         print("search", flush=True)
         part_search(out, v, args, record)
+    print("player", flush=True)
+    part_player(out)
+    print("ffmpeg", flush=True)
+    part_ffmpeg(out, record, args)
+    if not args.no_tubehaus:
+        print("tubehaus", flush=True)
+        part_tubehaus(out, v, record)
+        print("python + yt-dlp", flush=True)
+        part_python(out, v, args, record)
+    print("tools", flush=True)
+    part_tools(out, v, args, record)
 
     shutil.copyfile(os.path.join(REPO, "homesuite.env.example"), os.path.join(out, "homesuite.env.example"))
     shutil.copyfile(os.path.join(REPO, "docs", "BACA-SAYA.txt"), os.path.join(out, "BACA-SAYA.txt"))

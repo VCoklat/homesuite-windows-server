@@ -1,0 +1,219 @@
+//! Updates that fetch only the parts that changed. Each release carries components.json (every part,
+//! the files it covers and a hash of its contents) and one zip per part; the folder has its own
+//! components.json, so only the parts whose hash differs are downloaded and swapped in.
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use crate::say;
+use crate::util::*;
+
+fn get(url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> {
+    let mut req = ureq::get(url)
+        .timeout(Duration::from_secs(1800))
+        .set("User-Agent", "homesuite-updater")
+        .set("Accept", accept);
+    if let Some(t) = token {
+        req = req.set("Authorization", &format!("Bearer {t}"));
+    }
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::Status(404, _) if token.is_none() => {
+            "release not found (a private repository needs HOMESUITE_UPDATE_TOKEN in homesuite.env)"
+                .to_string()
+        }
+        ureq::Error::Status(401 | 403, _) => {
+            "GitHub refused the token in HOMESUITE_UPDATE_TOKEN".to_string()
+        }
+        e => e.to_string(),
+    })?;
+    let mut buf = vec![];
+    resp.into_reader()
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
+    if port_busy(cfg.port("PORTAL_PORT", 9400)) {
+        return Err("HomeSuite is running: close its window first, then update".into());
+    }
+    // a folder with components.json and the component zips (a USB stick, a shared folder), or the newest GitHub release
+    let from_dir = cfg.get("HOMESUITE_UPDATE_FROM").map(PathBuf::from);
+    let repo = cfg.str("HOMESUITE_UPDATE_REPO", "VCoklat/homesuite-windows-server");
+    let token = cfg.get("HOMESUITE_UPDATE_TOKEN");
+    let (tag, assets) = if let Some(d) = &from_dir {
+        (d.display().to_string(), vec![])
+    } else {
+        let rel: serde_json::Value = serde_json::from_slice(&get(
+            &format!("https://api.github.com/repos/{repo}/releases/latest"),
+            token,
+            "application/vnd.github+json",
+        )?)
+        .map_err(|e| e.to_string())?;
+        (
+            rel["tag_name"].as_str().unwrap_or("?").to_string(),
+            rel["assets"].as_array().cloned().unwrap_or_default(),
+        )
+    };
+    let asset_url = |name: &str| -> Option<String> {
+        assets
+            .iter()
+            .find(|a| a["name"] == name)
+            .and_then(|a| {
+                if token.is_some() {
+                    a["url"].as_str()
+                } else {
+                    a["browser_download_url"].as_str()
+                }
+            })
+            .map(|s| s.to_string())
+    };
+    let fetch_asset = |name: &str| -> Result<Vec<u8>, String> {
+        if let Some(d) = &from_dir {
+            return fs::read(d.join(name)).map_err(|e| format!("{}: {e}", d.join(name).display()));
+        }
+        let url = asset_url(name).ok_or_else(|| format!("{name} is not in release {tag}"))?;
+        get(&url, token, "application/octet-stream")
+    };
+    let remote: serde_json::Value =
+        serde_json::from_slice(&fetch_asset("components.json")?).map_err(|e| e.to_string())?;
+    let local: serde_json::Value = fs::read(root.join("components.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let have = |name: &str| -> Option<String> {
+        local["components"]
+            .as_array()?
+            .iter()
+            .find(|c| c["name"] == name)
+            .and_then(|c| c["hash"].as_str())
+            .map(|s| s.to_string())
+    };
+    let comps = remote["components"].as_array().cloned().unwrap_or_default();
+    // a part this folder has never had (the manga reader in the Lite zip, optional extras) is not added by an update
+    let installed = |c: &serde_json::Value| -> bool {
+        local["components"].is_null()
+            || have(c["name"].as_str().unwrap_or("")).is_some()
+            || c["paths"]
+                .as_array()
+                .map(|ps| {
+                    ps.iter()
+                        .any(|p| root.join(p.as_str().unwrap_or("-")).exists())
+                })
+                .unwrap_or(false)
+    };
+    let todo: Vec<&serde_json::Value> = comps
+        .iter()
+        .filter(|c| {
+            installed(c) && have(c["name"].as_str().unwrap_or("")).as_deref() != c["hash"].as_str()
+        })
+        .collect();
+    if todo.is_empty() {
+        say!(
+            "update",
+            "already the newest version ({})",
+            remote["version"].as_str().unwrap_or(&tag)
+        );
+        return Ok(());
+    }
+    let total: u64 = todo.iter().map(|c| c["size"].as_u64().unwrap_or(0)).sum();
+    say!(
+        "update",
+        "{tag}: {} parts changed, {} MB to download: {}",
+        todo.len(),
+        total >> 20,
+        todo.iter()
+            .map(|c| c["name"].as_str().unwrap_or("?"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let work = root.join(".update");
+    let _ = fs::remove_dir_all(&work);
+    // download and unpack everything first; nothing in the folder changes until all of it is here
+    for c in &todo {
+        let name = c["name"].as_str().unwrap_or("?");
+        let asset = c["asset"].as_str().unwrap_or("");
+        say!(
+            "update",
+            "downloading {name} ({} MB)",
+            c["size"].as_u64().unwrap_or(0) >> 20
+        );
+        let blob = fetch_asset(asset)?;
+        if Some(hex(&Sha256::digest(&blob)).as_str()) != c["sha256"].as_str() {
+            return Err(format!(
+                "{asset}: the download is damaged (checksum differs); try again"
+            ));
+        }
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(blob)).map_err(|e| e.to_string())?;
+        let dest = work.join("new").join(name);
+        z.extract(&dest).map_err(|e| format!("{asset}: {e}"))?;
+    }
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
+    for c in &todo {
+        let name = c["name"].as_str().unwrap_or("?");
+        for p in c["paths"].as_array().cloned().unwrap_or_default() {
+            let rel = p.as_str().unwrap_or("");
+            if rel.is_empty() || rel.contains("..") {
+                continue;
+            }
+            let target = root.join(rel);
+            let new = work.join("new").join(name).join(rel);
+            if target.exists() {
+                let old = if exe.as_deref() == Some(rel) {
+                    root.join(format!("{rel}.old"))
+                } else {
+                    work.join("old").join(name).join(rel)
+                };
+                let _ = fs::create_dir_all(old.parent().unwrap());
+                let _ = fs::remove_file(&old);
+                fs::rename(&target, &old).map_err(|e| {
+                    format!("{rel}: {e} (is a program from this folder still open?)")
+                })?;
+            }
+            if new.exists() {
+                if let Some(d) = target.parent() {
+                    let _ = fs::create_dir_all(d);
+                }
+                fs::rename(&new, &target).map_err(|e| format!("{rel}: {e}"))?;
+            }
+        }
+        say!("update", "{name}: updated");
+    }
+    let mut written = remote.clone();
+    if let Some(list) = written["components"].as_array_mut() {
+        list.retain(|c| installed(c));
+    }
+    fs::write(
+        root.join("components.json"),
+        serde_json::to_vec_pretty(&written).unwrap(),
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&work);
+    say!(
+        "update",
+        "done: now {}. Start HomeSuite-Server.exe again.",
+        remote["version"].as_str().unwrap_or(&tag)
+    );
+    Ok(())
+}
+
+/// what an earlier update left behind (the previous launcher, which could not be removed while it ran)
+pub fn cleanup(root: &Path) {
+    if let Ok(rd) = fs::read_dir(root) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().ends_with(".exe.old") {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(root.join(".update"));
+}

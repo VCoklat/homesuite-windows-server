@@ -1,25 +1,39 @@
 HomeSuite Server untuk Windows
 ==============================
 
-Isi folder ini: Chat (WhatsApp di server sendiri, tampilan mirip WhatsApp), Office (Word, Excel,
-PowerPoint), PDF, dan mesin pencari. Semuanya portabel: tidak perlu instal, tidak perlu Docker.
-Data tersimpan di folder "data".
+Isi folder ini, dalam satu program (HomeSuite-Server.exe):
+  Chat (WhatsApp di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
+  Cari (mesin pencari), VS Code + Git, TubeHaus (YouTube tanpa iklan), Reddit, pembaca RSS,
+  File PC dari HP, dan Manga.
+Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
+atau AppData. Semua data ada di folder "data". Folder ini bisa dipindah ke drive atau PC lain.
 
 MENJALANKAN
-1. Klik dua kali HomeSuite-Server.exe. Jendela hitam terbuka; biarkan tetap terbuka.
-2. Browser membuka halaman awal: http://localhost:9400
+1. Ekstrak zip ke folder tetap, misalnya D:\HomeSuite-Server.
+2. Klik dua kali HomeSuite-Server.exe. Jendela hitam terbuka; biarkan tetap terbuka.
+3. Browser membuka halaman awal: http://localhost:9400
    Dari HP atau laptop lain di jaringan yang sama: http://<IP-PC-ini>:9400
    (IP-nya tertulis di jendela hitam.)
-3. Windows mungkin bertanya soal firewall: pilih Allow / Izinkan untuk jaringan Private.
+4. Windows mungkin bertanya soal firewall: pilih Allow / Izinkan untuk jaringan Private.
 
-PORT (tidak bentrok dengan TubeHaus)
-  9400  halaman awal (http)         9401  Chat        9402  Office
-  9403  PDF                         9404  Cari
-  Bisa diganti di homesuite.env.
+Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
+
+PORT
+  9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
+  9404  Cari                  9405  VS Code   9406  Pemutar
+  8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
+  Semua bisa diganti di homesuite.env.
+
+HEMAT MEMORI
+Aplikasi berat (Cari, TubeHaus, Reddit, RSS, File, Manga, VS Code) baru menyala saat dibuka:
+halaman "sedang dinyalakan…" muncul beberapa detik, lalu aplikasinya terbuka. Setelah 30 menit
+tidak dipakai (VS Code 60 menit) aplikasi itu mati sendiri. Chat (WhatsApp) SELALU menyala supaya
+pesan terus masuk. Mau semuanya selalu menyala: HOMESUITE_ON_DEMAND=0 di homesuite.env.
+Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
 
 SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
-Aplikasi dibuka lewat https supaya bisa dipasang di HP (PWA) dan dibuka saat offline.
-Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya sekali:
+Chat, Office, PDF, Cari, VS Code, dan Pemutar dibuka lewat https supaya bisa dipasang di HP (PWA)
+dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya:
   - PC ini: klik kanan Pasang-Sertifikat.cmd > Run as administrator.
   - HP/laptop lain: buka http://<IP-PC>:9400, unduh sertifikat, ikuti petunjuk di halaman itu.
   - Atau pakai Tailscale (lihat halaman awal), maka sertifikat tidak perlu dipasang.
@@ -29,41 +43,117 @@ CHAT WHATSAPP
    data\chat\registration-token.txt.
 2. Ketuk ikon chat baru, isi @whatsappbot:home.lan, lalu kirim:  login qr
 3. Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
-   Chat WhatsApp Anda muncul dalam beberapa menit dan langsung tergabung ke akun Anda.
-Fitur: satu daftar chat (pribadi dan grup), cari nama chat, kontak, dan isi pesan dari kotak cari
-di atas daftar, filter Belum dibaca/Disematkan/Grup, sematkan dan arsipkan chat (klik kanan, atau
-tekan lama di HP), bisukan notifikasi, sematkan pesan di dalam chat, tema hijau terang/gelap.
-Panggilan suara/video WhatsApp TIDAK bisa diteruskan oleh bridge (batasan WhatsApp linked device);
+Banyak akun: setiap orang mendaftar akun Chat sendiri lalu menautkan WhatsApp-nya sendiri. Chat
+WhatsApp tiap orang hanya masuk ke akun Chat orang itu. Satu akun Chat juga bisa menautkan lebih dari
+satu nomor.
+Fitur: satu daftar chat (pribadi dan grup), cari nama chat, kontak, dan isi pesan, filter Belum
+dibaca/Disematkan/Grup, sematkan dan arsipkan chat (klik kanan, atau tekan lama di HP), bisukan,
+tema hijau terang/gelap. Panggilan suara/video WhatsApp tidak bisa diteruskan oleh bridge;
 notifikasi panggilan masuk tetap muncul sebagai pesan.
-Pesan di server ini tidak dienkripsi ulang (supaya pencarian jalan dan HP tidak berat); isinya
-tersimpan di data\chat di PC Anda sendiri.
 
 OFFICE DAN PDF
 Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim
-ke server. Setelah halaman Office dibuka sekali, semua editornya (Word, Excel, PowerPoint, PDF)
-diunduh di latar belakang (sekitar 160 MB, lewat jaringan rumah jauh lebih kecil karena dikompres),
-lalu jalan tanpa internet dan tanpa server, termasuk dokumen baru dan file dari perangkat.
-Editor PDF (aplikasi PDF terpisah) sekitar 120 MB; unduhan pertama di HP butuh waktu.
+ke server. Setelah halaman Office dibuka sekali, semua editornya dan font-nya diunduh di latar
+belakang, lalu jalan tanpa internet. Font yang ikut offline: Arial, Times New Roman, Calibri,
+Cambria (lewat Caladea), Courier New, Georgia, Verdana, Trebuchet, Comic Sans, Impact, Tahoma dan
+Segoe UI (lewat DejaVu Sans), Consolas (lewat DejaVu Sans Mono), Arial Narrow dan Arial Black,
+simbol (OpenSymbol, Symbola, Webdings), emoji, Arab, Ibrani, dan Mandarin.
 
-Office sebagai aplikasi default (PC Windows, Chrome atau Edge):
-  1. Buka Office (https://<IP-PC>:9402), klik ikon Instal di ujung kanan kolom alamat.
-  2. Klik kanan sebuah file .docx > Buka dengan > Pilih aplikasi lain > HomeSuite Office,
-     centang "Selalu gunakan aplikasi ini". Ulangi untuk .xlsx, .pptx, dan format lain bila mau.
-  Format yang didaftarkan: docx doc docm dotx dotm dot odt ott fodt rtf epub fb2, xlsx xls xlsm xlsb
-  xltx xltm xlt ods ots fods csv, pptx ppt pptm ppsx ppsm pps potx potm pot odp otp fodp,
-  pdf xps oxps djvu. File yang dibuka dengan cara ini disimpan kembali ke file aslinya (Ctrl+S),
-  selama formatnya sama. Di Android dan iPhone, browser belum mendukung "buka dengan" untuk
-  aplikasi web; buka file lewat tombol Buka di dalam aplikasi Office.
+Aplikasi default di PC Windows (Chrome atau Edge):
+  1. Buka aplikasinya (Office https://<IP-PC>:9402, PDF https://<IP-PC>:9403, Pemutar
+     https://<IP-PC>:9406), klik ikon Instal di ujung kanan kolom alamat.
+  2. Klik kanan sebuah file > Buka dengan > Pilih aplikasi lain > pilih aplikasinya, centang
+     "Selalu gunakan aplikasi ini".
+  Office: docx doc docm dotx dotm dot odt ott fodt rtf epub fb2, xlsx xls xlsm xlsb xltx xltm xlt
+  ods ots fods csv, pptx ppt pptm ppsx ppsm pps potx potm pot odp otp fodp, xps oxps djvu.
+  PDF (PdfCraft): pdf. Semua file PDF lalu terbuka di PdfCraft, juga saat offline.
+  Pemutar: mp4 mkv webm avi wmv mov flv ts mpg 3gp, mp3 m4a aac flac wav ogg opus wma, dan lainnya.
+  Di Android dan iPhone, browser belum mendukung "buka dengan" untuk aplikasi web; buka file lewat
+  tombol Buka di dalam aplikasinya.
+
+PEMUTAR VIDEO DAN MUSIK
+https://<IP-PC>:9406 — seret file ke halaman atau tekan "Buka file". File yang didukung browser
+(MP4/H.264, WebM, MP3, AAC, FLAC, WAV, Opus, ...) diputar langsung di perangkat, juga tanpa internet.
+Format lain (MKV dengan HEVC, AVI, WMV, FLV, suara AC3/DTS, ...) dikirim ke PC ini, diubah oleh ffmpeg
+sambil diputar, dan dihapus lagi setelah 6 jam. Untuk itu perangkat perlu tersambung ke PC ini.
+Fitur: daftar putar, kecepatan 0.5–3×, subtitle .srt/.vtt/.ass (dari file, atau yang ada di dalam
+video), pilihan trek suara, lanjut dari posisi terakhir, ulangi, gambar-dalam-gambar.
+Tombol: Spasi putar/jeda, ←/→ 5 detik, J/L 10 detik, ↑/↓ volume, M bisu, F layar penuh,
+N/P berikutnya/sebelumnya, [ ] kecepatan, C subtitle, 0–9 lompat ke 0–90%.
 
 CARI
 Mesin pencari degoog menggabungkan hasil dari beberapa mesin pencari tanpa pelacakan.
 Halaman pengaturan: https://<IP-PC>:9404/settings  (kata sandinya ada di jendela hitam dan di
-data\search\settings-password.txt). Pencarian baru butuh internet; pencarian yang pernah dibuka
-tetap bisa dilihat saat offline.
+data\search\settings-password.txt).
+
+VS CODE DAN GIT
+https://<IP-PC>:9405 — VS Code di browser, memakai server resmi Microsoft ("code serve-web") dan
+marketplace Microsoft, jadi ekstensi seperti GitHub Copilot dan Google Antigravity bisa dipasang
+seperti biasa. Saat pertama dibuka, HomeSuite mengunduh program VS Code dari Microsoft (sekitar
+60 MB). Token masuknya ada di jendela hitam dan di data\code\token.txt.
+Git portabel (MinGit) sudah ada di dalamnya: terminal VS Code langsung bisa memakai git.
+Pengaturan, ekstensi, dan login tersimpan di data\code dan data\home\code.
+
+TUBEHAUS (YOUTUBE TANPA IKLAN)
+http://<IP-PC>:8080 — server baru meminta "setup code": 6 digit yang tertulis di jendela hitam.
+yt-dlp berjalan dengan Python bawaan folder ini, dan bun dipakai untuk tantangan JavaScript YouTube.
+Pengaturan TubeHaus ada di halaman pengaturannya; beberapa juga di homesuite.env (bagian TubeHaus).
+Login "basic": TUBEHAUS_AUTH=basic, TUBEHAUS_USER, dan TUBEHAUS_PASSWORD_HASH dari
+  HomeSuite-Server.exe --hash-password
+
+REDDIT DAN RSS
+  - Reddit tanpa iklan (Redlib):  http://<IP-PC>:8484
+  - Pembaca RSS (yarr):           http://<IP-PC>:7070
+  - Feed dari Reddit: http://localhost:8484/r/indonesia.rss  (di yarr: tombol "+", tempel alamatnya)
+  - Menu gerigi di pembaca RSS: Auto full text, Auto-hide sidebar, Compress images.
+  - Per feed, menu "..." > Article view: Default / Text / Web (Web cocok untuk Reddit).
+  - Auto-redirect link Reddit ke Redlib: folder "redirect" (LibRedirect, Redirector, Tampermonkey).
+  - Kalau Reddit memblokir: REDLIB_REDDIT_COOKIE di homesuite.env.
+
+FILE PC DARI HP (FileBrowser Quantum)
+http://<IP-PC>:8585 — login "admin", kata sandinya di jendela hitam dan di
+data\files\admin-password.txt. Yang dibagikan: folder user Windows Anda plus drive lokal lain
+(D:, E:, ...). Ganti dengan FILES_ROOT. Dari luar rumah: jangan buka port di router; pakai Tailscale.
+
+MANGA (Suwayomi)
+http://<IP-PC>:4567 — start pertama agak lama (1-2 menit). Tambah sumber: Settings > Browse >
+Extension repositories, lalu Browse > Extensions. Data di data\manga.
+
+BACKUP
+Setiap hari jam 03:00 semua data (chat dan WhatsApp, manga, RSS, File, VS Code, TubeHaus, Cari,
+sertifikat) disimpan ke satu file zip di folder "backups"; 7 backup terakhir disimpan. Saat backup,
+aplikasi berhenti sebentar lalu menyala lagi. Cache dan file sementara tidak ikut.
+  - Backup sekarang: tombol "Backup sekarang" di halaman awal (dibuka di PC ini), atau Backup.cmd.
+  - Simpan di drive lain (lebih aman): BACKUP_DIR=E:\Backup-HomeSuite di homesuite.env.
+    Jam dan jumlah: BACKUP_TIME, BACKUP_KEEP.
+  - Mengembalikan: tutup HomeSuite, klik dua kali Restore.cmd, pilih file zip-nya. Data lama
+    disimpan dulu sebagai folder data.before-restore-<tanggal>, jadi tidak ada yang hilang.
+
+UPDATE
+Tutup HomeSuite, lalu klik dua kali Update.cmd. Hanya bagian yang berubah yang diunduh (misalnya
+yt-dlp saja, atau Office saja), dan folder "data" tidak disentuh.
+Selama repositori GitHub-nya privat, isi HOMESUITE_UPDATE_TOKEN di homesuite.env dengan token GitHub
+yang bisa membaca repositori ini (https://github.com/settings/personal-access-tokens, izin
+"Contents: read"). Bisa juga dari folder berisi file rilis: HOMESUITE_UPDATE_FROM=E:\update.
+
+PINDAH DARI TUBEHAUS SERVER
+TubeHaus Server lama tidak perlu dipakai lagi; semua aplikasinya sudah ada di sini. Tutup
+TubeHaus-Server.exe (dan hentikan service-nya bila dipasang: uninstall-service.ps1 di folder
+TubeHaus), lalu jalankan sekali:
+  HomeSuite-Server.exe --import-tubehaus D:\TubeHaus-Server
+Data TubeHaus, RSS, File, Manga, dan Reddit dipindahkan ke folder data HomeSuite, dan pengaturan
+dari tubehaus.env ditambahkan ke homesuite.env. Alamat dan port-nya tetap sama.
 
 JALAN OTOMATIS SAAT WINDOWS MENYALA
-Klik kanan install-service.ps1 > Run with PowerShell. Ini juga membuka port di firewall dan
+Klik kanan install-service.ps1 > Run with PowerShell. Ini juga membuka semua port di firewall dan
 memasang sertifikat di PC ini. Untuk berhenti: uninstall-service.ps1.
 
-LOG
-data\logs\homesuite.log
+CEK MASALAH
+  - Log: data\logs\homesuite.log
+  - HomeSuite-Server.exe --doctor   (cek TubeHaus: ffmpeg, yt-dlp, bun, dll.)
+  - HomeSuite-Server.exe --help     (semua perintah)
+
+Isi folder: HomeSuite-Server.exe (launcher dan web server, ditulis dengan Rust), apps\ (aplikasi web),
+bin\ (bun, ffmpeg, tuwunel, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
+portabel + yt-dlp), tubehaus\, suwayomi\ (manga + Java). Versi tiap komponen: VERSIONS.txt.
+Lisensi: LICENSES\NOTICES.txt

@@ -24,6 +24,10 @@
   .app b { display:block; font-size:16px; }
   .app span { color:var(--muted); font-size:13px; }
   .app.off { opacity:.45; pointer-events:none; }
+  .app i { display:block; font-style:normal; font-size:12px; color:var(--muted); }
+  .app i.ready { color:var(--accent); }
+  button.btn { border:0; font:inherit; cursor:pointer; }
+  button.btn:disabled { opacity:.5; cursor:default; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 18px; }
   .btn { display:inline-block; background:var(--accent); color:#fff; padding:9px 16px; border-radius:20px; text-decoration:none; font-weight:600; }
   details { border-top:1px solid var(--line); padding:10px 0; }
@@ -37,13 +41,29 @@
 <body>
 <main>
   <h1><img src="/icons/home.svg" alt="">HomeSuite</h1>
-  <p class="sub">Chat, office, PDF, dan pencarian di server Anda sendiri. Semua aplikasi bisa dipasang di HP sebagai aplikasi (PWA) dan tetap bisa dibuka saat offline.</p>
+  <p class="sub">Chat, office, PDF, video, YouTube, manga, dan lainnya di server Anda sendiri. Semua aplikasi bisa dipasang di HP sebagai aplikasi (PWA) dan tetap bisa dibuka saat offline.</p>
 
   <div class="apps" id="apps">
-    <a class="app" data-app="chat"><img src="/icons/chat.svg" alt=""><div><b>Chat</b><span>WhatsApp di server sendiri</span></div></a>
-    <a class="app" data-app="office"><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span></div></a>
-    <a class="app" data-app="pdf"><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span></div></a>
-    <a class="app" data-app="search"><img src="/icons/search.svg" alt=""><div><b>Cari</b><span>Mesin pencari tanpa pelacakan</span></div></a>
+    <a class="app" data-app="chat" data-svc="matrix"><img src="/icons/chat.svg" alt=""><div><b>Chat</b><span>WhatsApp di server sendiri</span><i></i></div></a>
+    <a class="app" data-app="office"><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span><i></i></div></a>
+    <a class="app" data-app="pdf"><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span><i></i></div></a>
+    <a class="app" data-app="player"><img src="/icons/player.svg" alt=""><div><b>Pemutar</b><span>Video dan musik</span><i></i></div></a>
+    <a class="app" data-app="search" data-svc="search"><img src="/icons/search.svg" alt=""><div><b>Cari</b><span>Mesin pencari tanpa pelacakan</span><i></i></div></a>
+    <a class="app" data-app="tube" data-svc="tubehaus" data-http><img src="/icons/tube.svg" alt=""><div><b>TubeHaus</b><span>YouTube tanpa iklan</span><i></i></div></a>
+    <a class="app" data-app="reddit" data-svc="reddit" data-http><img src="/icons/reddit.svg" alt=""><div><b>Reddit</b><span>Reddit tanpa pelacakan</span><i></i></div></a>
+    <a class="app" data-app="rss" data-svc="rss" data-http><img src="/icons/rss.svg" alt=""><div><b>RSS</b><span>Berita dan blog</span><i></i></div></a>
+    <a class="app" data-app="files" data-svc="files" data-http><img src="/icons/files.svg" alt=""><div><b>File</b><span>File di PC dari HP</span><i></i></div></a>
+    <a class="app" data-app="manga" data-svc="manga" data-http><img src="/icons/manga.svg" alt=""><div><b>Manga</b><span>Baca manga</span><i></i></div></a>
+    <a class="app" data-app="code" data-svc="code"><img src="/icons/code.svg" alt=""><div><b>VS Code</b><span>Edit kode dari browser</span><i></i></div></a>
+  </div>
+  <p class="note">Aplikasi bertanda <b>siaga</b> tidak memakai memori sampai dibuka. Saat dibuka, aplikasi itu menyala dalam beberapa detik, lalu mati sendiri bila lama tidak dipakai. Chat (WhatsApp) selalu menyala.</p>
+
+  <h2>Backup</h2>
+  <div class="card" id="backup">
+    <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, VS Code, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu file zip. Saat backup, aplikasi berhenti sebentar lalu menyala lagi.</p>
+    <p id="bstate" class="note">Memuat status…</p>
+    <p><button class="btn" id="bnow" hidden>Backup sekarang</button></p>
+    <p class="note" id="bhint">Mengembalikan backup: tutup HomeSuite, jalankan <code>Restore.cmd</code> di folder HomeSuite, lalu pilih file zip-nya. Data lama disimpan dulu di folder <code>data.before-restore-…</code>.</p>
   </div>
 
   <h2>Langkah pertama di setiap perangkat: pasang sertifikat</h2>
@@ -95,13 +115,40 @@
   </div>
 </main>
 <script>
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   fetch('/ports.json', { cache: 'no-store' }).then(r => r.json()).then(p => {
     document.querySelectorAll('.app').forEach(a => {
       const port = p[a.dataset.app];
-      if (!port) { a.classList.add('off'); a.querySelector('span').textContent = 'mati di homesuite.env'; return; }
-      a.href = 'https://' + location.hostname + ':' + port + '/';
+      if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
+      a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + '/';
     });
   }).catch(() => {});
+
+  function when(t) { return t || ''; }
+  async function status() {
+    try {
+      const s = await (await fetch('/status.json', { cache: 'no-store' })).json();
+      for (const app of s.apps) {
+        const card = document.querySelector('.app[data-svc="' + app.name + '"] i');
+        if (!card) continue;
+        const word = app.state === 'ready' ? 'menyala' : app.state === 'starting' ? 'sedang menyala…' : app.on_demand ? 'siaga' : 'mati';
+        card.textContent = word; card.className = app.state === 'ready' ? 'ready' : '';
+      }
+      const b = s.backup, el = document.getElementById('bstate'), btn = document.getElementById('bnow');
+      let text = b.running ? 'Backup sedang berjalan…' : b.file ? 'Backup terakhir: ' + when(b.at) + ' (' + Math.round((b.size || 0) / 1048576) + ' MB), ' + b.file.split(/[\\/]/).pop() : 'Belum ada backup.';
+      if (b.error) text += ' Masalah terakhir: ' + b.error;
+      el.textContent = text + ' Folder: ' + b.dir;
+      btn.hidden = !local; btn.disabled = b.running;
+      setTimeout(status, b.running ? 2000 : 15000);
+    } catch (e) { setTimeout(status, 15000); }
+  }
+  if (!local) document.getElementById('bhint').insertAdjacentHTML('afterbegin', 'Tombol backup muncul di halaman ini saat dibuka di PC server (http://localhost:9400). ');
+  document.getElementById('bnow').onclick = async () => {
+    const r = await fetch('/backup', { method: 'POST' });
+    if (!r.ok) alert(await r.text());
+    status();
+  };
+  status();
 </script>
 </body>
 </html>
