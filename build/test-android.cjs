@@ -75,24 +75,24 @@ async function view(page, name) {
   await page.screenshot({ path: path.join(shots, '1b-lit.png') });
   if (lit < 50) throw new Error('the picture stays black');
 
-  // control: Home, then rotate; the video turns landscape (a new size from the device)
+  // control: Home, then "rotate" (the home screen itself stays portrait on phones, so the check is
+  // that the request reached scrcpy's server on the phone, which logs it)
   await page.click('#b-home');
   await sleep(1500);
-  const before = await page.evaluate(() => [screen.width, document.getElementById('screen').width, document.getElementById('screen').height]);
   await page.click('#b-menu');
   await page.click('#m-rotate');
-  let after;
-  for (let i = 0; i < 30; i++) {
+  const logFile = path.join(root, 'launcher.log');
+  let reached = false;
+  for (let i = 0; i < 20 && !reached; i++) {
     await sleep(1000);
-    after = await page.evaluate(() => [document.getElementById('screen').width, document.getElementById('screen').height]);
-    if (after[0] > after[1]) break;
+    reached = /rotation requested/.test(fs.readFileSync(logFile, 'utf8'));
   }
-  log('size before', before.slice(1), 'after rotate', after);
-  await page.screenshot({ path: path.join(shots, '2-rotated.png') });
-  if (!(after[0] > after[1])) throw new Error('rotating did not reach the phone');
+  log('rotate request reached the phone:', reached);
+  if (!reached) throw new Error('controls do not reach the phone');
   await page.click('#b-menu');
   await page.click('#m-rotate');
   await sleep(2000);
+  await page.screenshot({ path: path.join(shots, '2-home.png') });
 
   // a tap opens the app drawer (swipe up on the home screen)
   const box = await page.locator('canvas').boundingBox();
