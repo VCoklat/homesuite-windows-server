@@ -765,14 +765,7 @@ impl Android {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
         let mut video = video.ok_or("scrcpy server did not answer")?;
-        let mut name = [0u8; 64];
-        video
-            .read_exact(&mut name)
-            .await
-            .map_err(|e| e.to_string())?;
-        let name = String::from_utf8_lossy(&name)
-            .trim_end_matches('\0')
-            .to_string();
+        // the other sockets next; the device name follows only once all of them are connected
         let audio_sock = if audio {
             Some(
                 TcpStream::connect(("127.0.0.1", local))
@@ -785,6 +778,14 @@ impl Android {
         let control = TcpStream::connect(("127.0.0.1", local))
             .await
             .map_err(|e| e.to_string())?;
+        let mut name = [0u8; 64];
+        tokio::time::timeout(Duration::from_secs(30), video.read_exact(&mut name))
+            .await
+            .map_err(|_| "scrcpy server sent nothing".to_string())?
+            .map_err(|e| e.to_string())?;
+        let name = String::from_utf8_lossy(&name)
+            .trim_end_matches('\0')
+            .to_string();
         let _ = video.set_nodelay(true);
         let _ = control.set_nodelay(true);
         let _ = tx
