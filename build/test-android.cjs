@@ -58,14 +58,21 @@ async function view(page, name) {
   page.on('pageerror', (e) => log('PAGEERROR', e.message));
 
   await view(page, '1-first-boot');
-  // the picture is not black
-  const lit = await page.evaluate(() => {
+  // the picture is not black (right after boot the home screen may still be drawing: up to 2 minutes)
+  const litCount = () => page.evaluate(() => {
     const c = document.getElementById('screen');
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
     let n = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] + d[i + 1] + d[i + 2] > 60) n++;
     return n;
   });
+  let lit = 0;
+  for (let i = 0; i < 60 && lit < 50; i++) {
+    if (i === 5 || i === 30) await page.click('#b-home');
+    await sleep(2000);
+    lit = await litCount();
+  }
   log('lit samples', lit);
+  await page.screenshot({ path: path.join(shots, '1b-lit.png') });
   if (lit < 50) throw new Error('the picture stays black');
 
   // control: Home, then rotate; the video turns landscape (a new size from the device)
