@@ -35,9 +35,20 @@ impl Env<'_> {
             let _ = fs::create_dir_all(&p);
             p.to_string_lossy().to_string()
         };
+        // the bundled MinGit too: VS Code, and the search engine's "Add a repository" (git clone)
+        let git = self.root.join("bin/git");
+        let git_dirs = if git.is_dir() {
+            format!(
+                "{}{sep}{}{sep}",
+                git.join("cmd").display(),
+                git.join("usr/bin").display()
+            )
+        } else {
+            String::new()
+        };
         let mut v = vec![(
             "PATH".into(),
-            format!("{}{sep}{path}", self.root.join("bin").display()),
+            format!("{}{sep}{git_dirs}{path}", self.root.join("bin").display()),
         )];
         for (k, rel) in [
             ("USERPROFILE", ""),
@@ -808,16 +819,6 @@ pub fn code(e: &Env) -> Option<(Spec, String)> {
     let cli_dl = dir.join("cli").join(format!("code{EXE}"));
     let program = if cli.exists() { cli } else { cli_dl.clone() };
     let mut env = e.base_env("code");
-    let git = e.root.join("bin/git");
-    if git.is_dir() {
-        let p = env[0].1.clone();
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        env[0].1 = format!(
-            "{}{sep}{}{sep}{p}",
-            git.join("cmd").display(),
-            git.join("usr/bin").display()
-        );
-    }
     env.push((
         "VSCODE_CLI_DATA_DIR".into(),
         dir.join("cli-data").to_string_lossy().into(),
