@@ -281,6 +281,10 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         Ok(())
     } else {
+        // a file at the top (TubeHaus' config.json) goes into a folder that may not exist yet
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::copy(from, to).map(|_| ())
     }
 }
