@@ -8,6 +8,10 @@ Chat web app   Cinny                 AGPL-3.0           https://github.com/cinny
                offline): patches/cinny/homesuite.patch
 Homeserver     Tuwunel               Apache-2.0         https://github.com/matrix-construct/tuwunel
 WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautrix/whatsapp
+Telegram       mautrix-telegram      AGPL-3.0           https://github.com/mautrix/telegram
+Messenger, IG  mautrix-meta, -instagram AGPL-3.0        https://github.com/mautrix/meta
+LinkedIn       mautrix-linkedin      AGPL-3.0           https://github.com/mautrix/linkedin
+X (Twitter)    mautrix-twitter       AGPL-3.0           https://github.com/mautrix/twitter
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); HomeSuite removes the visitor
                statistics script and the remote logo

@@ -2,7 +2,7 @@ HomeSuite Server untuk Windows
 ==============================
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
-  Chat (WhatsApp di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
+  Chat (WhatsApp, Telegram, Messenger, Instagram, LinkedIn, X di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
   Cari (mesin pencari) + Git, Android (emulator resmi Google), TubeHaus (YouTube tanpa
   iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
@@ -56,6 +56,24 @@ Fitur: satu daftar chat (pribadi dan grup), cari nama chat, kontak, dan isi pesa
 dibaca/Disematkan/Grup, sematkan dan arsipkan chat (klik kanan, atau tekan lama di HP), bisukan,
 tema hijau terang/gelap. Panggilan suara/video WhatsApp tidak bisa diteruskan oleh bridge;
 notifikasi panggilan masuk tetap muncul sebagai pesan.
+
+TELEGRAM, MESSENGER, INSTAGRAM, LINKEDIN, X
+Caranya sama seperti WhatsApp: ketuk ikon chat baru, isi nama bot-nya, kirim perintah login, lalu
+ikuti petunjuk bot. Ganti home.lan bila Anda mengubah CHAT_SERVER_NAME.
+  Telegram   @telegrambot:home.lan   login qr, lalu di HP: Telegram > Settings > Devices >
+                                     Link Desktop Device, pindai QR-nya. (Atau: login phone)
+  Messenger  @facebookbot:home.lan   login messenger-lite-android, lalu email dan kata sandi Facebook
+  Instagram  @instagrambot:home.lan  login android, lalu username dan kata sandi Instagram
+  LinkedIn   @linkedinbot:home.lan   login password, lalu email dan kata sandi LinkedIn
+  X          @twitterbot:home.lan    login password, lalu username dan kata sandi X
+Kirim "help" ke bot untuk perintah lainnya, atau "login" saja untuk melihat semua cara masuk. Bila
+masuk dengan kata sandi ditolak (verifikasi keamanan), pakai cara cookies: login cookies (LinkedIn,
+X), login facebook (Messenger), atau login instagram (Instagram), lalu tempel cookies dari browser
+sesuai petunjuk bot.
+Telegram perlu kunci aplikasi sekali saja: buka https://my.telegram.org > API development tools,
+buat aplikasi, lalu isi CHAT_TELEGRAM_API_ID dan CHAT_TELEGRAM_API_HASH di homesuite.env dan
+jalankan ulang HomeSuite. Tanpa itu bot Telegram tidak ada.
+Jembatan yang tidak dipakai bisa dimatikan supaya hemat memori, misalnya CHAT_TWITTER_ENABLE=0.
 
 OFFICE DAN PDF
 Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim

@@ -5,7 +5,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | App | Port | Isi |
 |---|---|---|
 | Halaman awal | 9400 (http) | link ke semua app, status, sertifikat untuk HP, tombol backup |
-| **Chat** | 9401 | WhatsApp di server sendiri: [Cinny](https://github.com/cinnyapp/cinny) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp), banyak akun |
+| **Chat** | 9401 | WhatsApp di server sendiri: [Cinny](https://github.com/cinnyapp/cinny) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp), plus jembatan mautrix untuk [Telegram](https://github.com/mautrix/telegram), Messenger dan Instagram ([meta](https://github.com/mautrix/meta)), [LinkedIn](https://github.com/mautrix/linkedin), dan [X](https://github.com/mautrix/twitter), banyak akun |
 | **Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (ONLYOFFICE di browser), offline dengan font-nya |
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |

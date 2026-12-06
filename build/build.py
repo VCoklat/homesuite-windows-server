@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (Cinny, newoffice, degoog,
-Tuwunel, mautrix-whatsapp, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
+Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
 web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi, MinGit).
 
     python build/build.py --cinny-dist src-cinny/dist --office-dist src-office/dist \
@@ -130,6 +130,14 @@ def part_bin(out, v, args, record):
             shutil.copyfile(flag, os.path.join(bindir, name + exe))
             chmod_x(os.path.join(bindir, name + exe))
             record[name] = v[key] + (" + auto full text" if name == "yarr" else "")
+    # the other chat bridges: mautrix-<name>.exe, each with its version from UPSTREAM.env
+    keys = {"telegram": "TELEGRAM", "meta": "META", "instagram": "META", "linkedin": "LINKEDIN", "twitter": "TWITTER"}
+    for f in args.bridge_exe or []:
+        name = os.path.splitext(os.path.basename(f))[0]
+        key = keys[name.removeprefix("mautrix-")]
+        shutil.copyfile(f, os.path.join(bindir, name + exe))
+        chmod_x(os.path.join(bindir, name + exe))
+        record[name] = v[key].split()[-1]
     if args.launcher_exe:
         shutil.copyfile(args.launcher_exe, os.path.join(out, "HomeSuite-Server" + exe))
         chmod_x(os.path.join(out, "HomeSuite-Server" + exe))
@@ -580,6 +588,7 @@ def main():
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
+    ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-telegram.exe, ...); repeatable")
     ap.add_argument("--redlib-exe")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")

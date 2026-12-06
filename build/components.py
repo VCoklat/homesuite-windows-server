@@ -13,7 +13,7 @@ import hashlib, json, os, re, sys, zipfile
 PARTS = [
     ("launcher", [r"HomeSuite-Server(\.exe)?"]),
     ("portal", [r"apps/portal"]),
-    ("chat", [r"apps/chat", r"bin/tuwunel(\.exe)?", r"bin/mautrix-whatsapp(\.exe)?"]),
+    ("chat", [r"apps/chat", r"bin/tuwunel(\.exe)?", r"bin/mautrix-[a-z]+(\.exe)?"]),
     ("office", [r"apps/office"]),
     ("pdf", [r"apps/pdf"]),
     ("player", [r"apps/player"]),

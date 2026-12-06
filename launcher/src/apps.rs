@@ -97,11 +97,10 @@ pub struct Chat {
     pub server_name: String,
 }
 
-/// WhatsApp over Matrix: Tuwunel (homeserver) + mautrix-whatsapp (bridge), always running
+/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Telegram, ...), always running
 pub fn chat(e: &Env) -> Option<Chat> {
     let cfg = e.cfg;
     let hs_exe = e.bin("tuwunel");
-    let wa_exe = e.bin("mautrix-whatsapp");
     if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() || !e.root.join("apps/chat").is_dir() {
         return None;
     }
@@ -119,7 +118,6 @@ pub fn chat(e: &Env) -> Option<Chat> {
     let cdir = mkdir(&e.data.join("chat"));
     let hsdir = mkdir(&cdir.join("homeserver"));
     let asdir = mkdir(&cdir.join("appservices"));
-    let wadir = mkdir(&cdir.join("whatsapp"));
 
     let name_file = cdir.join("server_name.txt");
     let server_name = match fs::read_to_string(&name_file) {
@@ -158,77 +156,51 @@ pub fn chat(e: &Env) -> Option<Chat> {
         .unwrap_or_else(|| secret_file(&cdir.join("registration-token.txt"), 18));
     let registration = cfg.on("CHAT_REGISTRATION");
 
-    // the bridge: its config is made once (the bridge fills in every default), then it is yours
-    let mut have_bridge = wa_exe.exists();
-    let wa_cfg = wadir.join("config.yaml");
-    let wa_reg = asdir.join("whatsapp.yaml");
-    if have_bridge && !wa_cfg.exists() {
-        let backfill = cfg.num("CHAT_BACKFILL", 50);
-        let sn = yaml_str(&server_name);
-        let _ = fs::write(
-            &wa_cfg,
-            format!(
-                "homeserver:\n    address: http://127.0.0.1:{hport}\n    domain: {sn}\nappservice:\n    address: http://127.0.0.1:{bport}\n    hostname: 127.0.0.1\n    port: {bport}\n\
-                 database:\n    type: sqlite3-fk-wal\n    uri: file:whatsapp.db?_txlock=immediate\nbridge:\n    permissions:\n        {sn}: user\n\
-                 # rooms stay unencrypted on your own server: the web app only shows them, and search works\n\
-                 encryption:\n    allow: false\nbackfill:\n    enabled: {}\n    max_initial_messages: {backfill}\n    max_catchup_messages: 500\n\
-                 logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n",
-                backfill > 0
-            ),
-        );
-    }
-    if have_bridge {
-        // every person on this server links their own WhatsApp; nobody manages another's (user, not admin)
-        if let Ok(t) = fs::read_to_string(&wa_cfg) {
-            let from = format!(
-                "    permissions:\n        {}: admin\n",
-                yaml_str(&server_name)
+    // the bridges: WhatsApp, and the others when their program is there
+    let backfill = cfg.num("CHAT_BACKFILL", 50);
+    let mut bridges: Vec<Spec> = vec![];
+    let mut bots: Vec<String> = vec![];
+    for b in BRIDGES {
+        let exe = e.bin(b.exe);
+        if !exe.exists() || !cfg.on(&format!("CHAT_{}_ENABLE", b.key)) {
+            continue;
+        }
+        let port = if b.key == "WHATSAPP" {
+            bport
+        } else {
+            cfg.port(&format!("CHAT_{}_PORT", b.key), b.port)
+        };
+        if b.key != "WHATSAPP" && port_busy(port) {
+            say!(
+                "launcher",
+                "port {port} is already in use: {} skipped; set CHAT_{}_PORT in homesuite.env",
+                b.label,
+                b.key
             );
-            if t.contains(&from) {
-                let _ = fs::write(
-                    &wa_cfg,
-                    t.replace(
-                        &from,
-                        &format!(
-                            "    permissions:\n        {}: user\n",
-                            yaml_str(&server_name)
-                        ),
-                    ),
-                );
+            continue;
+        }
+        let network = match (b.network)(cfg) {
+            Ok(n) => n,
+            Err(why) => {
+                say!("launcher", "{} skipped: {why}", b.label);
+                continue;
             }
-        }
-    }
-    if have_bridge && !wa_reg.exists() {
-        let ok = hidden_command(&wa_exe)
-            .args([
-                OsString::from("-g"),
-                "-c".into(),
-                wa_cfg.clone().into(),
-                "-r".into(),
-                wa_reg.clone().into(),
-            ])
-            .current_dir(&wadir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok || !wa_reg.exists() {
-            say!(
-                "launcher",
-                "mautrix-whatsapp could not make its registration: WhatsApp skipped"
-            );
-            have_bridge = false;
-        }
-    }
-    // double puppeting: WhatsApp chats join your account by themselves, and what you send from the
-    // phone shows as yours
-    if have_bridge {
-        if let Err(err) = double_puppet(&asdir, &wa_cfg, &server_name) {
-            say!(
-                "launcher",
-                "double puppeting not set up ({err}); accept the WhatsApp chats as invites instead"
-            );
+        };
+        let dir = mkdir(&cdir.join(b.dir));
+        if let Some(spec) = bridge(
+            b,
+            &exe,
+            &dir,
+            &asdir,
+            &network,
+            &server_name,
+            hport,
+            port,
+            backfill,
+            e,
+        ) {
+            bridges.push(spec);
+            bots.push(format!("@{}:{server_name} ({})", b.bot, b.login));
         }
     }
 
@@ -271,28 +243,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         prepare: None,
         stop: None,
     }];
-    if have_bridge {
-        specs.push(Spec {
-            name: "whatsapp".into(),
-            label: "WhatsApp bridge".into(),
-            program: wa_exe,
-            args: vec![
-                "-c".into(),
-                wa_cfg.into(),
-                "-r".into(),
-                wa_reg.into(),
-                "--no-update".into(),
-            ],
-            env,
-            cwd: wadir,
-            port: bport,
-            health: None,
-            start_timeout: Duration::from_secs(120),
-            policy: Policy::Always,
-            prepare: None,
-            stop: None,
-        });
-    }
+    specs.extend(bridges);
     say!(
         "launcher",
         "chat: sign up as @<name>:{server_name}; {}",
@@ -302,13 +253,244 @@ pub fn chat(e: &Env) -> Option<Chat> {
             "sign-up is off (CHAT_REGISTRATION=0)".into()
         }
     );
-    if have_bridge {
-        say!("launcher", "chat: then message @whatsappbot:{server_name} with \"login qr\" and scan it in WhatsApp > Linked devices");
+    for b in &bots {
+        say!("launcher", "chat: message {b}");
     }
     Some(Chat {
         specs,
         hs_port: hport,
         server_name,
+    })
+}
+
+/// A mautrix bridge (all built on mautrix-go's bridgev2, so their settings files look alike)
+pub struct Bridge {
+    /// for homesuite.env: CHAT_<key>_ENABLE, CHAT_<key>_PORT
+    key: &'static str,
+    label: &'static str,
+    exe: &'static str,
+    /// its folder in data\chat, and its database's name
+    dir: &'static str,
+    port: u16,
+    bot: &'static str,
+    /// what to send the bot (for the console)
+    login: &'static str,
+    /// its own "network:" settings, kept up to date at each start
+    network: NetworkFn,
+}
+
+type NetworkFn = fn(&Cfg) -> Result<Vec<(String, String)>, String>;
+
+fn no_network(_: &Cfg) -> Result<Vec<(String, String)>, String> {
+    Ok(vec![])
+}
+
+/// Telegram lets only registered apps in: the app id and hash come from my.telegram.org
+fn telegram_network(cfg: &Cfg) -> Result<Vec<(String, String)>, String> {
+    let id = cfg
+        .get("CHAT_TELEGRAM_API_ID")
+        .map(|s| s.trim().to_string());
+    let hash = cfg
+        .get("CHAT_TELEGRAM_API_HASH")
+        .map(|s| s.trim().to_string());
+    match (id, hash) {
+        (Some(id), Some(hash)) if id.chars().all(|c| c.is_ascii_digit()) => Ok(vec![
+            ("api_id".into(), id),
+            ("api_hash".into(), yaml_str(&hash)),
+        ]),
+        _ => Err("set CHAT_TELEGRAM_API_ID and CHAT_TELEGRAM_API_HASH in homesuite.env (from https://my.telegram.org)".into()),
+    }
+}
+
+pub const BRIDGES: &[Bridge] = &[
+    Bridge {
+        key: "WHATSAPP",
+        label: "WhatsApp bridge",
+        exe: "mautrix-whatsapp",
+        dir: "whatsapp",
+        port: 9412,
+        bot: "whatsappbot",
+        login: "login qr, then scan it in WhatsApp > Linked devices",
+        network: no_network,
+    },
+    Bridge {
+        key: "TELEGRAM",
+        label: "Telegram bridge",
+        exe: "mautrix-telegram",
+        dir: "telegram",
+        port: 9415,
+        bot: "telegrambot",
+        login: "login qr, then scan it in Telegram > Settings > Devices",
+        network: telegram_network,
+    },
+    Bridge {
+        key: "MESSENGER",
+        label: "Facebook Messenger bridge",
+        exe: "mautrix-meta",
+        dir: "messenger",
+        port: 9416,
+        bot: "facebookbot",
+        login: "login messenger-lite-android, with your email and password",
+        network: no_network,
+    },
+    Bridge {
+        key: "INSTAGRAM",
+        label: "Instagram bridge",
+        exe: "mautrix-instagram",
+        dir: "instagram",
+        port: 9417,
+        bot: "instagrambot",
+        login: "login android, with your username and password",
+        network: no_network,
+    },
+    Bridge {
+        key: "LINKEDIN",
+        label: "LinkedIn bridge",
+        exe: "mautrix-linkedin",
+        dir: "linkedin",
+        port: 9418,
+        bot: "linkedinbot",
+        login: "login password",
+        network: no_network,
+    },
+    Bridge {
+        key: "TWITTER",
+        label: "X (Twitter) bridge",
+        exe: "mautrix-twitter",
+        dir: "twitter",
+        port: 9419,
+        bot: "twitterbot",
+        login: "login password",
+        network: no_network,
+    },
+];
+
+/// One bridge's settings (made once; the bridge fills in every default), its registration with
+/// the chat server, and how it runs
+#[allow(clippy::too_many_arguments)]
+fn bridge(
+    b: &Bridge,
+    exe: &Path,
+    dir: &Path,
+    asdir: &Path,
+    network: &[(String, String)],
+    server_name: &str,
+    hport: u16,
+    port: u16,
+    backfill: u64,
+    e: &Env,
+) -> Option<Spec> {
+    let conf = dir.join("config.yaml");
+    let reg = asdir.join(format!("{}.yaml", b.dir));
+    let sn = yaml_str(server_name);
+    if !conf.exists() {
+        let mut net = String::new();
+        if !network.is_empty() {
+            net.push_str("network:\n");
+            for (k, v) in network {
+                net.push_str(&format!("    {k}: {v}\n"));
+            }
+        }
+        let _ = fs::write(
+            &conf,
+            format!(
+                "{net}homeserver:\n    address: http://127.0.0.1:{hport}\n    domain: {sn}\nappservice:\n    address: http://127.0.0.1:{port}\n    hostname: 127.0.0.1\n    port: {port}\n\
+                 database:\n    type: sqlite3-fk-wal\n    uri: file:{}.db?_txlock=immediate\nbridge:\n    permissions:\n        {sn}: user\n\
+                 # rooms stay unencrypted on your own server: the web app only shows them, and search works\n\
+                 encryption:\n    allow: false\nbackfill:\n    enabled: {}\n    max_initial_messages: {backfill}\n    max_catchup_messages: 500\n\
+                 logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n",
+                b.dir,
+                backfill > 0
+            ),
+        );
+    }
+    if let Ok(t) = fs::read_to_string(&conf) {
+        let mut text = t.clone();
+        // every person on this server links their own account; nobody manages another's (user, not admin)
+        text = text.replace(
+            &format!("    permissions:\n        {sn}: admin\n"),
+            &format!("    permissions:\n        {sn}: user\n"),
+        );
+        // the "network:" values HomeSuite owns (Telegram's app id) follow homesuite.env
+        if !network.is_empty() {
+            let mut lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
+            if let Some(start) = lines.iter().position(|l| l.trim_end() == "network:") {
+                let end = (start + 1..lines.len())
+                    .find(|&n| {
+                        let l = &lines[n];
+                        !l.is_empty() && !l.starts_with(' ') && !l.starts_with('#')
+                    })
+                    .unwrap_or(lines.len());
+                for (k, v) in network {
+                    let key = format!("    {k}:");
+                    if let Some(l) = lines[start + 1..end]
+                        .iter_mut()
+                        .find(|l| l.starts_with(&key))
+                    {
+                        *l = format!("    {k}: {v}");
+                    }
+                }
+                text = lines.join("\n");
+            }
+        }
+        if text != t {
+            let _ = fs::write(&conf, text);
+        }
+    }
+    if !reg.exists() {
+        let ok = hidden_command(exe)
+            .args([
+                OsString::from("-g"),
+                "-c".into(),
+                conf.clone().into(),
+                "-r".into(),
+                reg.clone().into(),
+            ])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok || !reg.exists() {
+            say!(
+                "launcher",
+                "{} could not make its registration: skipped",
+                b.exe
+            );
+            return None;
+        }
+    }
+    // double puppeting: chats join your account by themselves, and what you send from the phone
+    // shows as yours
+    if let Err(err) = double_puppet(asdir, &conf, server_name) {
+        say!(
+            "launcher",
+            "{}: double puppeting not set up ({err}); accept its chats as invites instead",
+            b.label
+        );
+    }
+    let mut env = e.base_env("chat");
+    env.push(("RUST_LOG_STYLE".into(), "never".into()));
+    Some(Spec {
+        name: b.dir.into(),
+        label: b.label.into(),
+        program: exe.to_path_buf(),
+        args: vec![
+            "-c".into(),
+            conf.into(),
+            "-r".into(),
+            reg.into(),
+            "--no-update".into(),
+        ],
+        env,
+        cwd: dir.to_path_buf(),
+        port,
+        health: None,
+        start_timeout: Duration::from_secs(120),
+        policy: Policy::Always,
+        prepare: None,
+        stop: None,
     })
 }
 

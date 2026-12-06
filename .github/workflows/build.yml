@@ -192,6 +192,34 @@ jobs:
 
       - uses: actions/checkout@v5
         with:
+          repository: ${{ steps.v.outputs.telegram_repo }}
+          ref: ${{ steps.v.outputs.telegram }}
+          path: bridges-src/telegram
+          fetch-depth: 1
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.meta_repo }}
+          ref: ${{ steps.v.outputs.meta }}
+          path: bridges-src/meta
+          fetch-depth: 1
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.linkedin_repo }}
+          ref: ${{ steps.v.outputs.linkedin }}
+          path: bridges-src/linkedin
+          fetch-depth: 1
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.twitter_repo }}
+          ref: ${{ steps.v.outputs.twitter }}
+          path: bridges-src/twitter
+          fetch-depth: 1
+
+      - uses: actions/checkout@v5
+        with:
           repository: ${{ steps.v.outputs.degoog_repo }}
           ref: ${{ steps.v.outputs.degoog }}
           path: degoog-src
@@ -295,6 +323,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./mautrix-whatsapp.exe --version
 
+      # Telegram, Facebook Messenger, Instagram, LinkedIn and X: the same kind of bridge, built the same way
+      - name: Build the other chat bridges
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "1"
+          $env:GOTOOLCHAIN = "auto"
+          New-Item -ItemType Directory -Force bridges | Out-Null
+          $tags = @{ telegram = "${{ steps.v.outputs.telegram }}"; meta = "${{ steps.v.outputs.meta }}"; linkedin = "${{ steps.v.outputs.linkedin }}"; twitter = "${{ steps.v.outputs.twitter }}" }
+          foreach ($b in @(@("telegram", "mautrix-telegram"), @("meta", "mautrix-meta"), @("meta", "mautrix-instagram"), @("linkedin", "mautrix-linkedin"), @("twitter", "mautrix-twitter"))) {
+            Push-Location "bridges-src/$($b[0])"
+            $tag = $tags[$b[0]]
+            go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o "../../bridges/$($b[1]).exe" "./cmd/$($b[1])"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Pop-Location
+            & "bridges/$($b[1]).exe" --version
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+
       - uses: actions/setup-node@v5
         with:
           node-version: "24.13.1"
@@ -345,6 +391,8 @@ jobs:
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
             --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe `
+            --bridge-exe bridges/mautrix-telegram.exe --bridge-exe bridges/mautrix-meta.exe --bridge-exe bridges/mautrix-instagram.exe `
+            --bridge-exe bridges/mautrix-linkedin.exe --bridge-exe bridges/mautrix-twitter.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
             --yarr-exe yarr-src/yarr.exe `
             --launcher-exe launcher/target/release/HomeSuite-Server.exe `
@@ -481,6 +529,13 @@ jobs:
               try { $bot = Invoke-RestMethod -Headers $hdr "$base/_matrix/client/v3/profile/@whatsappbot:$sn" } catch { Start-Sleep 2 }
             }
             if ($bot) { Write-Host "bridge bot is there: $($bot.displayname)" } else { Write-Host "::error::the WhatsApp bridge bot never appeared"; $ok = $false }
+            foreach ($b in "facebookbot", "instagrambot", "linkedinbot", "twitterbot") {
+              $bot = $null
+              for ($i = 0; $i -lt 30 -and -not $bot; $i++) {
+                try { $bot = Invoke-RestMethod -Headers $hdr "$base/_matrix/client/v3/profile/@${b}:$sn" } catch { Start-Sleep 2 }
+              }
+              if ($bot) { Write-Host "bridge bot is there: $($bot.displayname)" } else { Write-Host "::error::@$b never appeared"; $ok = $false }
+            }
           } catch { Write-Host "::error::chat check failed: $($_.Exception.Message) $($_.ErrorDetails.Message)"; $ok = $false }
           # Redlib inside the RSS reader needs framing allowed
           $csp = (Invoke-WebRequest http://127.0.0.1:8484/settings -UseBasicParsing).Headers["Content-Security-Policy"]
@@ -496,7 +551,7 @@ jobs:
             $tops = $z.Entries | ForEach-Object { ($_.FullName -split '/')[0..1] -join '/' } | Sort-Object -Unique
             $z.Dispose()
             Write-Host "in the backup: $($tops -join ' ')"
-            foreach ($need in "chat/whatsapp", "rss/yarr.db", "code/token.txt") { if (-not ($tops | Where-Object { $_ -like "$need*" })) { Write-Host "::error::$need is not in the backup"; $ok = $false } }
+            foreach ($need in "chat/whatsapp", "chat/instagram", "rss/yarr.db") { if (-not ($tops | Where-Object { $_ -like "$need*" })) { Write-Host "::error::$need is not in the backup"; $ok = $false } }
           }
           $code = Get-Url "https://localhost:9401/_matrix/client/versions"
           if ($code -ne "200") { Write-Host "::error::chat did not come back after the backup ($code)"; $ok = $false }
@@ -506,10 +561,10 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node"
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
-            $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }
+            $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "redlib", "yarr", "filebrowser" }
             if (-not $left) { break }
           }
           if ($left) {
@@ -533,7 +588,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, python, redlib, yarr, filebrowser, java, code -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-telegram, mautrix-meta, mautrix-instagram, mautrix-linkedin, mautrix-twitter, python, redlib, yarr, filebrowser, java -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
