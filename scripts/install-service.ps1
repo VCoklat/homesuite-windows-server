@@ -23,7 +23,7 @@ $tube = Get-EnvValue "TUBEHAUS_SITE" ":8080"
 $tubePort = if ($tube -match ':(\d+)/?$') { [int]$Matches[1] } else { 8080 }
 $ports = @([int](Get-EnvValue "PORTAL_PORT" "9400"), [int](Get-EnvValue "CHAT_PORT" "9401"),
            [int](Get-EnvValue "OFFICE_PORT" "9402"), [int](Get-EnvValue "PDF_PORT" "9403"),
-           [int](Get-EnvValue "SEARCH_PORT" "9404"), [int](Get-EnvValue "CODE_PORT" "9405"),
+           [int](Get-EnvValue "SEARCH_PORT" "9404"),
            [int](Get-EnvValue "PLAYER_PORT" "9406"), $tubePort, [int](Get-EnvValue "REDLIB_PORT" "8484"),
            [int](Get-EnvValue "RSS_PORT" "7070"), [int](Get-EnvValue "FILES_PORT" "8585"),
            [int](Get-EnvValue "MANGA_PORT" "4567"), [int](Get-EnvValue "ANDROID_PORT" "9407"))

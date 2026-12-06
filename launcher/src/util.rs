@@ -147,7 +147,6 @@ impl Cfg {
             "PDF_",
             "SEARCH_",
             "DEGOOG_",
-            "CODE_",
             "BACKUP_",
             "TUBEHAUS_",
             "HT_",

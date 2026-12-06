@@ -338,7 +338,7 @@ def part_android(out, v, record):
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "code", "tube", "reddit", "rss", "files", "manga", "android")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "tube", "reddit", "rss", "files", "manga", "android")
 
 
 def part_chat(out, v, args, record):

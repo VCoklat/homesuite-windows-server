@@ -55,13 +55,12 @@
     <a class="app" data-app="files" data-svc="files" data-http><img src="/icons/files.svg" alt=""><div><b>File</b><span>File di PC dari HP</span><i></i></div></a>
     <a class="app" data-app="manga" data-svc="manga" data-http><img src="/icons/manga.svg" alt=""><div><b>Manga</b><span>Baca manga</span><i></i></div></a>
     <a class="app" data-app="android" data-svc="android"><img src="/icons/android.svg" alt=""><div><b>Android</b><span>Ponsel Android di browser</span><i></i></div></a>
-    <a class="app" data-app="code" data-svc="code"><img src="/icons/code.svg" alt=""><div><b>VS Code</b><span>Edit kode dari browser</span><i></i></div></a>
   </div>
   <p class="note">Aplikasi bertanda <b>siaga</b> tidak memakai memori sampai dibuka. Saat dibuka, aplikasi itu menyala dalam beberapa detik, lalu mati sendiri bila lama tidak dipakai. Chat (WhatsApp) selalu menyala.</p>
 
   <h2>Backup</h2>
   <div class="card" id="backup">
-    <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, VS Code, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu file zip. Saat backup, aplikasi berhenti sebentar lalu menyala lagi.</p>
+    <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu file zip. Saat backup, aplikasi berhenti sebentar lalu menyala lagi.</p>
     <p id="bstate" class="note">Memuat status…</p>
     <p><button class="btn" id="bnow" hidden>Backup sekarang</button></p>
     <p class="note" id="bhint">Mengembalikan backup: tutup HomeSuite, jalankan <code>Restore.cmd</code> di folder HomeSuite, lalu pilih file zip-nya. Data lama disimpan dulu di folder <code>data.before-restore-…</code>.</p>
@@ -99,7 +98,7 @@
     </details>
     <details>
       <summary>Tanpa sertifikat: lewat Tailscale</summary>
-      <p class="note">Kalau semua perangkat Anda ada di Tailscale, Tailscale bisa memberi alamat https dengan sertifikat asli, jadi tidak perlu memasang sertifikat di atas. Sekali saja: di <a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener">admin Tailscale &gt; DNS</a> nyalakan MagicDNS dan HTTPS Certificates. Lalu di PC server klik dua kali <code>Tailscale-HTTPS.cmd</code> (di folder HomeSuite). Setelah itu buka <code>https://&lt;nama-pc&gt;.&lt;tailnet&gt;.ts.net:9401</code> untuk Chat, <code>:9405</code> untuk VS Code, dan seterusnya; nomor port-nya sama dengan di sini, dan aplikasi http (TubeHaus, Reddit, ...) juga jadi https.</p>
+      <p class="note">Kalau semua perangkat Anda ada di Tailscale, Tailscale bisa memberi alamat https dengan sertifikat asli, jadi tidak perlu memasang sertifikat di atas. Sekali saja: di <a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener">admin Tailscale &gt; DNS</a> nyalakan MagicDNS dan HTTPS Certificates. Lalu di PC server klik dua kali <code>Tailscale-HTTPS.cmd</code> (di folder HomeSuite). Setelah itu buka <code>https://&lt;nama-pc&gt;.&lt;tailnet&gt;.ts.net:9401</code> untuk Chat, <code>:9407</code> untuk Android, dan seterusnya; nomor port-nya sama dengan di sini, dan aplikasi http (TubeHaus, Reddit, ...) juga jadi https.</p>
     </details>
   </div>
 

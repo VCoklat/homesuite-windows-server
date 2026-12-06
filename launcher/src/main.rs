@@ -1,4 +1,4 @@
-//! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, VS Code, a media player,
+//! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, a media player,
 //! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
 //! whole front: it starts the apps (most only when first opened), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
@@ -446,7 +446,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     } else {
         ports.insert("pdf".into(), 0.into());
     }
-    // ---- search, VS Code: started when first opened
+    // ---- search: started when first opened
     if let Some(spec) = apps::search(&env) {
         let s = Service::new(spec);
         services.push(s.clone());
@@ -460,22 +460,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         );
     } else {
         ports.insert("search".into(), 0.into());
-    }
-    let mut code_token = None;
-    if let Some((spec, token)) = apps::code(&env) {
-        let s = Service::new(spec);
-        services.push(s.clone());
-        code_token = Some(token.clone());
-        site!(
-            "code",
-            "VS Code",
-            any(lan, p("CODE_PORT", 9405)),
-            Some(tls_cfg.clone()),
-            sites::code(s, token),
-            "https"
-        );
-    } else {
-        ports.insert("code".into(), 0.into());
     }
     // ---- media player: files, plus ffmpeg for what browsers cannot play
     if cfg.on("PLAYER_ENABLE") && root.join("apps/player").is_dir() {
@@ -664,13 +648,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     );
     for l in &lines {
         say!("launcher", "{l}");
-    }
-    if let Some(t) = &code_token {
-        say!(
-            "launcher",
-            "VS Code token: {t}  (or open https://{shown}:{}/?tkn={t})",
-            p("CODE_PORT", 9405)
-        );
     }
     say!(
         "launcher",

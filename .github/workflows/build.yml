@@ -415,9 +415,10 @@ jobs:
             try { $ports = Invoke-RestMethod http://127.0.0.1:9400/ports.json } catch { Start-Sleep 1 }
           }
           Write-Host "portal: $($ports | ConvertTo-Json -Compress)"
-          foreach ($k in "chat", "office", "pdf", "search", "code", "player", "android", "tube", "reddit", "rss", "files", "manga") {
+          foreach ($k in "chat", "office", "pdf", "search", "player", "android", "tube", "reddit", "rss", "files", "manga") {
             if (-not $ports.$k) { Write-Host "::error::$k is not served"; $ok = $false }
           }
+          if ($ports.code) { Write-Host "::error::VS Code is still served"; $ok = $false }
           $ca = "$root/data/caddy/pki/authorities/local/root.crt"
           curl.exe -s -o portal-ca.crt http://127.0.0.1:9400/homesuite-ca.crt
           if ((Get-FileHash portal-ca.crt).Hash -ne (Get-FileHash $ca).Hash) { Write-Host "::error::the portal does not serve the CA"; $ok = $false }
@@ -431,7 +432,6 @@ jobs:
             }
             return $code
           }
-          $code_token = (Get-Content "$root/data/code/token.txt").Trim()
           foreach ($u in "https://localhost:9401/", "https://localhost:9401/sw.js", "https://localhost:9401/manifest.json", "https://localhost:9401/public/hs/chat-192.png",
                          "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
@@ -443,15 +443,6 @@ jobs:
             Write-Host "GET $u -> $code"
             if ($code -ne "200") { Write-Host "::error::$u answered $code"; $ok = $false }
           }
-          # VS Code takes the token once (302 with a cookie), then serves its workbench
-          $html = ""
-          for ($i = 0; $i -lt 90 -and $html -notmatch "Microsoft Corporation"; $i++) {
-            $html = (curl.exe -sS -L -c code-cookies.txt -b code-cookies.txt --ssl-no-revoke --cacert $ca "https://localhost:9405/?tkn=$code_token") -join "`n"
-            if ($html -notmatch "Microsoft Corporation") { Start-Sleep 2 }
-          }
-          if ($html -notmatch "Microsoft Corporation") { Write-Host "::error::VS Code with its token did not show the workbench: $($html.Substring(0, [math]::Min(300, $html.Length)))"; $ok = $false } else { Write-Host "VS Code workbench opens with the token" }
-          $code = curl.exe -sS -o NUL -w "%{http_code}" --ssl-no-revoke --cacert $ca -H "Accept: text/html" https://localhost:9405/
-          if ($code -ne "401") { Write-Host "::error::VS Code without its token answered $code (expected 401)"; $ok = $false } else { Write-Host "VS Code asks for its token" }
           foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"))) {
             $j = curl.exe -s --ssl-no-revoke --cacert $ca $m[0] | ConvertFrom-Json
             $exts = $j.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }
@@ -515,7 +506,7 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "code", "ffmpeg", "node"
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
             $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "redlib", "yarr", "filebrowser" }

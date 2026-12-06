@@ -17,7 +17,7 @@ if ($mode -eq "off") { & $ts serve reset; Write-Host "Tailscale serve removed.";
 $tube = Get-EnvValue "TUBEHAUS_SITE" ":8080"
 $tubePort = if ($tube -match ':(\d+)/?$') { [int]$Matches[1] } else { 8080 }
 # the https apps (HomeSuite's own certificate, so "https+insecure") and the plain http ones
-$https = @("CHAT_PORT=9401", "OFFICE_PORT=9402", "PDF_PORT=9403", "SEARCH_PORT=9404", "CODE_PORT=9405",
+$https = @("CHAT_PORT=9401", "OFFICE_PORT=9402", "PDF_PORT=9403", "SEARCH_PORT=9404",
            "PLAYER_PORT=9406", "ANDROID_PORT=9407")
 $http = @("PORTAL_PORT=9400", "REDLIB_PORT=8484", "RSS_PORT=7070", "FILES_PORT=8585", "MANGA_PORT=4567")
 foreach ($e in $https) {

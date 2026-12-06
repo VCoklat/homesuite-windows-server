@@ -1,4 +1,4 @@
-//! Backups: the data folder (chats, manga library, VS Code settings and extensions, TubeHaus, RSS,
+//! Backups: the data folder (chats, manga library, TubeHaus, RSS,
 //! files settings, certificates, ...) as one zip, daily at a set time and on request; and restore.
 //! The apps are stopped while their files are copied, so no database is caught half-written.
 use std::fs::{self, File};
@@ -28,8 +28,8 @@ struct State {
     last_day: Option<String>,
 }
 
-/// left out: what is made again or fetched again by itself (caches, temp files, logs, VS Code's
-/// server program, the video cache)
+/// left out: what is made again or fetched again by itself (caches, temp files, logs, the video cache, and
+/// the VS Code server program that versions before 0.4 fetched)
 pub fn excluded(rel: &str) -> bool {
     let rel = rel.replace('\\', "/");
     let first2: Vec<&str> = rel.splitn(4, '/').collect();
@@ -504,7 +504,7 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
                 "could not move the current data folder aside (is HomeSuite still running?): {e}"
             ));
         }
-        // what a backup leaves out (logs, VS Code's server program) is carried over
+        // what a backup leaves out (logs, the old VS Code server program) is carried over
         for rel in ["logs", "code/cli", "code/cli-data"] {
             let (from, to) = (keep.join(rel), staging.join(rel));
             if from.exists() && !to.exists() {
