@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Small Windows fixes to upstream's server/tubehaus_server.py, applied at build time.
+"""Small Windows fixes to upstream's server (tubehaus_server.py and server/parts/*.py), applied at build time.
 
 Each fix names the exact text it replaces and how often upstream has it, so a new upstream version
 that changed those lines fails the build loudly instead of shipping a half-patched server.
+Counts are summed over every .py file of the server.
 Usage: patch_server.py <tubehaus_server.py>
 """
 import os, shutil, sys
@@ -10,7 +11,7 @@ import os, shutil, sys
 SERVER_FIXES = [
     # PATH entries are joined with ";" on Windows, not ":"
     ('os.environ.get("PATH", "") + ":/usr/local/bin"',
-     'os.environ.get("PATH", "") + os.pathsep + "/usr/local/bin"', 2),
+     'os.environ.get("PATH", "") + os.pathsep + "/usr/local/bin"', 3),
     # /var/tmp is a Linux path: use the system temp folder
     ('env("HT_DOWNLOAD_DIR", "/var/tmp/tubehaus-dl")',
      'env("HT_DOWNLOAD_DIR", os.path.join(__import__("tempfile").gettempdir(), "tubehaus-dl"))', 1),
@@ -21,30 +22,37 @@ SERVER_FIXES = [
     ('YTDLP = env("HT_YTDLP", "yt-dlp")\n',
      'YTDLP = env("HT_YTDLP", "yt-dlp")\nYTDLP_CMD = __import__("json").loads(env("HT_YTDLP_CMD", "") or "null") or [YTDLP]\n', 1),
     ('[YTDLP] + ', 'YTDLP_CMD + ', 2),
+    # the age-restricted fallback looks yt-dlp up on PATH: with HT_YTDLP_CMD it runs that command instead
+    ('    if not yt:\n        return None\n    out = subprocess.run([yt] + ',
+     '    if not yt and YTDLP_CMD == [YTDLP]:\n        return None\n    out = subprocess.run((YTDLP_CMD if YTDLP_CMD != [YTDLP] else [yt]) + ', 1),
     # the SABR helper on bun: bun has no Deno.*, so a small shim (deno-shim.mjs, beside sabr.mjs) is preloaded
     ('proc = subprocess.Popen([rt, "run", "--allow-all", "--quiet", "--no-lock", os.path.join(SABR_DIR, "sabr.mjs")], env=e,',
      'proc = subprocess.Popen(([rt, "--preload", os.path.join(SABR_DIR, "deno-shim.mjs"), os.path.join(SABR_DIR, "sabr.mjs")] if "bun" in os.path.basename(rt).lower() else [rt, "run", "--allow-all", "--quiet", "--no-lock", os.path.join(SABR_DIR, "sabr.mjs")]), env=e,', 1),
 ]
 
-def apply(path, fixes):
-    with open(path, encoding="utf-8", newline="") as f:
-        src = f.read()
-    # a Windows checkout may have CRLF line endings (upstream's .gitattributes: text=auto): patch as LF, write back as found
-    crlf = "\r\n" in src
-    src = src.replace("\r\n", "\n")
+def apply(server, fixes):
+    files = {}
+    for root, _, names in os.walk(os.path.dirname(os.path.abspath(server))):
+        for n in names:
+            if n.endswith(".py"):
+                p = os.path.join(root, n)
+                with open(p, encoding="utf-8", newline="") as f:
+                    src = f.read()
+                # a Windows checkout may have CRLF endings: patch as LF, write back as found
+                files[p] = ["\r\n" in src, src.replace("\r\n", "\n")]
     for old, new, count in fixes:
-        n = src.count(old)
-        if n == 0 and new in src:
-            print(f"{path}: already patched: {new[:60]}")
+        n = sum(v[1].count(old) for v in files.values())
+        if n == 0 and any(new in v[1] for v in files.values()):
+            print(f"already patched: {new[:60]}")
             continue
         if n == 0 or (count is not None and n != count):
-            sys.exit(f"{path}: expected {count or 'some'} of {old!r}, found {n}; upstream changed, update build/patch_server.py")
-        src = src.replace(old, new)
-        print(f"{path}: patched {n}x {old[:60]}")
-    if crlf:
-        src = src.replace("\n", "\r\n")
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(src)
+            sys.exit(f"expected {count or 'some'} of {old!r}, found {n}; upstream changed, update build/tubehaus/patch_server.py")
+        for v in files.values():
+            v[1] = v[1].replace(old, new)
+        print(f"patched {n}x {old[:60]}")
+    for p, (crlf, src) in files.items():
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(src.replace("\n", "\r\n") if crlf else src)
 
 
 if __name__ == "__main__":
