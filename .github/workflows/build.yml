@@ -450,13 +450,13 @@ jobs:
           $probe = & "$root/bin/ffprobe.exe" -v error -show_entries stream=codec_name -of csv=p=0 stream.mp4
           Write-Host "player stream: $($probe -join ', ')"
           if (($probe -join ',') -notmatch 'h264' -or ($probe -join ',') -notmatch 'aac') { Write-Host "::error::the player's conversion did not give H.264/AAC"; $ok = $false }
-          $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9401/index.html | Select-String -Pattern "Content-Encoding"
+          $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9409/index.html | Select-String -Pattern "Content-Encoding"
           Write-Host "chat index.html: $enc"
           $st = Invoke-RestMethod http://127.0.0.1:9400/status.json
           Write-Host "status: $(($st.apps | ForEach-Object { "$($_.name)=$($_.state)" }) -join ' ')"
           # chat: the homeserver through the chat port, sign up with the token, the bridge bot
           try {
-            $c = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9401/config.json | ConvertFrom-Json
+            $c = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9409/config.json | ConvertFrom-Json
             Write-Host "chat config: $($c.homeserverList -join ', ')"
             $tok = (Get-Content "$root/data/chat/registration-token.txt").Trim()
             $sn = (Get-Content "$root/data/chat/server_name.txt").Trim()
