@@ -408,7 +408,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Office",
             any(lan, p("OFFICE_PORT", 9402)),
             Some(tls_cfg.clone()),
-            sites::office(root.join("apps/office")),
+            sites::with_receive(sites::office(root.join("apps/office"))),
             "https"
         );
     } else {
@@ -420,7 +420,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "PDF",
             any(lan, p("PDF_PORT", 9403)),
             Some(tls_cfg.clone()),
-            sites::pdf(root.join("apps/pdf")),
+            sites::with_receive(sites::pdf(root.join("apps/pdf"))),
             "https"
         );
     } else {
@@ -455,7 +455,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Pemutar",
             any(lan, p("PLAYER_PORT", 9406)),
             Some(tls_cfg.clone()),
-            sites::player(root.join("apps/player"), m),
+            sites::with_receive(sites::player(root.join("apps/player"), m)),
             "https"
         );
     } else {
@@ -570,7 +570,10 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         }
     }
 
-    // ---- the start page (plain http, so a phone can fetch the certificate before trusting it)
+    // ---- the start page (plain http, so a phone can fetch the certificate before trusting it), and
+    // the same over https: the one HomeSuite app that opens files and links in the right app
+    let home_port = p("PORTAL_HTTPS_PORT", 9408);
+    ports.insert("home".into(), home_port.into());
     let portal = sites::portal(sites::Portal {
         dir: root.join("apps/portal"),
         ca: ca_path,
@@ -578,9 +581,16 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         backup: backup.clone(),
         services: services.clone(),
     });
-    if let Err(e) = web::listen(any(true, portal_port), None, portal).await {
+    if let Err(e) = web::listen(any(true, portal_port), None, portal.clone()).await {
         say!("launcher", "port {portal_port}: {e}");
         fatal = true;
+    }
+    match web::listen(any(true, home_port), Some(tls_cfg.clone()), portal).await {
+        Ok(()) => say!(
+            "launcher",
+            "HomeSuite app (opens files and links): https://{shown}:{home_port}"
+        ),
+        Err(e) => say!("launcher", "port {home_port} (HomeSuite app): {e}"),
     }
 
     // ---- wait for what always runs

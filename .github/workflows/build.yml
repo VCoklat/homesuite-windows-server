@@ -407,7 +407,8 @@ jobs:
                          "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
-                         "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping",
+                         "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping", "https://localhost:9406/hs-receive",
+                         "https://localhost:9408/", "https://localhost:9408/manifest.webmanifest", "https://localhost:9408/open.html", "https://localhost:9402/hs-receive", "https://localhost:9403/hs-receive",
                          "http://127.0.0.1:8080/api/p/health", "http://127.0.0.1:8484/settings", "http://127.0.0.1:7070/", "http://127.0.0.1:8585/", "http://127.0.0.1:4567/") {
             $code = Get-Url $u
             Write-Host "GET $u -> $code"

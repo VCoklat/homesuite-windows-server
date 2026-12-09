@@ -8,10 +8,22 @@
     <script>
       // opened from Windows ("Open with" / the default app for .pdf): the file is handed to PdfCraft
       // as if it had been dropped onto it
-      if ('launchQueue' in window) {
-        launchQueue.setConsumer(async (params) => {
-          if (!params.files || !params.files.length) return;
-          const files = await Promise.all(params.files.map((h) => h.getFile()));
+
+      // files handed over by the HomeSuite app (/hs-receive kept them here)
+      const hsTake = () => new Promise((ok) => {
+        if (!new URLSearchParams(location.search).has('hs-open')) return ok([]);
+        history.replaceState(null, '', location.pathname);
+        const req = indexedDB.open('hs-handoff', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('files');
+        req.onerror = () => ok([]);
+        req.onsuccess = () => {
+          const st = req.result.transaction('files', 'readwrite').objectStore('files');
+          const g = st.get('pending');
+          g.onsuccess = () => { st.delete('pending'); ok((g.result || []).map((r) => new File([r.bytes], r.name, { type: r.type, lastModified: r.lastModified }))); };
+          g.onerror = () => ok([]);
+        };
+      });
+      const openFiles = (files) => {
           const drop = (tries) => {
             const c = document.querySelector('canvas');
             if (!c || !window.wasmBindings) return tries > 0 && setTimeout(() => drop(tries - 1), 250);
@@ -20,6 +32,12 @@
             for (const t of ['dragenter', 'dragover', 'drop']) c.dispatchEvent(new DragEvent(t, { dataTransfer: dt, bubbles: true, cancelable: true }));
           };
           setTimeout(() => drop(80), 300);
+      };
+      hsTake().then((f) => f.length && openFiles(f));
+      if ('launchQueue' in window) {
+        launchQueue.setConsumer(async (params) => {
+          if (!params.files || !params.files.length) return;
+          openFiles(await Promise.all(params.files.map((h) => h.getFile())));
         });
       }
       if ('serviceWorker' in navigator) {

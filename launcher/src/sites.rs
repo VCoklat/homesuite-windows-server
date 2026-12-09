@@ -21,6 +21,27 @@ where
     Arc::new(move |req, ctx| Box::pin(f(req, ctx)))
 }
 
+/// The HomeSuite app (the start page over https) hands files to Office, PDF and the player through
+/// /hs-receive on their own address: a hidden frame that keeps them in that app's storage, then the
+/// app opens them.
+pub fn with_receive(inner: Handler) -> Handler {
+    Arc::new(move |req, ctx| {
+        if req.uri().path() == "/hs-receive" {
+            Box::pin(async {
+                let mut r = html(
+                    StatusCode::OK,
+                    include_str!("../../web/portal/receive.html"),
+                );
+                set(&mut r, "cache-control", "no-cache");
+                common(&mut r);
+                r
+            })
+        } else {
+            inner(req, ctx)
+        }
+    })
+}
+
 fn accepts_html(req: &Req) -> bool {
     req.headers()
         .get(header::ACCEPT)

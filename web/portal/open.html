@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeSuite</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<style>body{font:16px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#444}</style>
+</head>
+<body>
+<p id="msg">Membuka…</p>
+<script>
+// The HomeSuite app's front door: a file ("Open with", or shared from a phone) or a link (shared)
+// goes to the app that opens it. Files reach that app through its /hs-receive frame.
+const msg = (t) => (document.getElementById('msg').textContent = t);
+const KIND = {
+  office: /\.(docx?|docm|dotx?|odt|rtf|xlsx?|xlsm|xltx?|ods|csv|pptx?|pptm|potx?|odp)$/i,
+  pdf: /\.pdf$/i,
+  player: /\.(mp4|m4v|mkv|webm|avi|mov|wmv|flv|ts|m2ts|3gp|mpg|mpeg|mp3|m4a|aac|flac|ogg|oga|opus|wav|wma|alac|aiff?)$/i,
+};
+const OPEN = { office: '/editor?open=local', pdf: '/?hs-open=1', player: '/?hs-open=1' };
+let ports = {};
+const origin = (port, scheme = 'https') => `${scheme}://${location.hostname.includes(':') ? `[${location.hostname}]` : location.hostname}:${port}`;
+
+async function handFiles(files) {
+  const app = Object.keys(KIND).find((k) => KIND[k].test(files[0].name)) ||
+    (files[0].type.startsWith('video/') || files[0].type.startsWith('audio/') ? 'player' : null);
+  if (!app) return msg(`HomeSuite belum bisa membuka ${files[0].name}.`);
+  const port = ports[app];
+  if (!port) return msg('Aplikasinya tidak menyala di server.');
+  const target = origin(port);
+  msg(`Membuka ${files[0].name}…`);
+  const frame = document.createElement('iframe');
+  frame.style.display = 'none';
+  const stored = new Promise((ok, fail) => {
+    addEventListener('message', (e) => {
+      if (e.origin !== target) return;
+      if (e.data?.hsReady) frame.contentWindow.postMessage({ app, hsFiles: files.filter((f) => app !== 'office' || f === files[0]) }, target);
+      if (e.data?.hsStored === true) ok();
+      if (e.data?.hsStored === false) fail(new Error(e.data.error));
+    });
+    setTimeout(() => fail(new Error('aplikasinya tidak menjawab')), 30000);
+  });
+  frame.src = `${target}/hs-receive`;
+  document.body.append(frame);
+  try {
+    await stored;
+    location.replace(target + OPEN[app]);
+  } catch (err) {
+    msg(`Gagal membuka: ${err.message}. Pastikan sertifikat HomeSuite sudah dipasang.`);
+  }
+}
+
+function openLink(text) {
+  const m = /https?:\/\/\S+/i.exec(text || '');
+  if (!m) return msg('Tidak ada tautan untuk dibuka.');
+  let u;
+  try { u = new URL(m[0]); } catch { return msg('Tautannya tidak bisa dibaca.'); }
+  const h = u.hostname.replace(/^(www|m|music)\./, '');
+  if ((h === 'youtube.com' || h === 'youtu.be') && ports.tube) {
+    const path = h === 'youtu.be' ? `/watch?v=${u.pathname.slice(1)}` : u.pathname + u.search;
+    return location.replace(origin(ports.tube, 'http') + path);
+  }
+  if ((h === 'reddit.com' || h === 'old.reddit.com' || h === 'redd.it') && ports.reddit)
+    return location.replace(origin(ports.reddit, 'http') + u.pathname + u.search);
+  location.replace(u.href);
+}
+
+function takeShared() {
+  return new Promise((ok) => {
+    const req = indexedDB.open('hs-share', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('files');
+    req.onerror = () => ok([]);
+    req.onsuccess = () => {
+      const tx = req.result.transaction('files', 'readwrite');
+      const st = tx.objectStore('files');
+      const g = st.get('pending');
+      g.onsuccess = () => { st.delete('pending'); ok((g.result || []).map((r) => new File([r.bytes], r.name, { type: r.type }))); };
+      g.onerror = () => ok([]);
+    };
+  });
+}
+
+(async () => {
+  try { ports = await (await fetch('/ports.json')).json(); } catch {}
+  const q = new URLSearchParams(location.search);
+  if ('launchQueue' in window) {
+    let got = false;
+    launchQueue.setConsumer(async (p) => {
+      if (!p.files?.length) return;
+      got = true;
+      handFiles(await Promise.all(p.files.map((h) => h.getFile())));
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    if (got) return;
+  }
+  if (q.has('shared')) {
+    const files = await takeShared();
+    if (files.length) return handFiles(files);
+  }
+  if (q.get('url') || q.get('text')) return openLink(`${q.get('url') || ''} ${q.get('text') || ''}`);
+  location.replace('/');
+})();
+</script>
+</body>
+</html>

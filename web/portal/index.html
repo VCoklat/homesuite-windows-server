@@ -7,6 +7,7 @@
 <title>HomeSuite</title>
 <link rel="icon" href="/icons/home.svg">
 <link rel="apple-touch-icon" href="/icons/home-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root { color-scheme: light dark; --bg:#f0f2f5; --card:#fff; --text:#111b21; --muted:#54656f; --line:#e9edef; --accent:#008069; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0b141a; --card:#111b21; --text:#e9edef; --muted:#8696a0; --line:#222d34; --accent:#00a884; } }
@@ -56,6 +57,12 @@
     <a class="app" data-app="manga" data-svc="manga" data-http><img src="/icons/manga.svg" alt=""><div><b>Manga</b><span>Baca manga</span><i></i></div></a>
   </div>
   <p class="note">Semua aplikasi selalu menyala. Bila <code>HOMESUITE_ON_DEMAND=1</code> di homesuite.env, aplikasi bertanda <b>siaga</b> baru menyala saat dibuka dan mati sendiri bila lama tidak dipakai.</p>
+
+  <div class="card" id="hsapp">
+    <p style="margin-top:0"><b>Aplikasi HomeSuite</b>: satu aplikasi yang membuka semuanya. File Word, Excel, PowerPoint, PDF, video, dan musik terbuka di aplikasinya masing-masing, dan tautan YouTube atau Reddit yang dibagikan dari aplikasi lain terbuka di TubeHaus atau Reddit.</p>
+    <p><a class="btn" id="hsinstall" href="#">Buka untuk dipasang</a></p>
+    <p class="note">Di halaman itu pilih <b>Instal aplikasi</b> (ikon di kolom alamat, atau menu ⋮ di HP). Di PC Windows: klik kanan file &gt; Buka dengan &gt; HomeSuite. Di HP Android: Bagikan &gt; HomeSuite. Perlu sertifikat HomeSuite (di bawah) atau Tailscale.</p>
+  </div>
 
   <h2>Backup</h2>
   <div class="card" id="backup">
@@ -120,6 +127,9 @@
       if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
       a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + '/';
     });
+    const hs = document.getElementById('hsinstall');
+    if (location.protocol === 'https:') hs.closest('.card').querySelector('p.note').insertAdjacentHTML('afterbegin', 'Anda sudah di aplikasinya. ');
+    if (p.home) hs.href = 'https://' + location.hostname + ':' + p.home + '/'; else hs.closest('.card').hidden = true;
   }).catch(() => {});
 
   function when(t) { return t || ''; }
@@ -147,6 +157,7 @@
     status();
   };
   status();
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 </script>
 </body>
 </html>

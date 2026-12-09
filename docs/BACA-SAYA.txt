@@ -20,7 +20,7 @@ Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
   9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
-  9404  Cari                  9406  Pemutar
+  9404  Cari                  9406  Pemutar   9408  Aplikasi HomeSuite
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
 
@@ -82,6 +82,16 @@ Telegram perlu kunci aplikasi sekali saja: buka https://my.telegram.org > API de
 buat aplikasi, lalu isi CHAT_TELEGRAM_API_ID dan CHAT_TELEGRAM_API_HASH di homesuite.env dan
 jalankan ulang HomeSuite. Tanpa itu bot Telegram tidak ada.
 Jembatan yang tidak dipakai bisa dimatikan supaya hemat memori, misalnya CHAT_TWITTER_ENABLE=0.
+
+APLIKASI HOMESUITE (SATU APLIKASI UNTUK SEMUA)
+https://<IP-PC>:9408 adalah halaman awal yang bisa dipasang sebagai aplikasi (Instal aplikasi di
+kolom alamat, atau menu ⋮ > Instal aplikasi di HP). Setelah dipasang:
+  - PC Windows: klik kanan file Word/Excel/PowerPoint, PDF, video, atau musik > Buka dengan >
+    HomeSuite. File-nya terbuka di Office, PDF, atau Pemutar.
+  - HP Android: dari aplikasi lain pilih Bagikan > HomeSuite. File terbuka di aplikasinya; tautan
+    YouTube terbuka di TubeHaus dan tautan Reddit di Reddit (Redlib).
+  - iPhone/iPad: Safari belum mendukung "Bagikan ke" untuk aplikasi web.
+Aplikasi per aplikasi (Office, PDF, Pemutar) tetap bisa dipasang terpisah seperti sebelumnya.
 
 OFFICE DAN PDF
 Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim
