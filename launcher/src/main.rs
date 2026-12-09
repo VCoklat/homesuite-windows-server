@@ -630,10 +630,34 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     for l in &lines {
         say!("launcher", "{l}");
     }
-    say!(
-        "launcher",
-        "Apps other than chat start when first opened and stop again when unused."
-    );
+    if cfg.on_or("HOMESUITE_ON_DEMAND", false) {
+        say!(
+            "launcher",
+            "Apps other than chat start when first opened and stop again when unused."
+        );
+    }
+    // the laptop's Wi-Fi hotspot, also without internet (Hotspot.ps1 next to this program)
+    if cfg!(windows) && cfg.on_or("HOTSPOT_AUTO", false) {
+        let script = root.join("Hotspot.ps1");
+        std::thread::spawn(move || {
+            let ok = hidden_command("powershell")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&script)
+                .arg("-Quiet")
+                .output();
+            match ok {
+                Ok(o) => {
+                    for l in String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                    {
+                        say!("launcher", "{l}");
+                    }
+                }
+                Err(e) => say!("launcher", "Hotspot: {e}"),
+            }
+        });
+    }
     say!(
         "launcher",
         "Close this window (or press Ctrl+C) to stop everything."

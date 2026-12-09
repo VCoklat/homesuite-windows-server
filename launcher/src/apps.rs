@@ -924,9 +924,18 @@ pub fn manga(e: &Env) -> Option<Spec> {
         ("SUWAYOMI_PORT".into(), port.to_string()),
         // the library (downloads, local manga, backups) and the server's own state (database, cache,
         // extensions, settings)
-        ("SUWAYOMI_DATA_DIR".into(), path(mkdir(&dir.join("library")))),
-        ("SUWAYOMI_APPDATA_DIR".into(), path(mkdir(&dir.join("appdata")))),
-        ("SUWAYOMI_SANDBOX_JAR".into(), path(sw.join("bin/ext-runtime.jar"))),
+        (
+            "SUWAYOMI_DATA_DIR".into(),
+            path(mkdir(&dir.join("library"))),
+        ),
+        (
+            "SUWAYOMI_APPDATA_DIR".into(),
+            path(mkdir(&dir.join("appdata"))),
+        ),
+        (
+            "SUWAYOMI_SANDBOX_JAR".into(),
+            path(sw.join("bin/ext-runtime.jar")),
+        ),
         ("SUWAYOMI_JAVA".into(), path(java)),
         (
             "SUWAYOMI_SANDBOX_PORT".into(),

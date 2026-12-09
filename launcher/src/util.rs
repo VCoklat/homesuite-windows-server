@@ -148,6 +148,7 @@ impl Cfg {
             "SEARCH_",
             "DEGOOG_",
             "BACKUP_",
+            "HOTSPOT_",
             "TUBEHAUS_",
             "HT_",
             "REDLIB_",

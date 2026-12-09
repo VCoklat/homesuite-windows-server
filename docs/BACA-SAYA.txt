@@ -30,6 +30,15 @@ Mau hemat memori: HOMESUITE_ON_DEMAND=1 di homesuite.env. Aplikasi berat (Cari, 
 RSS, File, Manga) lalu baru menyala saat dibuka dan mati sendiri setelah 30 menit tidak dipakai;
 Chat tetap selalu menyala. Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
 
+HOTSPOT TANPA INTERNET
+Laptop bisa jadi hotspot Wi-Fi walau tidak tersambung ke internet, supaya HP tetap bisa memakai
+HomeSuite. Klik dua kali Hotspot.cmd (minta izin administrator). Pertama kali tanpa jaringan apa
+pun, Windows diberi adaptor "Microsoft Loopback" sekali saja, karena Mobile Hotspot Windows butuh
+satu koneksi untuk dibagikan. Di HP: sambung ke Wi-Fi "HomeSuite" (kata sandi homesuite123), lalu
+buka http://192.168.137.1:9400. Ganti nama dan sandi: HOTSPOT_SSID dan HOTSPOT_PASSWORD di
+homesuite.env. Menyala otomatis setiap HomeSuite start: HOTSPOT_AUTO=1. Mematikan: Hotspot.cmd -Off.
+Kartu Wi-Fi laptop harus mendukung hotspot (hampir semua laptop modern bisa).
+
 SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
 Chat, Office, PDF, Cari, dan Pemutar dibuka lewat https supaya bisa dipasang di HP (PWA)
 dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya:

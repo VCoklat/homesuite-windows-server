@@ -330,6 +330,10 @@ jobs:
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/bin/suwayomi-server.exe" --version; Write-Host "suwayomi-server exit $LASTEXITCODE"
+          foreach ($ps in Get-ChildItem "$r/*.ps1") {
+            $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$null, [ref]$errs)
+            if ($errs) { Write-Host "::error::$($ps.Name): $($errs[0].Message)"; $ok = $false }
+          }
           & "$r/bin/bun.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
           $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
