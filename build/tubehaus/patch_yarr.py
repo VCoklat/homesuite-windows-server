@@ -2,12 +2,14 @@
 """TubeHaus additions to yarr (the RSS reader), applied to its source at build time.
 
 Settings menu (gear), each kept per browser:
+  - Auto web view:       opening an article shows the web page itself, inline (on by default)
   - Auto full text:      opening an article loads the web page's text ("Read here", automatically)
   - Auto-hide sidebar:   the feed list closes after picking a feed or article; the ☰ button opens it
   - Compress images:     pictures go through /imgproxy, shrunk to a small JPEG to save data
 Feed menu (…), per feed:
   - Article view:        Default / Text (the page's text) / Web (the page itself, inline)
 Always:
+  - feeds refresh every 10 minutes by default (Settings > Refresh to change it)
   - article titles link to the original page
   - lazy-loaded pictures (data-src) are shown instead of an empty gap
   - YARR_ALLOW_LOCAL lets the reader fetch Redlib on this PC (yarr refuses local addresses otherwise)
@@ -74,7 +76,7 @@ APP_FIXES = [
           <header class="c-dropdown-header" role="heading" aria-level="2">
             {{ $t("subscriptions") }}
           </header>''',
-     on_off("Auto full text", "autoFullText") + on_off("Auto-hide sidebar", "sidebarAuto")
+     on_off("Auto web view", "autoWeb") + on_off("Auto full text", "autoFullText") + on_off("Auto-hide sidebar", "sidebarAuto")
      + on_off("Compress images", "compressImages") +
      '''          <div class="c-dropdown-divider"></div>
           <header class="c-dropdown-header" role="heading" aria-level="2">
@@ -83,6 +85,7 @@ APP_FIXES = [
     # their state
     ('''      itemSelectedReadability: "",''',
      '''      itemSelectedReadability: "",
+      autoWeb: ''' + ls_get("yarr-auto-web", True) + ''',
       autoFullText: ''' + ls_get("yarr-auto-fulltext", False) + ''',
       sidebarAuto: ''' + ls_get("yarr-sidebar-auto", False) + ''',
       compressImages: ''' + ls_get("yarr-compress-images", True) + ''',
@@ -96,7 +99,9 @@ APP_FIXES = [
         }
       })() as Record<string, string>,''', 1),
     ('''    async itemSelected(newVal, oldVal) {''',
-     ls_watch("autoFullText", "yarr-auto-fulltext",
+     ls_watch("autoWeb", "yarr-auto-web",
+              "\n      if (v && this.itemSelectedDetails?.link) this.itemSelectedWeb = true;")
+     + ls_watch("autoFullText", "yarr-auto-fulltext",
               "\n      if (v && this.itemSelectedDetails && !this.itemSelectedReadability) this.toggleReadability();")
      + ls_watch("sidebarAuto", "yarr-sidebar-auto", "\n      if (!v) this.feedListOpen = true;")
      + ls_watch("compressImages", "yarr-compress-images") +
@@ -134,8 +139,9 @@ APP_FIXES = [
     ('''      this.itemSelectedDetails = item;
       const details = this.itemSelectedDetails;''',
      '''      this.itemSelectedDetails = item;
-      // the feed's own view (feed menu "Article view"), else the global "Auto full text"
-      const view = this.feedViewOf(item?.feed_id) || (this.autoFullText ? "text" : "");
+      // the feed's own view (feed menu "Article view"), else the global "Auto web view" (the page
+      // itself, inline; on by default), else "Auto full text"
+      const view = this.feedViewOf(item?.feed_id) || (this.autoWeb ? "web" : this.autoFullText ? "text" : "");
       if (item?.link && view === "text") this.toggleReadability();
       else if (item?.link && view === "web") this.itemSelectedWeb = true;
       const details = this.itemSelectedDetails;''', 1),
@@ -275,6 +281,9 @@ APP_FIXES = [
 ]
 
 GO_FIXES = [
+    # feeds refresh every 10 minutes unless the settings say otherwise (yarr: never)
+    (os.path.join("src", "storage", "model", "model.go"),
+     "\t\tRefreshRate:     0,", "\t\tRefreshRate:     10,", 1),
     (os.path.join("src", "server", "routes.go"),
      '''	mux.HandleFunc("/page", secure(s.handlePageCrawl))''',
      '''	mux.HandleFunc("/page", secure(s.handlePageCrawl))

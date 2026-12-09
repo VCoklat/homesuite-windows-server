@@ -152,7 +152,9 @@ REDDIT DAN RSS
   - Reddit tanpa iklan (Redlib):  http://<IP-PC>:8484
   - Pembaca RSS (yarr):           http://<IP-PC>:7070
   - Feed dari Reddit: http://localhost:8484/r/indonesia.rss  (di yarr: tombol "+", tempel alamatnya)
-  - Menu gerigi di pembaca RSS: Auto full text, Auto-hide sidebar, Compress images.
+  - Feed diperbarui otomatis setiap 10 menit (ubah di menu gerigi > Refresh).
+  - Artikel langsung tampil sebagai halaman web aslinya di dalam pembaca (Auto web view, menyala
+    sejak awal). Menu gerigi: Auto web view, Auto full text, Auto-hide sidebar, Compress images.
   - Per feed, menu "..." > Article view: Default / Text / Web (Web cocok untuk Reddit).
   - Auto-redirect link Reddit ke Redlib: folder "redirect" (LibRedirect, Redirector, Tampermonkey).
   - Kalau Reddit memblokir: REDLIB_REDDIT_COOKIE di homesuite.env.
