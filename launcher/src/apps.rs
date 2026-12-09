@@ -365,6 +365,37 @@ pub const BRIDGES: &[Bridge] = &[
     },
 ];
 
+/// Copies as_token and hs_token from a bridge's registration into its settings (under appservice:)
+/// when the settings do not have them yet
+fn sync_tokens(conf: &Path, reg: &Path) {
+    let (Ok(c), Ok(r)) = (fs::read_to_string(conf), fs::read_to_string(reg)) else {
+        return;
+    };
+    let tok = |k: &str| {
+        r.lines()
+            .find_map(|l| l.strip_prefix(k))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(at), Some(ht)) = (tok("as_token:"), tok("hs_token:")) else {
+        return;
+    };
+    if c.contains(&at) {
+        return;
+    }
+    let mut lines: Vec<String> = c
+        .lines()
+        .filter(|l| !(l.starts_with("    as_token:") || l.starts_with("    hs_token:")))
+        .map(String::from)
+        .collect();
+    let Some(i) = lines.iter().position(|l| l.trim_end() == "appservice:") else {
+        return;
+    };
+    lines.insert(i + 1, format!("    hs_token: {ht}"));
+    lines.insert(i + 1, format!("    as_token: {at}"));
+    let _ = fs::write(conf, lines.join("\n") + "\n");
+}
+
 /// One bridge's settings (made once; the bridge fills in every default), its registration with
 /// the chat server, and how it runs
 #[allow(clippy::too_many_arguments)]
@@ -461,6 +492,9 @@ fn bridge(
             return None;
         }
     }
+    // the bridge reads its tokens from its own settings: some versions write only the registration
+    // with -g, so the settings get the registration's tokens when they lack them
+    sync_tokens(&conf, &reg);
     // double puppeting: chats join your account by themselves, and what you send from the phone
     // shows as yours
     if let Err(err) = double_puppet(asdir, &conf, server_name) {
