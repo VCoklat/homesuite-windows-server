@@ -196,10 +196,18 @@ def part_python(out, v, args, record):
 def part_ffmpeg(out, record, args):
     """ffmpeg: TubeHaus' HD saves, FileBrowser's previews and the player's conversions. The "shared" build keeps
     the codecs in DLLs that ffmpeg.exe and ffprobe.exe share (150 MB less than two static exes)."""
-    if args.platform != "windows":
-        print("  ffmpeg: Windows only (a Linux test uses the system ffmpeg)", flush=True)
-        return
     bindir = os.path.join(out, "bin")
+    if args.platform != "windows":
+        import tarfile
+        blob = fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz")
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:xz") as t:
+            for m in t.getmembers():
+                if m.isfile() and m.name.split("/")[-2:-1] == ["bin"] and os.path.basename(m.name) in ("ffmpeg", "ffprobe"):
+                    with t.extractfile(m) as src, open(os.path.join(bindir, os.path.basename(m.name)), "wb") as o:
+                        shutil.copyfileobj(src, o)
+                    chmod_x(os.path.join(bindir, os.path.basename(m.name)))
+        record["ffmpeg"] = "BtbN master-latest linux64-gpl"
+        return
     with zipfile.ZipFile(io.BytesIO(fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"))) as z:
         got = set()
         for m in z.infolist():
@@ -216,13 +224,10 @@ def part_ffmpeg(out, record, args):
 
 def part_tools(out, v, args, record):
     """yarr (when the workflow did not build it), FileBrowser, Suwayomi-next, MinGit, whisper.cpp (optional)."""
-    if args.platform != "windows":
-        print("  tools: Windows only", flush=True)
-        return
     bindir = os.path.join(out, "bin")
     win = args.platform == "windows"
     exe = ".exe" if win else ""
-    if not args.yarr_exe:
+    if not args.yarr_exe and win:
         repo, tag = v["YARR"].split()
         with zipfile.ZipFile(io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/yarr_windows_amd64.zip"))) as z:
             names = [m for m in z.namelist() if os.path.basename(m) in ("yarr", "yarr.exe")]
@@ -231,8 +236,23 @@ def part_tools(out, v, args, record):
         record["yarr"] = tag
 
     repo, tag = v["FILEBROWSER"].split()
-    with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
-        f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+    if win:
+        with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
+            f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+    else:
+        # the asset is a plain binary or a .tar.gz, by release: take what this one has
+        a = next((a for a in gh_release(repo, tag)["assets"] if "linux-amd64" in a["name"] and not a["name"].endswith((".sha256", ".txt"))), None)
+        if not a:
+            sys.exit(f"FileBrowser {tag}: no linux-amd64 asset")
+        blob = fetch(a["browser_download_url"])
+        if a["name"].endswith(".tar.gz"):
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                m = next(m for m in t.getmembers() if os.path.basename(m.name) == "filebrowser")
+                blob = t.extractfile(m).read()
+        with open(os.path.join(bindir, "filebrowser"), "wb") as o:
+            o.write(blob)
+        chmod_x(os.path.join(bindir, "filebrowser"))
     record["filebrowser"] = tag
 
     if not args.no_manga:
@@ -277,7 +297,7 @@ def part_tools(out, v, args, record):
                 sys.exit(f"Suwayomi-next package: {need} is missing")
         record["suwayomi-next"] = rel["tag_name"]
 
-    if v.get("MINGIT"):
+    if v.get("MINGIT") and win:
         repo, tag = v["MINGIT"].split()
         rel = gh_release(repo, tag)
         asset = next((a for a in rel["assets"] if re.match(r"^MinGit-[0-9.]+(\.windows\.\d+)?-64-bit\.zip$", a["name"])), None)
@@ -294,7 +314,7 @@ def part_tools(out, v, args, record):
                     shutil.copyfileobj(src, o)
         record["git"] = rel["tag_name"] + " (MinGit)"
 
-    if args.with_whisper:
+    if args.with_whisper and win:
         rel = gh_release("ggml-org/whisper.cpp")
         blob = fetch(f"https://github.com/ggml-org/whisper.cpp/releases/download/{rel['tag_name']}/whisper-bin-x64.zip")
         wdir = os.path.join(bindir, "whisper")

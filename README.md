@@ -57,6 +57,9 @@ belum disertakan.
 
 ## Build
 
+Versi Linux (`HomeSuite-Server-linux-x64.tar.gz`) dibangun otomatis sesudah Windows dan ditambahkan ke rilis yang sama.
+Di Linux, Python 3 + yt-dlp diambil dari sistem (`pip install yt-dlp`); ffmpeg sudah ikut.
+
 GitHub Actions (`.github/workflows/build.yml`) membangun semuanya: Cinny + patch dan newoffice di Linux,
 lalu di runner Windows launcher Rust, Tuwunel dan Redlib (Rust), mautrix-whatsapp dan yarr (Go),
 degoog (Bun). `build/build.py` merakit folder (ditambah unduhan rilis: Bun, PdfCraft, TubeHaus,
