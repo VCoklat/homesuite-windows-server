@@ -387,14 +387,29 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             let mut svcs: Vec<Arc<Service>> = chat.specs.into_iter().map(Service::new).collect();
             let matrix = svcs[0].clone();
             services.append(&mut svcs);
+            let client = apps::gomuks(&env).map(Service::new);
+            if let Some(c) = &client {
+                services.push(c.clone());
+            }
             site!(
                 "chat",
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                sites::chat(root.join("apps/chat"), matrix),
+                sites::chat(root.join("apps/chat"), matrix.clone(), client.clone()),
                 "https"
             );
+            // with gomuks on 9401, Cinny stays on its own port: signing up, and every other account
+            if client.is_some() {
+                site!(
+                    "chat2",
+                    "Chat (Cinny: daftar akun, akun lain)",
+                    any(lan, p("CHAT_CINNY_PORT", 9409)),
+                    Some(tls_cfg.clone()),
+                    sites::chat(root.join("apps/chat"), matrix, None),
+                    "https"
+                );
+            }
             let _ = (chat.hs_port, chat.server_name);
         }
         None => {
@@ -456,7 +471,14 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Pemutar",
             any(lan, p("PLAYER_PORT", 9406)),
             Some(tls_cfg.clone()),
-            sites::with_tube(sites::with_receive(sites::player(root.join("apps/player"), m)), if cfg.on("TUBEHAUS_ENABLE") { tube_port } else { 0 }),
+            sites::with_tube(
+                sites::with_receive(sites::player(root.join("apps/player"), m)),
+                if cfg.on("TUBEHAUS_ENABLE") {
+                    tube_port
+                } else {
+                    0
+                }
+            ),
             "https"
         );
     } else {

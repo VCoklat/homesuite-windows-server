@@ -176,15 +176,21 @@ fn status_json(p: &Portal) -> String {
 }
 
 // ------------------------------------------------------------------------------------- chat
-pub fn chat(dir: PathBuf, matrix: Arc<Service>) -> Handler {
+pub fn chat(dir: PathBuf, matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
     h(move |req, ctx| {
         let dir = dir.clone();
         let matrix = matrix.clone();
+        let client = client.clone();
         async move {
             let path = req.uri().path().to_string();
             let host = host_of(&req);
             let mut r = if path.starts_with("/_matrix/") || path.starts_with("/_tuwunel/") {
                 proxy_to(&matrix, req, &ctx, "https").await
+            } else if let Some(c) = client
+                .as_ref()
+                .filter(|_| !path.starts_with("/.well-known/"))
+            {
+                proxy_to(c, req, &ctx, "https").await
             } else if path == "/.well-known/matrix/client" {
                 let mut r = json(
                     serde_json::json!({"m.homeserver": {"base_url": format!("https://{host}")}})

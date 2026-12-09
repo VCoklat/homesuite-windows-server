@@ -802,6 +802,59 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
 }
 
 // ------------------------------------------------------------------------------------------- reddit, rss, files, manga
+/// gomuks: the chat in the browser, with the work (sync, encryption, search) on this PC, so the
+/// page stays light. One Matrix account; CHAT_CLIENT=cinny goes back to Cinny (each person their own
+/// account, all in the browser).
+pub fn gomuks(e: &Env) -> Option<Spec> {
+    let exe = e.bin("gomuks");
+    if e.cfg.str("CHAT_CLIENT", "gomuks").to_lowercase() != "gomuks" || !exe.exists() {
+        return None;
+    }
+    let port = e.cfg.port("CHAT_CLIENT_INTERNAL_PORT", 9426);
+    let dir = mkdir(&e.data.join("chat").join("gomuks"));
+    let conf = mkdir(&dir.join("config")).join("config.yaml");
+    if !conf.exists() {
+        let user = e.cfg.str("CHAT_CLIENT_USER", "homesuite");
+        let pass = e
+            .cfg
+            .get("CHAT_CLIENT_PASSWORD")
+            .map(String::from)
+            .unwrap_or_else(|| secret_file(&dir.join("web-password.txt"), 9));
+        let hash = bcrypt::hash(&pass, 10).ok()?;
+        let css = serde_json::to_string(include_str!("../../web/gomuks/whatsapp.css"))
+            .unwrap_or_default();
+        let _ = fs::write(
+            &conf,
+            format!(
+                "web:\n    listen_address: 127.0.0.1:{port}\n    username: {}\n    password_hash: {}\n    origin_patterns: ['*']\n    \
+                 default_preferences:\n        custom_css: {css}\n",
+                yaml_str(&user),
+                yaml_str(&hash)
+            ),
+        );
+        say!(
+            "launcher",
+            "chat (gomuks): sign in to the page as {user}, password in data/chat/gomuks/web-password.txt (or CHAT_CLIENT_PASSWORD)"
+        );
+    }
+    let mut env = e.base_env("chat");
+    env.push(("GOMUKS_ROOT".into(), dir.to_string_lossy().into_owned()));
+    Some(Spec {
+        name: "chat-web".into(),
+        label: "Chat (gomuks)".into(),
+        program: exe,
+        args: vec![],
+        env,
+        cwd: dir,
+        port,
+        health: None,
+        start_timeout: Duration::from_secs(60),
+        policy: Policy::Always,
+        prepare: None,
+        stop: None,
+    })
+}
+
 pub fn redlib(e: &Env) -> Option<Spec> {
     let exe = e.bin("redlib");
     if !e.cfg.on("REDLIB_ENABLE") || !exe.exists() {

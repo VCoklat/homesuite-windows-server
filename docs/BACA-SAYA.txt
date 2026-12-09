@@ -19,7 +19,7 @@ MENJALANKAN
 Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
-  9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
+  9400  halaman awal (http)   9401  Chat (gomuks; Cinny di 9409)      9402  Office    9403  PDF
   9404  Cari                  9406  Pemutar   9408  Aplikasi HomeSuite
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
@@ -53,8 +53,14 @@ dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat p
     sertifikat belum dipercaya: Chat "Failed to connect".
 
 CHAT WHATSAPP
-1. Buka Chat (https://<IP-PC>:9401), pilih Register. Token pendaftaran ada di jendela hitam dan di
-   data\chat\registration-token.txt.
+Chat di 9401 sekarang gomuks: halamannya ringan (sinkron, enkripsi dan pencarian dikerjakan PC),
+tampilan mirip WhatsApp, untuk SATU akun Chat. Cinny tetap ada di 9409 untuk daftar akun dan akun lain.
+1. Daftar akun di Cinny (https://<IP-PC>:9409), pilih Register. Token pendaftaran ada di jendela hitam
+   dan di data\chat\registration-token.txt.
+1b. Buka https://<IP-PC>:9401. Masuk halaman gomuks: user homesuite, kata sandi di
+   data\chat\gomuks\web-password.txt. Lalu masuk akun Chat: User ID @nama:home.lan, Homeserver URL
+   http://127.0.0.1:9411, kata sandi akun.
+   Ingin kembali ke Cinny di 9401: CHAT_CLIENT=cinny di homesuite.env.
 2. Ketuk ikon chat baru, isi @whatsappbot:home.lan, lalu kirim:  login qr
 3. Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
 Banyak akun: setiap orang mendaftar akun Chat sendiri lalu menautkan WhatsApp-nya sendiri. Chat
