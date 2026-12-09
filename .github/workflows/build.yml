@@ -302,12 +302,6 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # only to trim the manga server's Java (jlink); nothing of this JDK ships
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ steps.v.outputs.java }}
-
       - name: Assemble the folder
         shell: pwsh
         run: |
@@ -321,8 +315,7 @@ jobs:
             --bridge-exe bridges/mautrix-linkedin.exe --bridge-exe bridges/mautrix-twitter.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
             --yarr-exe yarr-src/yarr.exe `
-            --launcher-exe launcher/target/release/HomeSuite-Server.exe `
-            --jdk "$env:JAVA_HOME"
+            --launcher-exe launcher/target/release/HomeSuite-Server.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-Content dist/HomeSuite-Server/VERSIONS.txt
 
@@ -336,6 +329,7 @@ jobs:
           & "$r/bin/git/cmd/git.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/suwayomi/bin/suwayomi-server.exe" --version; Write-Host "suwayomi-server exit $LASTEXITCODE"
           & "$r/bin/bun.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
           $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
@@ -485,7 +479,7 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node"
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "python", "redlib", "yarr", "filebrowser", "java", "suwayomi-server", "ffmpeg", "node"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
             $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "redlib", "yarr", "filebrowser" }
@@ -512,7 +506,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-telegram, mautrix-meta, mautrix-instagram, mautrix-linkedin, mautrix-twitter, python, redlib, yarr, filebrowser, java -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-telegram, mautrix-meta, mautrix-instagram, mautrix-linkedin, mautrix-twitter, python, redlib, yarr, filebrowser, java, suwayomi-server -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue

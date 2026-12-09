@@ -908,72 +908,55 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
 }
 
 pub fn manga(e: &Env) -> Option<Spec> {
+    // Suwayomi-next: the server in Rust; manga sources (Tachiyomi extensions) run in its Java sandbox
     let sw = e.root.join("suwayomi");
-    let jar = sw.join("bin/Suwayomi-Server.jar");
+    let server = sw.join("bin").join(format!("suwayomi-server{EXE}"));
     let java = sw.join("jre/bin").join(format!("java{EXE}"));
-    if !e.cfg.on("MANGA_ENABLE") || !jar.exists() || !java.exists() {
+    if !e.cfg.on("MANGA_ENABLE") || !server.exists() {
         return None;
     }
     let port = e.cfg.port("MANGA_INTERNAL_PORT", 9424);
     let dir = mkdir(&e.data.join("manga"));
-    mkdir(&dir.join("tmp"));
-    let prop = |k: &str, v: &str| format!("-Dsuwayomi.tachidesk.config.server.{k}={v}");
-    // the simple collector takes memory only as needed and hands it back when idle; out of memory
-    // ends Java at once so it is restarted instead of staying up but broken
-    let mut args = vec![
-        format!("-Xmx{}", e.cfg.str("MANGA_MAX_MEMORY", "1536m")),
-        "-Xss1m".into(),
-        "-XX:+UseSerialGC".into(),
-        "-XX:MinHeapFreeRatio=10".into(),
-        "-XX:MaxHeapFreeRatio=30".into(),
-        "-XX:+ExitOnOutOfMemoryError".into(),
-        "-XX:TieredStopAtLevel=1".into(),
-        "-XX:+UseCompressedOops".into(),
-        "-Xshare:auto".into(),
-        "--enable-native-access=ALL-UNNAMED".into(),
-        "-Dfile.encoding=UTF-8".into(),
-        prop("ip", "127.0.0.1"),
-        prop("port", &port.to_string()),
-        prop("rootDir", &dir.to_string_lossy()),
-        prop("systemTrayEnabled", "false"),
-        prop("initialOpenInBrowserEnabled", "false"),
-        // the built-in Chromium (KCEF) is a ~200 MB download that runs inside Java: off unless asked
-        prop(
-            "kcefEnabled",
-            if e.cfg.get("MANGA_WEBVIEW") == Some("1") {
-                "true"
-            } else {
-                "false"
-            },
+    let path = |p: PathBuf| p.to_string_lossy().to_string();
+    let mut env = e.base_env("manga");
+    env.extend([
+        ("SUWAYOMI_IP".into(), "127.0.0.1".into()),
+        ("SUWAYOMI_PORT".into(), port.to_string()),
+        // the library (downloads, local manga, backups) and the server's own state (database, cache,
+        // extensions, settings)
+        ("SUWAYOMI_DATA_DIR".into(), path(mkdir(&dir.join("library")))),
+        ("SUWAYOMI_APPDATA_DIR".into(), path(mkdir(&dir.join("appdata")))),
+        ("SUWAYOMI_SANDBOX_JAR".into(), path(sw.join("bin/ext-runtime.jar"))),
+        ("SUWAYOMI_JAVA".into(), path(java)),
+        (
+            "SUWAYOMI_SANDBOX_PORT".into(),
+            e.cfg.port("MANGA_SANDBOX_PORT", 9425).to_string(),
         ),
-        prop("webUIChannel", "BUNDLED"),
-        prop("webUIUpdateCheckInterval", "0"),
-        prop("maxSourcesInParallel", &e.cfg.str("MANGA_PARALLEL", "3")),
-        format!("-Djava.io.tmpdir={}", dir.join("tmp").display()),
-        format!(
-            "-Duser.home={}",
-            e.data.join("home").join("manga").display()
+        (
+            "JAVA_TOOL_OPTIONS".into(),
+            format!(
+                "-Xmx{} -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError",
+                e.cfg.str("MANGA_MAX_MEMORY", "768m")
+            ),
         ),
-        "-Djava.util.prefs.userRoot=.".into(),
-    ];
+    ]);
     if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
-        args.extend([
-            prop("authMode", "basic_auth"),
-            prop("authUsername", u),
-            prop("authPassword", p),
+        env.extend([
+            ("SUWAYOMI_AUTH_MODE".into(), "BASIC_AUTH".into()),
+            ("SUWAYOMI_AUTH_USERNAME".into(), u.into()),
+            ("SUWAYOMI_AUTH_PASSWORD".into(), p.into()),
         ]);
     }
-    args.extend(["-jar".into(), jar.to_string_lossy().to_string()]);
     Some(Spec {
         name: "manga".into(),
         label: "Manga".into(),
-        program: java,
-        args: args.into_iter().map(OsString::from).collect(),
-        env: e.base_env("manga"),
+        program: server,
+        args: vec![],
+        env,
         cwd: dir,
         port,
         health: Some("/".into()),
-        start_timeout: Duration::from_secs(240),
+        start_timeout: Duration::from_secs(120),
         policy: e.idle("MANGA_IDLE_MIN", 30),
         prepare: None,
         stop: None,

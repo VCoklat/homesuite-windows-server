@@ -40,7 +40,7 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "home" && matches!(three, "Temp" | ".cache"))
         || (top == "tubehaus" && matches!(two, "dl" | "sabr" | "deno" | "tmp"))
         || (top == "files" && two == "cache")
-        || (top == "manga" && matches!(two, "tmp" | "cache" | "logs"))
+        || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
         || (top == "code" && matches!(two, "cli" | "cli-data"))
         // the Android emulator of a 0.4 test build: gigabytes

@@ -134,9 +134,12 @@ http://<IP-PC>:8585 — login "admin", kata sandinya di jendela hitam dan di
 data\files\admin-password.txt. Yang dibagikan: folder user Windows Anda plus drive lokal lain
 (D:, E:, ...). Ganti dengan FILES_ROOT. Dari luar rumah: jangan buka port di router; pakai Tailscale.
 
-MANGA (Suwayomi)
-http://<IP-PC>:4567 — start pertama agak lama (1-2 menit). Tambah sumber: Settings > Browse >
-Extension repositories, lalu Browse > Extensions. Data di data\manga.
+MANGA (Suwayomi-next)
+http://<IP-PC>:4567 — servernya Rust (cepat dan hemat memori); sumber manga (ekstensi Tachiyomi/Mihon)
+berjalan di sandbox Java kecil yang ikut di folder suwayomi. Tambah sumber: Settings > Browse >
+Extension repositories, lalu Browse > Extensions. Data di data\manga\library dan data\manga\appdata.
+Pindahan dari Suwayomi lama (sebelum 0.4.0): di Suwayomi lama buat backup (.tachibk), lalu pulihkan
+di Suwayomi-next lewat Settings > Backup; data\manga lama lalu boleh dihapus.
 
 BACKUP
 Setiap hari jam 03:00 (bisa diatur) semua data (chat dan WhatsApp, manga, RSS, File, TubeHaus, Cari,
@@ -177,5 +180,5 @@ CEK MASALAH
 
 Isi folder: HomeSuite-Server.exe (launcher dan web server, ditulis dengan Rust), apps\ (aplikasi web),
 bin\ (bun, ffmpeg, tuwunel, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
-portabel + yt-dlp), tubehaus\, suwayomi\ (manga + Java). Versi tiap komponen: VERSIONS.txt.
+portabel + yt-dlp), tubehaus\, suwayomi\ (manga: server Rust + Java kecil untuk sumber manga). Versi tiap komponen: VERSIONS.txt.
 Lisensi: LICENSES\NOTICES.txt
