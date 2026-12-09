@@ -3,7 +3,7 @@ HomeSuite Server untuk Windows
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
   Chat (WhatsApp, Telegram, Messenger, Instagram, LinkedIn, X di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
-  Cari (mesin pencari) + Git, Android (emulator resmi Google), TubeHaus (YouTube tanpa
+  Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
   iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
 atau AppData. Semua data ada di folder "data". Folder ini bisa dipindah ke drive atau PC lain.
@@ -20,19 +20,18 @@ Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
   9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
-  9404  Cari                  9406  Pemutar   9407  Android
+  9404  Cari                  9406  Pemutar
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
 
-HEMAT MEMORI
-Aplikasi berat (Cari, TubeHaus, Reddit, RSS, File, Manga, Android) baru menyala saat dibuka:
-halaman "sedang dinyalakan…" muncul beberapa detik, lalu aplikasinya terbuka. Setelah 30 menit
-tidak dipakai aplikasi itu mati sendiri. Chat (WhatsApp) SELALU menyala supaya
-pesan terus masuk. Mau semuanya selalu menyala: HOMESUITE_ON_DEMAND=0 di homesuite.env.
-Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
+SELALU MENYALA
+Semua aplikasi menyala bersama HomeSuite dan terus menyala, jadi langsung terbuka tanpa menunggu.
+Mau hemat memori: HOMESUITE_ON_DEMAND=1 di homesuite.env. Aplikasi berat (Cari, TubeHaus, Reddit,
+RSS, File, Manga) lalu baru menyala saat dibuka dan mati sendiri setelah 30 menit tidak dipakai;
+Chat tetap selalu menyala. Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
 
 SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
-Chat, Office, PDF, Cari, Pemutar, dan Android dibuka lewat https supaya bisa dipasang di HP (PWA)
+Chat, Office, PDF, Cari, dan Pemutar dibuka lewat https supaya bisa dipasang di HP (PWA)
 dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya:
   - PC ini: klik kanan Pasang-Sertifikat.cmd > Run as administrator.
   - HP/laptop lain: buka http://<IP-PC>:9400, unduh sertifikat, ikuti petunjuk di halaman itu.
@@ -113,24 +112,6 @@ data\search\settings-password.txt).
 GIT
 Git portabel (MinGit) sudah ada di dalamnya, dipakai Cari untuk "Add a repository".
 VS Code tidak ada lagi sejak versi 0.4.0. Folder data\code dari versi lama boleh dihapus.
-
-ANDROID
-https://<IP-PC>:9407 — ponsel Android (emulator resmi Google, dengan Google Play) di browser, juga
-dari HP lewat Tailscale. Sekali saja:
-  1. Klik kanan Aktifkan-Android.cmd > Run as administrator, lalu restart PC (menyalakan fitur
-     Windows "Windows Hypervisor Platform"; virtualisasi di BIOS juga harus aktif, biasanya sudah).
-  2. Buka halaman Android, tekan "Pasang sekarang": emulator dan Android diunduh dari Google
-     (sekitar 2 GB) ke data\android.
-Pemakaian: sentuh/klik = jari (multi-touch di HP), tombol Kembali/Beranda/Aplikasi terbaru di bawah,
-menu ⋮ untuk kualitas, suara, layar penuh, putar layar, volume, dan tempel teks. Di PC: ketik
-langsung, Esc = Kembali, klik kanan = Kembali, Ctrl+V menempel.
-Kualitas: Hemat (default, 24 fps, 540x960, ±850 kbps, cukup untuk 1 Mbps), Tajam (10 fps, untuk
-teks kecil), Lancar (60 fps, untuk game di Wi-Fi rumah).
-Hemat: emulator berjalan tanpa jendela dengan RAM 2 GB, menyala saat halaman dibuka, dan mati
-sendiri 15 menit setelah ditutup. Keadaannya disimpan, jadi menyala lagi dalam beberapa detik.
-Video didekode chip video perangkat (WebCodecs), juga di iPhone (Safari 16.4+).
-Satu perangkat sekaligus: membuka di tempat lain mengambil alih. Android tidak ikut backup (ukurannya
-GB); aplikasinya dipasang ulang dari Play Store. Setelan: bagian Android di homesuite.env.
 
 TUBEHAUS (YOUTUBE TANPA IKLAN)
 http://<IP-PC>:8080 — server baru meminta "setup code": 6 digit yang tertulis di jendela hitam.

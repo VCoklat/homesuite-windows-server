@@ -43,7 +43,7 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "manga" && matches!(two, "tmp" | "cache" | "logs"))
         || (top == "search" && two == "cache")
         || (top == "code" && matches!(two, "cli" | "cli-data"))
-        // the Android emulator: gigabytes, and the system comes from Google again; apps come from Play
+        // the Android emulator of a 0.4 test build: gigabytes
         || top == "android"
         || (top == "caddy" && matches!(two, "locks" | "certificates" | "acme"))
 }

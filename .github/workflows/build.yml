@@ -72,80 +72,6 @@ jobs:
             office-src/dist/
           retention-days: 3
 
-  # The Android page against Google's real emulator: Linux runners have KVM (Windows runners have no
-  # nested virtualisation). The launcher's code is the same on both; Windows checks Google's lists above.
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: KVM for the emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: launcher
-
-      - name: Build the launcher
-        working-directory: launcher
-        run: |
-          cargo test --release
-          cargo build --release
-
-      - name: A folder with the Android page
-        run: |
-          ver=$(grep '^SCRCPY=' UPSTREAM.env | awk '{print $2}')
-          r=dist/hs
-          mkdir -p $r/apps/android/web/hs
-          cp launcher/target/release/HomeSuite-Server $r/
-          cp -r web/android/. $r/apps/android/web/
-          cp web/icons/android* $r/apps/android/web/hs/
-          curl -fsSL -o $r/apps/android/scrcpy-server.jar "https://github.com/Genymobile/scrcpy/releases/download/$ver/scrcpy-server-$ver"
-          echo "$ver" > $r/apps/android/scrcpy-version.txt
-          $r/HomeSuite-Server --android-check
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24.13.1"
-
-      - name: Playwright
-        run: |
-          mkdir -p e2e && cd e2e && npm init -y >/dev/null && npm i playwright@1 >/dev/null
-          npx playwright install --with-deps chromium
-
-      - name: Install, boot, view, touch, stop, quick boot
-        env:
-          ANDROID_GPU: swiftshader_indirect
-          ANDROID_DISK_GB: "4"
-          ANDROID_RAM_MB: "3072"
-          HOMESUITE_OPEN_BROWSER: "0"
-        run: |
-          cd dist/hs
-          ./HomeSuite-Server --no-browser > launcher.log 2>&1 &
-          cd ../..
-          NODE_PATH=e2e/node_modules node build/test-android.cjs dist/hs shots
-        timeout-minutes: 45
-
-      - name: Log
-        if: always()
-        run: |
-          tail -n 150 dist/hs/launcher.log || true
-          df -h . | tail -1
-
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: android-test
-          path: |
-            shots/
-            dist/hs/launcher.log
-          retention-days: 7
-
   windows:
     needs: web
     runs-on: windows-latest
@@ -412,7 +338,6 @@ jobs:
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/bun.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/HomeSuite-Server.exe" --android-check; if ($LASTEXITCODE -ne 0) { $ok = $false }
           $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
           Write-Host "folder: $([math]::Round($size / 1MB)) MB"
           foreach ($d in "apps", "bin", "python", "suwayomi", "tubehaus") {
@@ -463,7 +388,7 @@ jobs:
             try { $ports = Invoke-RestMethod http://127.0.0.1:9400/ports.json } catch { Start-Sleep 1 }
           }
           Write-Host "portal: $($ports | ConvertTo-Json -Compress)"
-          foreach ($k in "chat", "office", "pdf", "search", "player", "android", "tube", "reddit", "rss", "files", "manga") {
+          foreach ($k in "chat", "office", "pdf", "search", "player", "tube", "reddit", "rss", "files", "manga") {
             if (-not $ports.$k) { Write-Host "::error::$k is not served"; $ok = $false }
           }
           if ($ports.code) { Write-Host "::error::VS Code is still served"; $ok = $false }
@@ -485,7 +410,6 @@ jobs:
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
                          "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping",
-                         "https://localhost:9407/", "https://localhost:9407/manifest.webmanifest", "https://localhost:9407/hs/android-192.png", "https://localhost:9407/api/status",
                          "http://127.0.0.1:8080/api/p/health", "http://127.0.0.1:8484/settings", "http://127.0.0.1:7070/", "http://127.0.0.1:8585/", "http://127.0.0.1:4567/") {
             $code = Get-Url $u
             Write-Host "GET $u -> $code"

@@ -69,7 +69,7 @@ impl Env<'_> {
 
     /// idle minutes before an app that started on demand is stopped again (0: keep it running)
     pub fn idle(&self, key: &str, default_min: u64) -> Policy {
-        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", true) {
+        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", false) {
             return Policy::Always;
         }
         match self.cfg.num(key, default_min) {

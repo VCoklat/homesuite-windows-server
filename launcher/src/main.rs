@@ -2,7 +2,6 @@
 //! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
 //! whole front: it starts the apps (most only when first opened), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
-mod android;
 mod apps;
 mod backup;
 mod media;
@@ -46,7 +45,7 @@ fn parse_args() -> Result<Args, String> {
                 a.exit_after_healthy = true;
                 a.no_browser = true;
             }
-            "--update" | "--backup" | "--doctor" | "--hash-password" | "--android-check" => {
+            "--update" | "--backup" | "--doctor" | "--hash-password" => {
                 a.command = Some((s.clone(), None))
             }
             "--restore" | "--import-tubehaus" => {
@@ -63,8 +62,7 @@ fn parse_args() -> Result<Args, String> {
                      \x20 --update                 fetch the parts that changed in the newest release\n\
                      \x20 --import-tubehaus <dir>  take over the data of a TubeHaus Server folder\n\
                      \x20 --doctor                 the TubeHaus server's self-check\n\
-                     \x20 --hash-password          a hash for TUBEHAUS_PASSWORD_HASH (TUBEHAUS_AUTH=basic)\n\
-                     \x20 --android-check          what the Android page would download from Google (nothing is fetched)"
+                     \x20 --hash-password          a hash for TUBEHAUS_PASSWORD_HASH (TUBEHAUS_AUTH=basic)"
                 );
                 std::process::exit(0);
             }
@@ -139,7 +137,6 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
     let portal = cfg.port("PORTAL_PORT", 9400);
     match c {
         "--update" => update::run(root, cfg),
-        "--android-check" => android::check(cfg),
         "--hash-password" => {
             eprint!("Password: ");
             let mut pw = String::new();
@@ -480,22 +477,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         );
     } else {
         ports.insert("player".into(), 0.into());
-    }
-    // ---- Android: the emulator starts when its page connects and stops when unused
-    if let Some(a) = android::Android::new(&env) {
-        let s = Service::new(a.spec());
-        let _ = a.svc.set(s.clone());
-        services.push(s);
-        site!(
-            "android",
-            "Android",
-            any(lan, p("ANDROID_PORT", 9407)),
-            Some(tls_cfg.clone()),
-            sites::android(root.join("apps/android/web"), a),
-            "https"
-        );
-    } else {
-        ports.insert("android".into(), 0.into());
     }
     // ---- TubeHaus and its neighbours (plain http, on the ports they always had)
     let tube_port = site_port(&cfg);

@@ -26,7 +26,7 @@ $ports = @([int](Get-EnvValue "PORTAL_PORT" "9400"), [int](Get-EnvValue "CHAT_PO
            [int](Get-EnvValue "SEARCH_PORT" "9404"),
            [int](Get-EnvValue "PLAYER_PORT" "9406"), $tubePort, [int](Get-EnvValue "REDLIB_PORT" "8484"),
            [int](Get-EnvValue "RSS_PORT" "7070"), [int](Get-EnvValue "FILES_PORT" "8585"),
-           [int](Get-EnvValue "MANGA_PORT" "4567"), [int](Get-EnvValue "ANDROID_PORT" "9407"))
+           [int](Get-EnvValue "MANGA_PORT" "4567"))
 
 $action = New-ScheduledTaskAction -Execute $exe -Argument "--no-browser" -WorkingDirectory $dir
 $trigger = New-ScheduledTaskTrigger -AtStartup

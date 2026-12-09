@@ -45,7 +45,7 @@ pub struct Spec {
     pub start_timeout: Duration,
     pub policy: Policy,
     pub prepare: Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>,
-    /// asks the app to close by itself before it is killed (the Android emulator saves its state)
+    /// asks the app to close by itself before it is killed (none needs it now)
     pub stop: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
