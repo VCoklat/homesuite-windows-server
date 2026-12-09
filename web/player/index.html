@@ -53,12 +53,20 @@ aside h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color
 #drop { position:fixed; inset:0; background:rgba(143,104,240,.25); border:3px dashed var(--acc); display:none; align-items:center; justify-content:center; font-size:22px; z-index:9; }
 #prog { width:220px; accent-color:var(--acc); }
 @media (max-width: 720px) { aside { position:absolute; right:0; top:52px; bottom:0; width:85%; z-index:5; } #vol { width:60px; } .wide { display:none; } }
+#yt { display:none; flex-direction:column; align-items:center; gap:8px; width:min(520px, 100%); }
+body.online #yt { display:flex; }
+#yt form { display:flex; gap:6px; width:100%; }
+#yt input { flex:1; background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+a.btn { color:var(--fg); text-decoration:none; background:#c4302b; border-radius:8px; padding:6px 10px; }
+#ytbtn { display:none; }
+body.online #ytbtn { display:inline-block; }
 kbd { background:var(--line); border-radius:4px; padding:0 5px; font-size:12px; }
 </style>
 </head>
 <body>
 <header>
   <h1><img src="hs/player.svg" alt="">Pemutar</h1>
+  <a id="ytbtn" class="btn" href="#" title="YouTube lewat TubeHaus (saat online)">YouTube</a>
   <button id="open" title="Buka file video, audio atau subtitle (O)">Buka file</button>
   <button id="togglelist" title="Daftar putar (L)">Daftar</button>
   <input id="file" type="file" multiple hidden accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.mov,.ts,.m2ts,.mts,.vob,.3gp,.rm,.rmvb,.mpg,.mpeg,.wma,.ape,.ac3,.dts,.amr,.mka,.srt,.vtt,.ass,.ssa">
@@ -68,6 +76,10 @@ kbd { background:var(--line); border-radius:4px; padding:0 5px; font-size:12px; 
     <video id="v" playsinline preload="metadata"></video>
     <div id="audioart"><img src="hs/player.svg" alt=""><div id="arttitle"></div></div>
     <div id="empty">
+      <div id="yt"><b>YouTube</b>
+        <form id="ytform"><input id="ytq" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube"><button>Cari</button></form>
+        <div>atau putar file sendiri:</div>
+      </div>
       <b>Seret file video atau audio ke sini</b>
       <div>atau tekan <button id="open2">Buka file</button></div>
       <div style="max-width:520px">Format yang didukung browser diputar langsung di perangkat ini, juga tanpa internet.
@@ -516,6 +528,23 @@ addEventListener('beforeunload', saveSpot);
 document.addEventListener('visibilitychange', () => document.hidden && saveSpot());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
+
+// online: YouTube (TubeHaus) is offered here; offline this stays a plain player
+(function () {
+  let tube = "";
+  const check = () => fetch("hs-tube.json", { cache: "no-store" }).then(r => r.json()).then(t => {
+    tube = t.port ? `http://${location.hostname}:${t.port}` : "";
+    document.getElementById("ytbtn").href = tube + "/";
+    document.body.classList.toggle("online", !!(t.online && tube && navigator.onLine));
+  }).catch(() => document.body.classList.remove("online"));
+  document.getElementById("ytform").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = document.getElementById("ytq").value.trim();
+    location.href = tube + (q ? "/results?search_query=" + encodeURIComponent(q) : "/");
+  });
+  addEventListener("online", check); addEventListener("offline", check);
+  check();
+})();
 </script>
 </body>
 </html>

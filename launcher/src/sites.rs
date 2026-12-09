@@ -42,6 +42,44 @@ pub fn with_receive(inner: Handler) -> Handler {
     })
 }
 
+/// The player's link to YouTube: /hs-tube.json says TubeHaus' port and whether the internet is
+/// there (checked at most once a minute), so the player shows YouTube when online and is a plain
+/// player offline
+pub fn with_tube(inner: Handler, port: u16) -> Handler {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // last check (seconds since start) << 1 | online
+    let seen = Arc::new(AtomicU64::new(0));
+    let start = std::time::Instant::now();
+    Arc::new(move |req, ctx| {
+        if req.uri().path() != "/hs-tube.json" {
+            return inner(req, ctx);
+        }
+        let seen = seen.clone();
+        Box::pin(async move {
+            let now = start.elapsed().as_secs() + 61;
+            let last = seen.load(Ordering::Relaxed);
+            let online = if last != 0 && now - (last >> 1) < 60 {
+                last & 1 == 1
+            } else {
+                let ok = port != 0
+                    && matches!(
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(3),
+                            tokio::net::TcpStream::connect("www.youtube.com:443")
+                        )
+                        .await,
+                        Ok(Ok(_))
+                    );
+                seen.store(now << 1 | ok as u64, Ordering::Relaxed);
+                ok
+            };
+            let mut r = json(format!("{{\"port\":{port},\"online\":{online}}}"));
+            set(&mut r, "cache-control", "no-store");
+            r
+        })
+    })
+}
+
 fn accepts_html(req: &Req) -> bool {
     req.headers()
         .get(header::ACCEPT)

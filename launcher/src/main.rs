@@ -441,7 +441,8 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     } else {
         ports.insert("search".into(), 0.into());
     }
-    // ---- media player: files, plus ffmpeg for what browsers cannot play
+    let tube_port = site_port(&cfg);
+    // ---- media player: files, plus ffmpeg for what browsers cannot play; YouTube (TubeHaus) when online
     if cfg.on("PLAYER_ENABLE") && root.join("apps/player").is_dir() {
         let m = Arc::new(media::Media {
             ffmpeg: env.bin("ffmpeg"),
@@ -455,14 +456,13 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Pemutar",
             any(lan, p("PLAYER_PORT", 9406)),
             Some(tls_cfg.clone()),
-            sites::with_receive(sites::player(root.join("apps/player"), m)),
+            sites::with_tube(sites::with_receive(sites::player(root.join("apps/player"), m)), if cfg.on("TUBEHAUS_ENABLE") { tube_port } else { 0 }),
             "https"
         );
     } else {
         ports.insert("player".into(), 0.into());
     }
     // ---- TubeHaus and its neighbours (plain http, on the ports they always had)
-    let tube_port = site_port(&cfg);
     if let Some(spec) = apps::tubehaus(&env, tube_port) {
         let s = Service::new(spec);
         services.push(s.clone());
