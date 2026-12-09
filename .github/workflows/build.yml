@@ -299,7 +299,8 @@ jobs:
         run: |
           $env:CGO_ENABLED = "1"
           $env:GOTOOLCHAIN = "auto"
-          go generate ./web
+          # go generate runs ./x.sh, which Windows cannot start: the same steps through Git's bash
+          bash -c "cd web && sh ./export-go-data.sh && sh ./build-wasm.sh && npm install --no-audit --no-fund && npm run build"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks.exe ./cmd/gomuks
           if ($LASTEXITCODE -ne 0) { exit 1 }
