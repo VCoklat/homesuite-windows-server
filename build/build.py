@@ -41,9 +41,11 @@ def fetch(url):
             print(f"  retry ({e})", flush=True)
 
 
-def gh_release(repo, tag="latest"):
+def gh_release(repo, tag="latest", pre=False):
     if tag != "latest":
         return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/tags/{tag}"))
+    if not pre:
+        return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/latest"))
     # the newest release, pre-releases included (some projects only publish those)
     return next(r for r in json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=10")) if not r["draft"])
 
@@ -259,7 +261,7 @@ def part_tools(out, v, args, record):
         # Suwayomi-next: the server in Rust, sources (Tachiyomi extensions) in a small Java sandbox with
         # its own trimmed JRE (the "+jre" package); its desktop tray is left out (HomeSuite starts the server)
         repo, tag = v["SUWAYOMI"].split()
-        rel = gh_release(repo, tag)
+        rel = gh_release(repo, tag, pre=True)
         plat = "windows-x64" if win else "linux-x64"
         ext = ".zip" if win else ".tar.gz"
         assets = [a for a in rel["assets"] if a["name"].startswith("Suwayomi-") and a["name"].endswith(plat + "+jre" + ext)]
