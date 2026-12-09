@@ -14,6 +14,7 @@ PARTS = [
     ("launcher", [r"HomeSuite-Server(\.exe)?"]),
     ("portal", [r"apps/portal"]),
     ("chat", [r"apps/chat", r"bin/tuwunel(\.exe)?", r"bin/mautrix-[a-z]+(\.exe)?"]),
+    ("chat-web", [r"bin/gomuks(\.exe)?"]),
     ("office", [r"apps/office"]),
     ("pdf", [r"apps/pdf"]),
     ("player", [r"apps/player"]),
