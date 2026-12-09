@@ -269,23 +269,6 @@ fn import_tubehaus(from: &Path, root: &Path, data: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
-    if from.is_dir() {
-        std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)? {
-            let e = e?;
-            copy_all(&e.path(), &to.join(e.file_name()))?;
-        }
-        Ok(())
-    } else {
-        // a file at the top (TubeHaus' config.json) goes into a folder that may not exist yet
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(from, to).map(|_| ())
-    }
-}
-
 fn site_port(cfg: &Cfg) -> u16 {
     // TUBEHAUS_SITE as TubeHaus had it (":8080", "http://:8080"); a domain name is not served here
     let site = cfg.str("TUBEHAUS_SITE", ":8080");

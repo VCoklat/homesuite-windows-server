@@ -581,6 +581,37 @@ pub fn search(e: &Env) -> Option<Spec> {
             env.push((k.clone(), v.clone()));
         }
     }
+    // HomeSuite's plugin (always the bundled one) and the Google engines (once: then they are yours)
+    let seed = app.join("homesuite-seed");
+    if seed.is_dir() {
+        if let Ok(rd) = fs::read_dir(seed.join("engines")) {
+            for d in rd.flatten() {
+                let to = sdir.join("engines").join(d.file_name());
+                if !to.exists() {
+                    let _ = copy_all(&d.path(), &to);
+                }
+            }
+        }
+        let plugin = sdir.join("plugins").join("homesuite");
+        let _ = fs::remove_dir_all(&plugin);
+        let _ = copy_all(&seed.join("plugins").join("homesuite"), &plugin);
+        let tube = e.cfg.str("TUBEHAUS_SITE", ":8080");
+        let tube_port: u16 = tube
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.trim_matches('/').parse().ok())
+            .unwrap_or(8080);
+        let config = serde_json::json!({
+            "redirect": e.cfg.on("SEARCH_REDIRECT"),
+            "youtube": e.cfg.str("SEARCH_YOUTUBE_URL", ""),
+            "reddit": e.cfg.str("SEARCH_REDDIT_URL", ""),
+            "manga": e.cfg.str("SEARCH_MANGA_URL", ""),
+            "tubePort": tube_port,
+            "redditPort": e.cfg.port("REDLIB_PORT", 8484),
+            "mangaPort": e.cfg.port("MANGA_PORT", 4567),
+        });
+        let _ = fs::write(plugin.join("config.json"), config.to_string());
+    }
     say!(
         "launcher",
         "search: settings page /settings, password: {pw}"

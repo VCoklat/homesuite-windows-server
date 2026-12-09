@@ -115,6 +115,15 @@ N/P berikutnya/sebelumnya, [ ] kecepatan, C subtitle, 0–9 lompat ke 0–90%.
 
 CARI
 Mesin pencari degoog menggabungkan hasil dari beberapa mesin pencari tanpa pelacakan.
+Google sudah aktif sejak awal (mesin Google, Google Images, dan Google Videos sudah terpasang).
+Pintasan di kotak cari: !yt kata (cari di TubeHaus), !r kata (Reddit), !m judul (Manga); boleh di
+depan atau di belakang kata. Tautan YouTube dan Reddit di hasil pencarian langsung dibuka di TubeHaus
+dan Redlib. Matikan: SEARCH_REDIRECT=0; alamat tujuan sendiri: SEARCH_YOUTUBE_URL,
+SEARCH_REDDIT_URL, SEARCH_MANGA_URL di homesuite.env.
+Jadikan Cari mesin pencari bawaan browser: buka Cari sekali, lalu di Chrome/Edge: Settings > Search
+engine > Manage search engines, Cari muncul di daftar "Inactive shortcuts"/"Other" (klik Activate,
+lalu Make default). Di Firefox: klik kanan kolom alamat di halaman Cari > Add "Cari". Pintasan !yt,
+!r, !m juga jalan dari kolom alamat setelah itu.
 Halaman pengaturan: https://<IP-PC>:9404/settings  (kata sandinya ada di jendela hitam dan di
 data\search\settings-password.txt).
 

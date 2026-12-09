@@ -557,6 +557,18 @@ def part_search(out, v, args, record):
     m.update(short_name="Cari", id="/")
     json.dump(m, open(man, "w", encoding="utf-8"), indent=2)
     record["degoog"] = v["DEGOOG"]
+    # put into data\search by the launcher: HomeSuite's own plugin (!yt/!r/!m, links into TubeHaus and
+    # Redlib), and the Google engines so Google results show from the first search
+    seed = os.path.join(dest, "homesuite-seed")
+    copytree(os.path.join(REPO, "web", "search-plugin"), os.path.join(seed, "plugins", "homesuite"))
+    repo, ref = v["DEGOOG_EXT"].split()
+    ext = os.path.join(out, "..", "degoog-ext-src")
+    if not os.path.isdir(ext):
+        subprocess.check_call(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", f"https://github.com/{repo}", ext])
+        subprocess.check_call(["git", "-C", ext, "checkout", "--quiet", ref])
+    for e in ("google", "google-images", "google-videos"):
+        copytree(os.path.join(ext, "engines", e), os.path.join(seed, "engines", e), skip=lambda r: r.startswith("screenshots/"))
+    record["degoog-extensions"] = f"{repo} {ref[:12]} (google, google-images, google-videos)"
 
 
 def main():
