@@ -21,6 +21,27 @@ where
     Arc::new(move |req, ctx| Box::pin(f(req, ctx)))
 }
 
+/// The HomeSuite app (the start page over https) hands files to Office, PDF and the player through
+/// /hs-receive on their own address: a hidden frame that keeps them in that app's storage, then the
+/// app opens them.
+pub fn with_receive(inner: Handler) -> Handler {
+    Arc::new(move |req, ctx| {
+        if req.uri().path() == "/hs-receive" {
+            Box::pin(async {
+                let mut r = html(
+                    StatusCode::OK,
+                    include_str!("../../web/portal/receive.html"),
+                );
+                set(&mut r, "cache-control", "no-cache");
+                common(&mut r);
+                r
+            })
+        } else {
+            inner(req, ctx)
+        }
+    })
+}
+
 fn accepts_html(req: &Req) -> bool {
     req.headers()
         .get(header::ACCEPT)
@@ -515,40 +536,6 @@ fn basic_ok(given: Option<&str>, user: &str, hash: &str) -> bool {
             .unwrap_or_default()
     };
     bcrypt::verify(p, &hash).unwrap_or(false)
-}
-
-// ------------------------------------------------------------------------------------- vs code
-pub fn code(svc: Arc<Service>, token: String) -> Handler {
-    h(move |req, ctx| {
-        let svc = svc.clone();
-        let token = token.clone();
-        async move {
-            // the first visit carries the token (?tkn=); VS Code then keeps it in a cookie
-            let has_cookie = req.headers().get_all(header::COOKIE).iter().any(|c| {
-                c.to_str()
-                    .map(|s| s.contains("vscode-tkn="))
-                    .unwrap_or(false)
-            });
-            let has_tkn = req
-                .uri()
-                .query()
-                .map(|q| q.split('&').any(|kv| kv.starts_with("tkn=")))
-                .unwrap_or(false);
-            if !has_cookie && !has_tkn && accepts_html(&req) {
-                let mut r = html(
-                    StatusCode::UNAUTHORIZED,
-                    "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>VS Code</title>\
-                     <body style='font:16px system-ui;padding:40px;max-width:520px;margin:auto'><h2>VS Code</h2>\
-                     <p>Masukkan token VS Code (tertulis di jendela HomeSuite dan di <code>data\\code\\token.txt</code>).</p>\
-                     <form><input name=tkn style='width:100%;padding:8px;font-size:16px' autofocus><p><button>Buka</button></form>",
-                );
-                common(&mut r);
-                return r;
-            }
-            let _ = token;
-            proxy_to(&svc, req, &ctx, "https").await
-        }
-    })
 }
 
 // ------------------------------------------------------------------------------------- media player

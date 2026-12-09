@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HomeSuite</title>
+<script>
+// Loaded in a hidden frame by the HomeSuite app (the start page over https, same machine). It keeps
+// the files it is given in this app's own storage; the app then opens them.
+//   Office: IndexedDB "document-handoff" (the editor's own "open a local file" hand-off)
+//   PDF and the player: IndexedDB "hs-handoff"
+const sameMachine = (o) => { try { return new URL(o).hostname === location.hostname; } catch { return false; } };
+const put = (db, store, key, value) => new Promise((ok, fail) => {
+  const req = indexedDB.open(db, 1);
+  req.onupgradeneeded = () => req.result.createObjectStore(store);
+  req.onerror = () => fail(req.error);
+  req.onsuccess = () => {
+    const tx = req.result.transaction(store, 'readwrite');
+    tx.objectStore(store).put(value, key);
+    tx.oncomplete = () => { req.result.close(); ok(); };
+    tx.onerror = () => fail(tx.error);
+  };
+});
+const record = async (f) => ({ name: f.name, type: f.type, lastModified: f.lastModified, bytes: new Uint8Array(await f.arrayBuffer()) });
+addEventListener('message', async (e) => {
+  if (!sameMachine(e.origin) || !e.data || !Array.isArray(e.data.hsFiles)) return;
+  try {
+    const recs = await Promise.all(e.data.hsFiles.map(record));
+    if (e.data.app === 'office') await put('document-handoff', 'files', 'pending', recs[0]);
+    else await put('hs-handoff', 'files', 'pending', recs);
+    e.source.postMessage({ hsStored: true }, e.origin);
+  } catch (err) {
+    e.source.postMessage({ hsStored: false, error: String(err) }, e.origin);
+  }
+});
+parent.postMessage({ hsReady: true }, '*');
+</script>

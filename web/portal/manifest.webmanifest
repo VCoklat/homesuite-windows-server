@@ -1,0 +1,135 @@
+{
+ "name": "HomeSuite",
+ "short_name": "HomeSuite",
+ "id": "/",
+ "start_url": "/",
+ "scope": "/",
+ "display": "standalone",
+ "background_color": "#ffffff",
+ "theme_color": "#1f6feb",
+ "icons": [
+  {
+   "src": "/icons/home-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "/icons/home-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "/icons/home-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "file_handlers": [
+  {
+   "action": "/open.html",
+   "accept": {
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [
+     ".docx",
+     ".dotx"
+    ],
+    "application/msword": [
+     ".doc"
+    ],
+    "application/vnd.oasis.opendocument.text": [
+     ".odt"
+    ],
+    "application/rtf": [
+     ".rtf"
+    ],
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [
+     ".xlsx"
+    ],
+    "application/vnd.ms-excel": [
+     ".xls"
+    ],
+    "application/vnd.oasis.opendocument.spreadsheet": [
+     ".ods"
+    ],
+    "text/csv": [
+     ".csv"
+    ],
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": [
+     ".pptx"
+    ],
+    "application/vnd.ms-powerpoint": [
+     ".ppt"
+    ],
+    "application/vnd.oasis.opendocument.presentation": [
+     ".odp"
+    ],
+    "application/pdf": [
+     ".pdf"
+    ],
+    "video/*": [
+     ".mp4",
+     ".m4v",
+     ".mkv",
+     ".webm",
+     ".avi",
+     ".mov",
+     ".wmv",
+     ".flv",
+     ".ts",
+     ".3gp",
+     ".mpg",
+     ".mpeg"
+    ],
+    "audio/*": [
+     ".mp3",
+     ".m4a",
+     ".aac",
+     ".flac",
+     ".ogg",
+     ".opus",
+     ".wav",
+     ".wma"
+    ]
+   }
+  }
+ ],
+ "share_target": {
+  "action": "/share",
+  "method": "POST",
+  "enctype": "multipart/form-data",
+  "params": {
+   "title": "title",
+   "text": "text",
+   "url": "url",
+   "files": [
+    {
+     "name": "files",
+     "accept": [
+      "application/pdf",
+      "video/*",
+      "audio/*",
+      ".docx",
+      ".doc",
+      ".docm",
+      ".dotx",
+      ".odt",
+      ".rtf",
+      ".xlsx",
+      ".xls",
+      ".xlsm",
+      ".ods",
+      ".csv",
+      ".pptx",
+      ".ppt",
+      ".pptm",
+      ".odp",
+      ".pdf"
+     ]
+    }
+   ]
+  }
+ },
+ "launch_handler": {
+  "client_mode": "navigate-new"
+ }
+}

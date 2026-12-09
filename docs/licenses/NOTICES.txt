@@ -8,6 +8,10 @@ Chat web app   Cinny                 AGPL-3.0           https://github.com/cinny
                offline): patches/cinny/homesuite.patch
 Homeserver     Tuwunel               Apache-2.0         https://github.com/matrix-construct/tuwunel
 WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautrix/whatsapp
+Telegram       mautrix-telegram      AGPL-3.0           https://github.com/mautrix/telegram
+Messenger, IG  mautrix-meta, -instagram AGPL-3.0        https://github.com/mautrix/meta
+LinkedIn       mautrix-linkedin      AGPL-3.0           https://github.com/mautrix/linkedin
+X (Twitter)    mautrix-twitter       AGPL-3.0           https://github.com/mautrix/twitter
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); HomeSuite removes the visitor
                statistics script and the remote logo
@@ -22,7 +26,7 @@ Reddit         Redlib                AGPL-3.0           https://github.com/Nacht
 RSS            yarr                  MIT                https://github.com/nkanaev/yarr
                changed by HomeSuite ("Auto full text"): build/tubehaus/patch_yarr.py
 Files          FileBrowser Quantum   Apache-2.0         https://github.com/gtsteffaniak/filebrowser
-Manga          Suwayomi-Server       MPL-2.0            https://github.com/Suwayomi/Suwayomi-Server
+Manga          Suwayomi-next         MPL-2.0            https://github.com/576576/Suwayomi-next
                with an OpenJDK runtime (GPL-2.0 with the Classpath Exception)
 Python         CPython (embeddable)  PSF-2.0            https://www.python.org
 Downloader     yt-dlp                Unlicense          https://github.com/yt-dlp/yt-dlp
@@ -31,10 +35,6 @@ Downloader     yt-dlp                Unlicense          https://github.com/yt-dl
 Video          FFmpeg (BtbN build)   GPL-3.0            https://github.com/BtbN/FFmpeg-Builds
 Git            MinGit (Git for Win.) GPL-2.0            https://github.com/git-for-windows/git
 Launcher       HomeSuite-Server.exe  (this repository)  launcher/ in the HomeSuite repository
-
-VS Code is not part of the zip: the first time it is opened, HomeSuite downloads Microsoft's own
-VS Code command-line program from Microsoft, under Microsoft's license terms for it
-(https://code.visualstudio.com/license), which you accept by using it.
 
 WhatsApp is a trademark of WhatsApp LLC. HomeSuite is not affiliated with or endorsed by WhatsApp
 or Meta; the chat app only connects to your own WhatsApp account through linked devices.

@@ -1,4 +1,4 @@
-//! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, VS Code, a media player,
+//! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, a media player,
 //! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
 //! whole front: it starts the apps (most only when first opened), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
@@ -269,19 +269,6 @@ fn import_tubehaus(from: &Path, root: &Path, data: &Path) -> Result<(), String> 
     Ok(())
 }
 
-fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
-    if from.is_dir() {
-        std::fs::create_dir_all(to)?;
-        for e in std::fs::read_dir(from)? {
-            let e = e?;
-            copy_all(&e.path(), &to.join(e.file_name()))?;
-        }
-        Ok(())
-    } else {
-        std::fs::copy(from, to).map(|_| ())
-    }
-}
-
 fn site_port(cfg: &Cfg) -> u16 {
     // TUBEHAUS_SITE as TubeHaus had it (":8080", "http://:8080"); a domain name is not served here
     let site = cfg.str("TUBEHAUS_SITE", ":8080");
@@ -421,7 +408,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Office",
             any(lan, p("OFFICE_PORT", 9402)),
             Some(tls_cfg.clone()),
-            sites::office(root.join("apps/office")),
+            sites::with_receive(sites::office(root.join("apps/office"))),
             "https"
         );
     } else {
@@ -433,13 +420,13 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "PDF",
             any(lan, p("PDF_PORT", 9403)),
             Some(tls_cfg.clone()),
-            sites::pdf(root.join("apps/pdf")),
+            sites::with_receive(sites::pdf(root.join("apps/pdf"))),
             "https"
         );
     } else {
         ports.insert("pdf".into(), 0.into());
     }
-    // ---- search, VS Code: started when first opened
+    // ---- search: started when first opened
     if let Some(spec) = apps::search(&env) {
         let s = Service::new(spec);
         services.push(s.clone());
@@ -453,22 +440,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         );
     } else {
         ports.insert("search".into(), 0.into());
-    }
-    let mut code_token = None;
-    if let Some((spec, token)) = apps::code(&env) {
-        let s = Service::new(spec);
-        services.push(s.clone());
-        code_token = Some(token.clone());
-        site!(
-            "code",
-            "VS Code",
-            any(lan, p("CODE_PORT", 9405)),
-            Some(tls_cfg.clone()),
-            sites::code(s, token),
-            "https"
-        );
-    } else {
-        ports.insert("code".into(), 0.into());
     }
     // ---- media player: files, plus ffmpeg for what browsers cannot play
     if cfg.on("PLAYER_ENABLE") && root.join("apps/player").is_dir() {
@@ -484,7 +455,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Pemutar",
             any(lan, p("PLAYER_PORT", 9406)),
             Some(tls_cfg.clone()),
-            sites::player(root.join("apps/player"), m),
+            sites::with_receive(sites::player(root.join("apps/player"), m)),
             "https"
         );
     } else {
@@ -578,20 +549,31 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     // ---- backups
     let backup = Arc::new(backup::Backup::new(data.clone(), &cfg, &root));
     if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {
-        let at = cfg.str("BACKUP_TIME", "03:00");
-        let (h, m) = at
-            .split_once(':')
-            .and_then(|(h, m)| Some((h.trim().parse().ok()?, m.trim().parse().ok()?)))
-            .unwrap_or((3, 0));
-        backup.clone().schedule(services.clone(), (h, m));
-        say!(
-            "launcher",
-            "backup: every day at {h:02}:{m:02} to {}",
-            backup.dest.display()
-        );
+        match backup::Plan::parse(
+            &cfg.str("BACKUP_SCHEDULE", "daily"),
+            &cfg.str("BACKUP_TIME", "03:00"),
+        ) {
+            Some(plan) => {
+                say!(
+                    "launcher",
+                    "backup: {} to {}",
+                    plan.describe(),
+                    backup.dest.display()
+                );
+                backup.clone().schedule(services.clone(), plan);
+            }
+            None => say!(
+                "launcher",
+                "backup: only when asked (BACKUP_SCHEDULE={}): Backup.cmd or the start page",
+                cfg.str("BACKUP_SCHEDULE", "")
+            ),
+        }
     }
 
-    // ---- the start page (plain http, so a phone can fetch the certificate before trusting it)
+    // ---- the start page (plain http, so a phone can fetch the certificate before trusting it), and
+    // the same over https: the one HomeSuite app that opens files and links in the right app
+    let home_port = p("PORTAL_HTTPS_PORT", 9408);
+    ports.insert("home".into(), home_port.into());
     let portal = sites::portal(sites::Portal {
         dir: root.join("apps/portal"),
         ca: ca_path,
@@ -599,9 +581,16 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         backup: backup.clone(),
         services: services.clone(),
     });
-    if let Err(e) = web::listen(any(true, portal_port), None, portal).await {
+    if let Err(e) = web::listen(any(true, portal_port), None, portal.clone()).await {
         say!("launcher", "port {portal_port}: {e}");
         fatal = true;
+    }
+    match web::listen(any(true, home_port), Some(tls_cfg.clone()), portal).await {
+        Ok(()) => say!(
+            "launcher",
+            "HomeSuite app (opens files and links): https://{shown}:{home_port}"
+        ),
+        Err(e) => say!("launcher", "port {home_port} (HomeSuite app): {e}"),
     }
 
     // ---- wait for what always runs
@@ -634,17 +623,34 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     for l in &lines {
         say!("launcher", "{l}");
     }
-    if let Some(t) = &code_token {
+    if cfg.on_or("HOMESUITE_ON_DEMAND", false) {
         say!(
             "launcher",
-            "VS Code token: {t}  (or open https://{shown}:{}/?tkn={t})",
-            p("CODE_PORT", 9405)
+            "Apps other than chat start when first opened and stop again when unused."
         );
     }
-    say!(
-        "launcher",
-        "Apps other than chat start when first opened and stop again when unused."
-    );
+    // the laptop's Wi-Fi hotspot, also without internet (Hotspot.ps1 next to this program)
+    if cfg!(windows) && cfg.on_or("HOTSPOT_AUTO", false) {
+        let script = root.join("Hotspot.ps1");
+        std::thread::spawn(move || {
+            let ok = hidden_command("powershell")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&script)
+                .arg("-Quiet")
+                .output();
+            match ok {
+                Ok(o) => {
+                    for l in String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .filter(|l| !l.trim().is_empty())
+                    {
+                        say!("launcher", "{l}");
+                    }
+                }
+                Err(e) => say!("launcher", "Hotspot: {e}"),
+            }
+        });
+    }
     say!(
         "launcher",
         "Close this window (or press Ctrl+C) to stop everything."

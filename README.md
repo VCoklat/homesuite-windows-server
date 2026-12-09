@@ -5,17 +5,16 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | App | Port | Isi |
 |---|---|---|
 | Halaman awal | 9400 (http) | link ke semua app, status, sertifikat untuk HP, tombol backup |
-| **Chat** | 9401 | WhatsApp di server sendiri: [Cinny](https://github.com/cinnyapp/cinny) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp), banyak akun |
+| **Chat** | 9401 | WhatsApp di server sendiri: [Cinny](https://github.com/cinnyapp/cinny) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp), plus jembatan mautrix untuk [Telegram](https://github.com/mautrix/telegram), Messenger dan Instagram ([meta](https://github.com/mautrix/meta)), [LinkedIn](https://github.com/mautrix/linkedin), dan [X](https://github.com/mautrix/twitter), banyak akun |
 | **Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (ONLYOFFICE di browser), offline dengan font-nya |
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |
-| **VS Code** | 9405 | `code serve-web` resmi Microsoft (marketplace Microsoft: Copilot, Antigravity) + MinGit |
 | **Pemutar** | 9406 | pemutar video/musik PWA sendiri: offline untuk format browser, ffmpeg di PC untuk sisanya |
 | **TubeHaus** | 8080 (http) | [TubeHaus](https://github.com/biolend83/tubehaus), YouTube tanpa iklan |
 | **Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) |
 | **RSS** | 7070 (http) | [yarr](https://github.com/nkanaev/yarr) dengan "Auto full text" |
 | **File** | 8585 (http) | [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) |
-| **Manga** | 4567 (http) | [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server) |
+| **Manga** | 4567 (http) | [Suwayomi-next](https://github.com/576576/Suwayomi-next) (server Rust, sumber manga lewat sandbox Java kecil) |
 
 Repo ini menggabungkan HomeSuite dan TubeHaus Server for Windows. `HomeSuite-Server.exe` adalah
 launcher dan web server dalam Rust (`launcher/`): https dengan sertifikat lokal sendiri (memakai CA yang
@@ -58,10 +57,13 @@ belum disertakan.
 
 ## Build
 
+Versi Linux (`HomeSuite-Server-linux-x64.tar.gz`) dibangun otomatis sesudah Windows dan ditambahkan ke rilis yang sama.
+Di Linux, Python 3 + yt-dlp diambil dari sistem (`pip install yt-dlp`); ffmpeg sudah ikut.
+
 GitHub Actions (`.github/workflows/build.yml`) membangun semuanya: Cinny + patch dan newoffice di Linux,
 lalu di runner Windows launcher Rust, Tuwunel dan Redlib (Rust), mautrix-whatsapp dan yarr (Go),
 degoog (Bun). `build/build.py` merakit folder (ditambah unduhan rilis: Bun, PdfCraft, TubeHaus,
-Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi + jlink, MinGit), lalu semua app diuji jalan: https tiap
+Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-next, MinGit), lalu semua app diuji jalan: https tiap
 app, app yang menyala saat dibuka, daftar akun chat dan bot WhatsApp, konversi pemutar, backup saat
 berjalan dan restore, dan tidak ada proses tersisa setelah launcher dimatikan. `build/components.py`
 memecah folder menjadi komponen update. Angka baru di `RELEASE_VERSION` membuat Release berisi zip

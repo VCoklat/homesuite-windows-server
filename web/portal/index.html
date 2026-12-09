@@ -7,6 +7,7 @@
 <title>HomeSuite</title>
 <link rel="icon" href="/icons/home.svg">
 <link rel="apple-touch-icon" href="/icons/home-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root { color-scheme: light dark; --bg:#f0f2f5; --card:#fff; --text:#111b21; --muted:#54656f; --line:#e9edef; --accent:#008069; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0b141a; --card:#111b21; --text:#e9edef; --muted:#8696a0; --line:#222d34; --accent:#00a884; } }
@@ -54,13 +55,18 @@
     <a class="app" data-app="rss" data-svc="rss" data-http><img src="/icons/rss.svg" alt=""><div><b>RSS</b><span>Berita dan blog</span><i></i></div></a>
     <a class="app" data-app="files" data-svc="files" data-http><img src="/icons/files.svg" alt=""><div><b>File</b><span>File di PC dari HP</span><i></i></div></a>
     <a class="app" data-app="manga" data-svc="manga" data-http><img src="/icons/manga.svg" alt=""><div><b>Manga</b><span>Baca manga</span><i></i></div></a>
-    <a class="app" data-app="code" data-svc="code"><img src="/icons/code.svg" alt=""><div><b>VS Code</b><span>Edit kode dari browser</span><i></i></div></a>
   </div>
-  <p class="note">Aplikasi bertanda <b>siaga</b> tidak memakai memori sampai dibuka. Saat dibuka, aplikasi itu menyala dalam beberapa detik, lalu mati sendiri bila lama tidak dipakai. Chat (WhatsApp) selalu menyala.</p>
+  <p class="note">Semua aplikasi selalu menyala. Bila <code>HOMESUITE_ON_DEMAND=1</code> di homesuite.env, aplikasi bertanda <b>siaga</b> baru menyala saat dibuka dan mati sendiri bila lama tidak dipakai.</p>
+
+  <div class="card" id="hsapp">
+    <p style="margin-top:0"><b>Aplikasi HomeSuite</b>: satu aplikasi yang membuka semuanya. File Word, Excel, PowerPoint, PDF, video, dan musik terbuka di aplikasinya masing-masing, dan tautan YouTube atau Reddit yang dibagikan dari aplikasi lain terbuka di TubeHaus atau Reddit.</p>
+    <p><a class="btn" id="hsinstall" href="#">Buka untuk dipasang</a></p>
+    <p class="note">Di halaman itu pilih <b>Instal aplikasi</b> (ikon di kolom alamat, atau menu ⋮ di HP). Di PC Windows: klik kanan file &gt; Buka dengan &gt; HomeSuite. Di HP Android: Bagikan &gt; HomeSuite. Perlu sertifikat HomeSuite (di bawah) atau Tailscale.</p>
+  </div>
 
   <h2>Backup</h2>
   <div class="card" id="backup">
-    <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, VS Code, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu file zip. Saat backup, aplikasi berhenti sebentar lalu menyala lagi.</p>
+    <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu file zip. Saat backup, aplikasi berhenti sebentar lalu menyala lagi.</p>
     <p id="bstate" class="note">Memuat status…</p>
     <p><button class="btn" id="bnow" hidden>Backup sekarang</button></p>
     <p class="note" id="bhint">Mengembalikan backup: tutup HomeSuite, jalankan <code>Restore.cmd</code> di folder HomeSuite, lalu pilih file zip-nya. Data lama disimpan dulu di folder <code>data.before-restore-…</code>.</p>
@@ -98,9 +104,7 @@
     </details>
     <details>
       <summary>Tanpa sertifikat: lewat Tailscale</summary>
-      <p class="note">Kalau semua perangkat Anda ada di Tailscale, Tailscale bisa memberi alamat https dengan sertifikat asli, jadi tidak perlu memasang sertifikat di atas. Jalankan sekali di PowerShell PC server, untuk tiap aplikasi:<br>
-      <code>tailscale serve --bg --https=9401 https+insecure://localhost:9401</code><br>
-      (ulangi dengan 9402, 9403, 9404), lalu buka <code>https://&lt;nama-pc&gt;.&lt;tailnet&gt;.ts.net:9401</code>.</p>
+      <p class="note">Kalau semua perangkat Anda ada di Tailscale, Tailscale bisa memberi alamat https dengan sertifikat asli, jadi tidak perlu memasang sertifikat di atas. Sekali saja: di <a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noopener">admin Tailscale &gt; DNS</a> nyalakan MagicDNS dan HTTPS Certificates. Lalu di PC server klik dua kali <code>Tailscale-HTTPS.cmd</code> (di folder HomeSuite). Setelah itu buka <code>https://&lt;nama-pc&gt;.&lt;tailnet&gt;.ts.net:9401</code> untuk Chat, <code>:9402</code> untuk Office, dan seterusnya; nomor port-nya sama dengan di sini, dan aplikasi http (TubeHaus, Reddit, ...) juga jadi https.</p>
     </details>
   </div>
 
@@ -111,6 +115,7 @@
       <li>Ketuk ikon chat baru, isi <code>@whatsappbot:home.lan</code> (ganti <code>home.lan</code> bila Anda mengubah <code>CHAT_SERVER_NAME</code>), lalu kirim <code>login qr</code>.</li>
       <li>Di HP: WhatsApp &gt; <b>Perangkat tertaut &gt; Tautkan perangkat</b>, lalu pindai QR-nya. Chat Anda muncul dalam beberapa menit.</li>
     </ol>
+    <p class="note">Aplikasi lain caranya sama, kirim pesan ke bot-nya: <code>@telegrambot</code> (<code>login qr</code>, perlu <code>CHAT_TELEGRAM_API_ID</code> dan <code>CHAT_TELEGRAM_API_HASH</code> dari my.telegram.org di homesuite.env), <code>@facebookbot</code> untuk Messenger (<code>login messenger-lite-android</code>), <code>@instagrambot</code> (<code>login android</code>), <code>@linkedinbot</code> dan <code>@twitterbot</code> untuk X (<code>login password</code>). Semuanya di <code>:home.lan</code>. Petunjuk lengkap ada di BACA-SAYA.txt.</p>
     <p class="note">Sematkan, arsipkan, atau bisukan chat lewat klik kanan (tekan lama di HP) pada chat. Kotak cari di atas daftar mencari nama chat, kontak, dan isi pesan.</p>
   </div>
 </main>
@@ -122,6 +127,9 @@
       if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
       a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + '/';
     });
+    const hs = document.getElementById('hsinstall');
+    if (location.protocol === 'https:') hs.closest('.card').querySelector('p.note').insertAdjacentHTML('afterbegin', 'Anda sudah di aplikasinya. ');
+    if (p.home) hs.href = 'https://' + location.hostname + ':' + p.home + '/'; else hs.closest('.card').hidden = true;
   }).catch(() => {});
 
   function when(t) { return t || ''; }
@@ -149,6 +157,7 @@
     status();
   };
   status();
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 </script>
 </body>
 </html>

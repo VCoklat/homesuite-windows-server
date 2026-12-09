@@ -78,6 +78,12 @@ pub fn local_hm() -> (u32, u32) {
     )
 }
 
+/// days since 1970-01-01 as "YYYY-MM-DD"
+pub fn date_of(days: i64) -> String {
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719468;
     let era = z.div_euclid(146097);
@@ -141,14 +147,15 @@ impl Cfg {
             "PDF_",
             "SEARCH_",
             "DEGOOG_",
-            "CODE_",
             "BACKUP_",
+            "HOTSPOT_",
             "TUBEHAUS_",
             "HT_",
             "REDLIB_",
             "RSS_",
             "FILES_",
             "MANGA_",
+            "PLAYER_",
         ];
         for (k, v) in std::env::vars() {
             if map.contains_key(&k) || PREFIXES.iter().any(|p| k.starts_with(p)) {
@@ -345,5 +352,23 @@ pub fn background_thread() {
     #[cfg(unix)]
     unsafe {
         libc::nice(10);
+    }
+}
+
+/// copies a file or a whole folder (made as needed)
+pub fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            copy_all(&e.path(), &to.join(e.file_name()))?;
+        }
+        Ok(())
+    } else {
+        // a file at the top (TubeHaus' config.json) goes into a folder that may not exist yet
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(from, to).map(|_| ())
     }
 }

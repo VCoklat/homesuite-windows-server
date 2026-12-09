@@ -22,7 +22,7 @@ impl Env<'_> {
 
     /// PATH with bin\ first, and a home, AppData and temp folder of the app's own inside data\home,
     /// so nothing an app writes lands in C:\Users (portable: the whole folder moves as one)
-    fn base_env(&self, app: &str) -> Vec<(String, String)> {
+    pub fn base_env(&self, app: &str) -> Vec<(String, String)> {
         let path = std::env::var("PATH").unwrap_or_default();
         let sep = if cfg!(windows) { ";" } else { ":" };
         let home = self.data.join("home").join(app);
@@ -35,9 +35,20 @@ impl Env<'_> {
             let _ = fs::create_dir_all(&p);
             p.to_string_lossy().to_string()
         };
+        // the bundled MinGit too: the search engine's "Add a repository" (git clone)
+        let git = self.root.join("bin/git");
+        let git_dirs = if git.is_dir() {
+            format!(
+                "{}{sep}{}{sep}",
+                git.join("cmd").display(),
+                git.join("usr/bin").display()
+            )
+        } else {
+            String::new()
+        };
         let mut v = vec![(
             "PATH".into(),
-            format!("{}{sep}{path}", self.root.join("bin").display()),
+            format!("{}{sep}{git_dirs}{path}", self.root.join("bin").display()),
         )];
         for (k, rel) in [
             ("USERPROFILE", ""),
@@ -58,7 +69,7 @@ impl Env<'_> {
 
     /// idle minutes before an app that started on demand is stopped again (0: keep it running)
     pub fn idle(&self, key: &str, default_min: u64) -> Policy {
-        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", true) {
+        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", false) {
             return Policy::Always;
         }
         match self.cfg.num(key, default_min) {
@@ -86,11 +97,10 @@ pub struct Chat {
     pub server_name: String,
 }
 
-/// WhatsApp over Matrix: Tuwunel (homeserver) + mautrix-whatsapp (bridge), always running
+/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Telegram, ...), always running
 pub fn chat(e: &Env) -> Option<Chat> {
     let cfg = e.cfg;
     let hs_exe = e.bin("tuwunel");
-    let wa_exe = e.bin("mautrix-whatsapp");
     if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() || !e.root.join("apps/chat").is_dir() {
         return None;
     }
@@ -108,7 +118,6 @@ pub fn chat(e: &Env) -> Option<Chat> {
     let cdir = mkdir(&e.data.join("chat"));
     let hsdir = mkdir(&cdir.join("homeserver"));
     let asdir = mkdir(&cdir.join("appservices"));
-    let wadir = mkdir(&cdir.join("whatsapp"));
 
     let name_file = cdir.join("server_name.txt");
     let server_name = match fs::read_to_string(&name_file) {
@@ -147,77 +156,51 @@ pub fn chat(e: &Env) -> Option<Chat> {
         .unwrap_or_else(|| secret_file(&cdir.join("registration-token.txt"), 18));
     let registration = cfg.on("CHAT_REGISTRATION");
 
-    // the bridge: its config is made once (the bridge fills in every default), then it is yours
-    let mut have_bridge = wa_exe.exists();
-    let wa_cfg = wadir.join("config.yaml");
-    let wa_reg = asdir.join("whatsapp.yaml");
-    if have_bridge && !wa_cfg.exists() {
-        let backfill = cfg.num("CHAT_BACKFILL", 50);
-        let sn = yaml_str(&server_name);
-        let _ = fs::write(
-            &wa_cfg,
-            format!(
-                "homeserver:\n    address: http://127.0.0.1:{hport}\n    domain: {sn}\nappservice:\n    address: http://127.0.0.1:{bport}\n    hostname: 127.0.0.1\n    port: {bport}\n\
-                 database:\n    type: sqlite3-fk-wal\n    uri: file:whatsapp.db?_txlock=immediate\nbridge:\n    permissions:\n        {sn}: user\n\
-                 # rooms stay unencrypted on your own server: the web app only shows them, and search works\n\
-                 encryption:\n    allow: false\nbackfill:\n    enabled: {}\n    max_initial_messages: {backfill}\n    max_catchup_messages: 500\n\
-                 logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n",
-                backfill > 0
-            ),
-        );
-    }
-    if have_bridge {
-        // every person on this server links their own WhatsApp; nobody manages another's (user, not admin)
-        if let Ok(t) = fs::read_to_string(&wa_cfg) {
-            let from = format!(
-                "    permissions:\n        {}: admin\n",
-                yaml_str(&server_name)
+    // the bridges: WhatsApp, and the others when their program is there
+    let backfill = cfg.num("CHAT_BACKFILL", 50);
+    let mut bridges: Vec<Spec> = vec![];
+    let mut bots: Vec<String> = vec![];
+    for b in BRIDGES {
+        let exe = e.bin(b.exe);
+        if !exe.exists() || !cfg.on(&format!("CHAT_{}_ENABLE", b.key)) {
+            continue;
+        }
+        let port = if b.key == "WHATSAPP" {
+            bport
+        } else {
+            cfg.port(&format!("CHAT_{}_PORT", b.key), b.port)
+        };
+        if b.key != "WHATSAPP" && port_busy(port) {
+            say!(
+                "launcher",
+                "port {port} is already in use: {} skipped; set CHAT_{}_PORT in homesuite.env",
+                b.label,
+                b.key
             );
-            if t.contains(&from) {
-                let _ = fs::write(
-                    &wa_cfg,
-                    t.replace(
-                        &from,
-                        &format!(
-                            "    permissions:\n        {}: user\n",
-                            yaml_str(&server_name)
-                        ),
-                    ),
-                );
+            continue;
+        }
+        let network = match (b.network)(cfg) {
+            Ok(n) => n,
+            Err(why) => {
+                say!("launcher", "{} skipped: {why}", b.label);
+                continue;
             }
-        }
-    }
-    if have_bridge && !wa_reg.exists() {
-        let ok = hidden_command(&wa_exe)
-            .args([
-                OsString::from("-g"),
-                "-c".into(),
-                wa_cfg.clone().into(),
-                "-r".into(),
-                wa_reg.clone().into(),
-            ])
-            .current_dir(&wadir)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok || !wa_reg.exists() {
-            say!(
-                "launcher",
-                "mautrix-whatsapp could not make its registration: WhatsApp skipped"
-            );
-            have_bridge = false;
-        }
-    }
-    // double puppeting: WhatsApp chats join your account by themselves, and what you send from the
-    // phone shows as yours
-    if have_bridge {
-        if let Err(err) = double_puppet(&asdir, &wa_cfg, &server_name) {
-            say!(
-                "launcher",
-                "double puppeting not set up ({err}); accept the WhatsApp chats as invites instead"
-            );
+        };
+        let dir = mkdir(&cdir.join(b.dir));
+        if let Some(spec) = bridge(
+            b,
+            &exe,
+            &dir,
+            &asdir,
+            &network,
+            &server_name,
+            hport,
+            port,
+            backfill,
+            e,
+        ) {
+            bridges.push(spec);
+            bots.push(format!("@{}:{server_name} ({})", b.bot, b.login));
         }
     }
 
@@ -258,28 +241,9 @@ pub fn chat(e: &Env) -> Option<Chat> {
         start_timeout: Duration::from_secs(120),
         policy: Policy::Always,
         prepare: None,
+        stop: None,
     }];
-    if have_bridge {
-        specs.push(Spec {
-            name: "whatsapp".into(),
-            label: "WhatsApp bridge".into(),
-            program: wa_exe,
-            args: vec![
-                "-c".into(),
-                wa_cfg.into(),
-                "-r".into(),
-                wa_reg.into(),
-                "--no-update".into(),
-            ],
-            env,
-            cwd: wadir,
-            port: bport,
-            health: None,
-            start_timeout: Duration::from_secs(120),
-            policy: Policy::Always,
-            prepare: None,
-        });
-    }
+    specs.extend(bridges);
     say!(
         "launcher",
         "chat: sign up as @<name>:{server_name}; {}",
@@ -289,13 +253,278 @@ pub fn chat(e: &Env) -> Option<Chat> {
             "sign-up is off (CHAT_REGISTRATION=0)".into()
         }
     );
-    if have_bridge {
-        say!("launcher", "chat: then message @whatsappbot:{server_name} with \"login qr\" and scan it in WhatsApp > Linked devices");
+    for b in &bots {
+        say!("launcher", "chat: message {b}");
     }
     Some(Chat {
         specs,
         hs_port: hport,
         server_name,
+    })
+}
+
+/// A mautrix bridge (all built on mautrix-go's bridgev2, so their settings files look alike)
+pub struct Bridge {
+    /// for homesuite.env: CHAT_<key>_ENABLE, CHAT_<key>_PORT
+    key: &'static str,
+    label: &'static str,
+    exe: &'static str,
+    /// its folder in data\chat, and its database's name
+    dir: &'static str,
+    port: u16,
+    bot: &'static str,
+    /// what to send the bot (for the console)
+    login: &'static str,
+    /// its own "network:" settings, kept up to date at each start
+    network: NetworkFn,
+}
+
+type NetworkFn = fn(&Cfg) -> Result<Vec<(String, String)>, String>;
+
+fn no_network(_: &Cfg) -> Result<Vec<(String, String)>, String> {
+    Ok(vec![])
+}
+
+/// Telegram lets only registered apps in: the app id and hash come from my.telegram.org
+fn telegram_network(cfg: &Cfg) -> Result<Vec<(String, String)>, String> {
+    let id = cfg
+        .get("CHAT_TELEGRAM_API_ID")
+        .map(|s| s.trim().to_string());
+    let hash = cfg
+        .get("CHAT_TELEGRAM_API_HASH")
+        .map(|s| s.trim().to_string());
+    match (id, hash) {
+        (Some(id), Some(hash)) if id.chars().all(|c| c.is_ascii_digit()) => Ok(vec![
+            ("api_id".into(), id),
+            ("api_hash".into(), yaml_str(&hash)),
+        ]),
+        _ => Err("set CHAT_TELEGRAM_API_ID and CHAT_TELEGRAM_API_HASH in homesuite.env (from https://my.telegram.org)".into()),
+    }
+}
+
+pub const BRIDGES: &[Bridge] = &[
+    Bridge {
+        key: "WHATSAPP",
+        label: "WhatsApp bridge",
+        exe: "mautrix-whatsapp",
+        dir: "whatsapp",
+        port: 9412,
+        bot: "whatsappbot",
+        login: "login qr, then scan it in WhatsApp > Linked devices",
+        network: no_network,
+    },
+    Bridge {
+        key: "TELEGRAM",
+        label: "Telegram bridge",
+        exe: "mautrix-telegram",
+        dir: "telegram",
+        port: 9415,
+        bot: "telegrambot",
+        login: "login qr, then scan it in Telegram > Settings > Devices",
+        network: telegram_network,
+    },
+    Bridge {
+        key: "MESSENGER",
+        label: "Facebook Messenger bridge",
+        exe: "mautrix-meta",
+        dir: "messenger",
+        port: 9416,
+        bot: "facebookbot",
+        login: "login messenger-lite-android, with your email and password",
+        network: no_network,
+    },
+    Bridge {
+        key: "INSTAGRAM",
+        label: "Instagram bridge",
+        exe: "mautrix-instagram",
+        dir: "instagram",
+        port: 9417,
+        bot: "instagrambot",
+        login: "login android, with your username and password",
+        network: no_network,
+    },
+    Bridge {
+        key: "LINKEDIN",
+        label: "LinkedIn bridge",
+        exe: "mautrix-linkedin",
+        dir: "linkedin",
+        port: 9418,
+        bot: "linkedinbot",
+        login: "login password",
+        network: no_network,
+    },
+    Bridge {
+        key: "TWITTER",
+        label: "X (Twitter) bridge",
+        exe: "mautrix-twitter",
+        dir: "twitter",
+        port: 9419,
+        bot: "twitterbot",
+        login: "login password",
+        network: no_network,
+    },
+];
+
+/// Copies as_token and hs_token from a bridge's registration into its settings (under appservice:)
+/// when the settings do not have them yet
+fn sync_tokens(conf: &Path, reg: &Path) {
+    let (Ok(c), Ok(r)) = (fs::read_to_string(conf), fs::read_to_string(reg)) else {
+        return;
+    };
+    let tok = |k: &str| {
+        r.lines()
+            .find_map(|l| l.strip_prefix(k))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(at), Some(ht)) = (tok("as_token:"), tok("hs_token:")) else {
+        return;
+    };
+    if c.contains(&at) {
+        return;
+    }
+    let mut lines: Vec<String> = c
+        .lines()
+        .filter(|l| !(l.starts_with("    as_token:") || l.starts_with("    hs_token:")))
+        .map(String::from)
+        .collect();
+    let Some(i) = lines.iter().position(|l| l.trim_end() == "appservice:") else {
+        return;
+    };
+    lines.insert(i + 1, format!("    hs_token: {ht}"));
+    lines.insert(i + 1, format!("    as_token: {at}"));
+    let _ = fs::write(conf, lines.join("\n") + "\n");
+}
+
+/// One bridge's settings (made once; the bridge fills in every default), its registration with
+/// the chat server, and how it runs
+#[allow(clippy::too_many_arguments)]
+fn bridge(
+    b: &Bridge,
+    exe: &Path,
+    dir: &Path,
+    asdir: &Path,
+    network: &[(String, String)],
+    server_name: &str,
+    hport: u16,
+    port: u16,
+    backfill: u64,
+    e: &Env,
+) -> Option<Spec> {
+    let conf = dir.join("config.yaml");
+    let reg = asdir.join(format!("{}.yaml", b.dir));
+    let sn = yaml_str(server_name);
+    if !conf.exists() {
+        let mut net = String::new();
+        if !network.is_empty() {
+            net.push_str("network:\n");
+            for (k, v) in network {
+                net.push_str(&format!("    {k}: {v}\n"));
+            }
+        }
+        let _ = fs::write(
+            &conf,
+            format!(
+                "{net}homeserver:\n    address: http://127.0.0.1:{hport}\n    domain: {sn}\nappservice:\n    address: http://127.0.0.1:{port}\n    hostname: 127.0.0.1\n    port: {port}\n\
+                 database:\n    type: sqlite3-fk-wal\n    uri: file:{}.db?_txlock=immediate\nbridge:\n    permissions:\n        {sn}: user\n\
+                 # rooms stay unencrypted on your own server: the web app only shows them, and search works\n\
+                 encryption:\n    allow: false\nbackfill:\n    enabled: {}\n    max_initial_messages: {backfill}\n    max_catchup_messages: 500\n\
+                 logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n",
+                b.dir,
+                backfill > 0
+            ),
+        );
+    }
+    if let Ok(t) = fs::read_to_string(&conf) {
+        let mut text = t.clone();
+        // every person on this server links their own account; nobody manages another's (user, not admin)
+        text = text.replace(
+            &format!("    permissions:\n        {sn}: admin\n"),
+            &format!("    permissions:\n        {sn}: user\n"),
+        );
+        // the "network:" values HomeSuite owns (Telegram's app id) follow homesuite.env
+        if !network.is_empty() {
+            let mut lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
+            if let Some(start) = lines.iter().position(|l| l.trim_end() == "network:") {
+                let end = (start + 1..lines.len())
+                    .find(|&n| {
+                        let l = &lines[n];
+                        !l.is_empty() && !l.starts_with(' ') && !l.starts_with('#')
+                    })
+                    .unwrap_or(lines.len());
+                for (k, v) in network {
+                    let key = format!("    {k}:");
+                    if let Some(l) = lines[start + 1..end]
+                        .iter_mut()
+                        .find(|l| l.starts_with(&key))
+                    {
+                        *l = format!("    {k}: {v}");
+                    }
+                }
+                text = lines.join("\n");
+            }
+        }
+        if text != t {
+            let _ = fs::write(&conf, text);
+        }
+    }
+    if !reg.exists() {
+        let ok = hidden_command(exe)
+            .args([
+                OsString::from("-g"),
+                "-c".into(),
+                conf.clone().into(),
+                "-r".into(),
+                reg.clone().into(),
+            ])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok || !reg.exists() {
+            say!(
+                "launcher",
+                "{} could not make its registration: skipped",
+                b.exe
+            );
+            return None;
+        }
+    }
+    // the bridge reads its tokens from its own settings: some versions write only the registration
+    // with -g, so the settings get the registration's tokens when they lack them
+    sync_tokens(&conf, &reg);
+    // double puppeting: chats join your account by themselves, and what you send from the phone
+    // shows as yours
+    if let Err(err) = double_puppet(asdir, &conf, server_name) {
+        say!(
+            "launcher",
+            "{}: double puppeting not set up ({err}); accept its chats as invites instead",
+            b.label
+        );
+    }
+    let mut env = e.base_env("chat");
+    env.push(("RUST_LOG_STYLE".into(), "never".into()));
+    Some(Spec {
+        name: b.dir.into(),
+        label: b.label.into(),
+        program: exe.to_path_buf(),
+        args: vec![
+            "-c".into(),
+            conf.into(),
+            "-r".into(),
+            reg.into(),
+            "--no-update".into(),
+        ],
+        env,
+        cwd: dir.to_path_buf(),
+        port,
+        health: None,
+        start_timeout: Duration::from_secs(120),
+        policy: Policy::Always,
+        prepare: None,
+        stop: None,
     })
 }
 
@@ -386,6 +615,37 @@ pub fn search(e: &Env) -> Option<Spec> {
             env.push((k.clone(), v.clone()));
         }
     }
+    // HomeSuite's plugin (always the bundled one) and the Google engines (once: then they are yours)
+    let seed = app.join("homesuite-seed");
+    if seed.is_dir() {
+        if let Ok(rd) = fs::read_dir(seed.join("engines")) {
+            for d in rd.flatten() {
+                let to = sdir.join("engines").join(d.file_name());
+                if !to.exists() {
+                    let _ = copy_all(&d.path(), &to);
+                }
+            }
+        }
+        let plugin = sdir.join("plugins").join("homesuite");
+        let _ = fs::remove_dir_all(&plugin);
+        let _ = copy_all(&seed.join("plugins").join("homesuite"), &plugin);
+        let tube = e.cfg.str("TUBEHAUS_SITE", ":8080");
+        let tube_port: u16 = tube
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.trim_matches('/').parse().ok())
+            .unwrap_or(8080);
+        let config = serde_json::json!({
+            "redirect": e.cfg.on("SEARCH_REDIRECT"),
+            "youtube": e.cfg.str("SEARCH_YOUTUBE_URL", ""),
+            "reddit": e.cfg.str("SEARCH_REDDIT_URL", ""),
+            "manga": e.cfg.str("SEARCH_MANGA_URL", ""),
+            "tubePort": tube_port,
+            "redditPort": e.cfg.port("REDLIB_PORT", 8484),
+            "mangaPort": e.cfg.port("MANGA_PORT", 4567),
+        });
+        let _ = fs::write(plugin.join("config.json"), config.to_string());
+    }
     say!(
         "launcher",
         "search: settings page /settings, password: {pw}"
@@ -402,6 +662,7 @@ pub fn search(e: &Env) -> Option<Spec> {
         start_timeout: Duration::from_secs(90),
         policy: e.idle("SEARCH_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -536,6 +797,7 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
         // saved videos download inside the server: once started it keeps running unless set
         policy: e.idle("TUBEHAUS_IDLE_MIN", 0),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -588,6 +850,7 @@ pub fn redlib(e: &Env) -> Option<Spec> {
         start_timeout: Duration::from_secs(60),
         policy: e.idle("REDLIB_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -634,6 +897,7 @@ pub fn rss(e: &Env, reddit_port: u16) -> Option<Spec> {
         start_timeout: Duration::from_secs(60),
         policy: e.idle("RSS_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
 }
 
@@ -701,6 +965,7 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
             start_timeout: Duration::from_secs(120),
             policy: e.idle("FILES_IDLE_MIN", 30),
             prepare: None,
+            stop: None,
         },
         user,
         password,
@@ -708,212 +973,66 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
 }
 
 pub fn manga(e: &Env) -> Option<Spec> {
+    // Suwayomi-next: the server in Rust; manga sources (Tachiyomi extensions) run in its Java sandbox
     let sw = e.root.join("suwayomi");
-    let jar = sw.join("bin/Suwayomi-Server.jar");
+    let server = sw.join("bin").join(format!("suwayomi-server{EXE}"));
     let java = sw.join("jre/bin").join(format!("java{EXE}"));
-    if !e.cfg.on("MANGA_ENABLE") || !jar.exists() || !java.exists() {
+    if !e.cfg.on("MANGA_ENABLE") || !server.exists() {
         return None;
     }
     let port = e.cfg.port("MANGA_INTERNAL_PORT", 9424);
     let dir = mkdir(&e.data.join("manga"));
-    mkdir(&dir.join("tmp"));
-    let prop = |k: &str, v: &str| format!("-Dsuwayomi.tachidesk.config.server.{k}={v}");
-    // the simple collector takes memory only as needed and hands it back when idle; out of memory
-    // ends Java at once so it is restarted instead of staying up but broken
-    let mut args = vec![
-        format!("-Xmx{}", e.cfg.str("MANGA_MAX_MEMORY", "1536m")),
-        "-Xss1m".into(),
-        "-XX:+UseSerialGC".into(),
-        "-XX:MinHeapFreeRatio=10".into(),
-        "-XX:MaxHeapFreeRatio=30".into(),
-        "-XX:+ExitOnOutOfMemoryError".into(),
-        "-XX:TieredStopAtLevel=1".into(),
-        "-XX:+UseCompressedOops".into(),
-        "-Xshare:auto".into(),
-        "--enable-native-access=ALL-UNNAMED".into(),
-        "-Dfile.encoding=UTF-8".into(),
-        prop("ip", "127.0.0.1"),
-        prop("port", &port.to_string()),
-        prop("rootDir", &dir.to_string_lossy()),
-        prop("systemTrayEnabled", "false"),
-        prop("initialOpenInBrowserEnabled", "false"),
-        // the built-in Chromium (KCEF) is a ~200 MB download that runs inside Java: off unless asked
-        prop(
-            "kcefEnabled",
-            if e.cfg.get("MANGA_WEBVIEW") == Some("1") {
-                "true"
-            } else {
-                "false"
-            },
+    let path = |p: PathBuf| p.to_string_lossy().to_string();
+    let mut env = e.base_env("manga");
+    env.extend([
+        ("SUWAYOMI_IP".into(), "127.0.0.1".into()),
+        ("SUWAYOMI_PORT".into(), port.to_string()),
+        // the library (downloads, local manga, backups) and the server's own state (database, cache,
+        // extensions, settings)
+        (
+            "SUWAYOMI_DATA_DIR".into(),
+            path(mkdir(&dir.join("library"))),
         ),
-        prop("webUIChannel", "BUNDLED"),
-        prop("webUIUpdateCheckInterval", "0"),
-        prop("maxSourcesInParallel", &e.cfg.str("MANGA_PARALLEL", "3")),
-        format!("-Djava.io.tmpdir={}", dir.join("tmp").display()),
-        format!(
-            "-Duser.home={}",
-            e.data.join("home").join("manga").display()
+        (
+            "SUWAYOMI_APPDATA_DIR".into(),
+            path(mkdir(&dir.join("appdata"))),
         ),
-        "-Djava.util.prefs.userRoot=.".into(),
-    ];
+        (
+            "SUWAYOMI_SANDBOX_JAR".into(),
+            path(sw.join("bin/ext-runtime.jar")),
+        ),
+        ("SUWAYOMI_JAVA".into(), path(java)),
+        (
+            "SUWAYOMI_SANDBOX_PORT".into(),
+            e.cfg.port("MANGA_SANDBOX_PORT", 9425).to_string(),
+        ),
+        (
+            "JAVA_TOOL_OPTIONS".into(),
+            format!(
+                "-Xmx{} -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError",
+                e.cfg.str("MANGA_MAX_MEMORY", "768m")
+            ),
+        ),
+    ]);
     if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
-        args.extend([
-            prop("authMode", "basic_auth"),
-            prop("authUsername", u),
-            prop("authPassword", p),
+        env.extend([
+            ("SUWAYOMI_AUTH_MODE".into(), "BASIC_AUTH".into()),
+            ("SUWAYOMI_AUTH_USERNAME".into(), u.into()),
+            ("SUWAYOMI_AUTH_PASSWORD".into(), p.into()),
         ]);
     }
-    args.extend(["-jar".into(), jar.to_string_lossy().to_string()]);
     Some(Spec {
         name: "manga".into(),
         label: "Manga".into(),
-        program: java,
-        args: args.into_iter().map(OsString::from).collect(),
-        env: e.base_env("manga"),
+        program: server,
+        args: vec![],
+        env,
         cwd: dir,
         port,
         health: Some("/".into()),
-        start_timeout: Duration::from_secs(240),
+        start_timeout: Duration::from_secs(120),
         policy: e.idle("MANGA_IDLE_MIN", 30),
         prepare: None,
+        stop: None,
     })
-}
-
-// ------------------------------------------------------------------------------------------- vs code
-/// Microsoft's own VS Code server in the browser (its marketplace: Copilot, Antigravity, ...). Its
-/// license does not allow passing it on, so the CLI is fetched from Microsoft on first use, and the
-/// CLI fetches the server.
-pub fn code(e: &Env) -> Option<(Spec, String)> {
-    if !e.cfg.on("CODE_ENABLE") {
-        return None;
-    }
-    let port = e.cfg.port("CODE_INTERNAL_PORT", 9425);
-    let dir = mkdir(&e.data.join("code"));
-    let token = e
-        .cfg
-        .get("CODE_TOKEN")
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| secret_file(&dir.join("token.txt"), 18));
-    let token_file = dir.join("connection-token");
-    let _ = fs::write(&token_file, &token);
-    let cli = e.root.join("bin").join(format!("code{EXE}"));
-    let cli_dl = dir.join("cli").join(format!("code{EXE}"));
-    let program = if cli.exists() { cli } else { cli_dl.clone() };
-    let mut env = e.base_env("code");
-    let git = e.root.join("bin/git");
-    if git.is_dir() {
-        let p = env[0].1.clone();
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        env[0].1 = format!(
-            "{}{sep}{}{sep}{p}",
-            git.join("cmd").display(),
-            git.join("usr/bin").display()
-        );
-    }
-    env.push((
-        "VSCODE_CLI_DATA_DIR".into(),
-        dir.join("cli-data").to_string_lossy().into(),
-    ));
-    let args = vec![
-        "serve-web".into(),
-        "--host".into(),
-        "127.0.0.1".into(),
-        "--port".into(),
-        port.to_string(),
-        "--connection-token-file".into(),
-        token_file.to_string_lossy().to_string(),
-        "--accept-server-license-terms".into(),
-        // settings (vscode\data) and extensions (vscode\extensions) live here and go into backups;
-        // the downloaded VS Code server itself is kept in cli-data (VSCODE_CLI_DATA_DIR) and is not backed up
-        "--server-data-dir".into(),
-        dir.join("vscode").to_string_lossy().to_string(),
-    ];
-    let prepare: Box<dyn Fn() -> Result<(), String> + Send + Sync> = Box::new(move || {
-        if program_ready(&cli_dl) {
-            return Ok(());
-        }
-        download_code_cli(&cli_dl)
-    });
-    let program_for_spec = program.clone();
-    Some((
-        Spec {
-            name: "code".into(),
-            label: "VS Code".into(),
-            program: program_for_spec,
-            args: args.into_iter().map(OsString::from).collect(),
-            env,
-            cwd: dir,
-            port,
-            health: None,
-            start_timeout: Duration::from_secs(900),
-            policy: e.idle("CODE_IDLE_MIN", 60),
-            prepare: if program == e.root.join("bin").join(format!("code{EXE}")) {
-                None
-            } else {
-                Some(prepare)
-            },
-        },
-        token,
-    ))
-}
-
-fn program_ready(p: &Path) -> bool {
-    fs::metadata(p)
-        .map(|m| m.len() > 1_000_000)
-        .unwrap_or(false)
-}
-
-fn download_code_cli(dest: &Path) -> Result<(), String> {
-    let (url, zip) = if cfg!(windows) {
-        (
-            "https://update.code.visualstudio.com/latest/cli-win32-x64/stable",
-            true,
-        )
-    } else {
-        (
-            "https://update.code.visualstudio.com/latest/cli-alpine-x64/stable",
-            false,
-        )
-    };
-    say!(
-        "launcher",
-        "VS Code: fetching Microsoft's VS Code CLI (first use)"
-    );
-    let resp = ureq::get(url)
-        .timeout(Duration::from_secs(600))
-        .call()
-        .map_err(|e| e.to_string())?;
-    let mut buf = vec![];
-    std::io::Read::read_to_end(&mut resp.into_reader(), &mut buf).map_err(|e| e.to_string())?;
-    fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
-    if zip {
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(buf)).map_err(|e| e.to_string())?;
-        let mut f = z.by_name("code.exe").map_err(|e| e.to_string())?;
-        let mut out = fs::File::create(dest).map_err(|e| e.to_string())?;
-        std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
-    } else {
-        let mut gz = flate2::read::GzDecoder::new(std::io::Cursor::new(buf));
-        let mut tar = vec![];
-        std::io::Read::read_to_end(&mut gz, &mut tar).map_err(|e| e.to_string())?;
-        // a one-file tar: the 512-byte header, then the file
-        let size = usize::from_str_radix(
-            std::str::from_utf8(&tar[124..135])
-                .unwrap_or("0")
-                .trim_matches(char::from(0))
-                .trim(),
-            8,
-        )
-        .unwrap_or(0);
-        fs::write(dest, &tar[512..512 + size]).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o755));
-        }
-    }
-    say!(
-        "launcher",
-        "VS Code: CLI ready; the server itself is fetched by it now (about 100 MB, once)"
-    );
-    Ok(())
 }

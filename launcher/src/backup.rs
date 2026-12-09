@@ -1,4 +1,4 @@
-//! Backups: the data folder (chats, manga library, VS Code settings and extensions, TubeHaus, RSS,
+//! Backups: the data folder (chats, manga library, TubeHaus, RSS,
 //! files settings, certificates, ...) as one zip, daily at a set time and on request; and restore.
 //! The apps are stopped while their files are copied, so no database is caught half-written.
 use std::fs::{self, File};
@@ -28,8 +28,8 @@ struct State {
     last_day: Option<String>,
 }
 
-/// left out: what is made again or fetched again by itself (caches, temp files, logs, VS Code's
-/// server program, the video cache)
+/// left out: what is made again or fetched again by itself (caches, temp files, logs, the video cache, and
+/// the VS Code server program that versions before 0.4 fetched)
 pub fn excluded(rel: &str) -> bool {
     let rel = rel.replace('\\', "/");
     let first2: Vec<&str> = rel.splitn(4, '/').collect();
@@ -40,9 +40,11 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "home" && matches!(three, "Temp" | ".cache"))
         || (top == "tubehaus" && matches!(two, "dl" | "sabr" | "deno" | "tmp"))
         || (top == "files" && two == "cache")
-        || (top == "manga" && matches!(two, "tmp" | "cache" | "logs"))
+        || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
         || (top == "code" && matches!(two, "cli" | "cli-data"))
+        // the Android emulator of a 0.4 test build: gigabytes
+        || top == "android"
         || (top == "caddy" && matches!(two, "locks" | "certificates" | "acme"))
 }
 
@@ -127,23 +129,210 @@ impl Backup {
         }
     }
 
-    /// once a day at BACKUP_TIME (default 03:00, local time)
-    pub fn schedule(self: Arc<Self>, services: Vec<Arc<Service>>, at: (u32, u32)) {
+    /// at BACKUP_TIME (local time) on the days BACKUP_SCHEDULE names; a backup missed while the PC
+    /// was off is made up the next time HomeSuite runs that day or later
+    pub fn schedule(self: Arc<Self>, services: Vec<Arc<Service>>, plan: Plan) {
+        // the newest backup on disk tells when the last one was made, also across restarts
+        let last = newest_backup_day(&self.dest);
         tokio::spawn(async move {
+            let mut last_day = last;
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                let now = timestamp();
-                let day = now[..10].to_string();
+                let today = local_day();
                 let (h, m) = local_hm();
-                let due = (h, m) >= at && (h, m) < (at.0, at.1 + 10);
-                let done_today =
-                    self.state.lock().unwrap().last_day.as_deref() == Some(day.as_str());
-                if due && !done_today {
-                    self.state.lock().unwrap().last_day = Some(day);
+                if (h, m) < plan.at || last_day == Some(today) {
+                    continue;
+                }
+                if plan.due(today, last_day) {
+                    last_day = Some(today);
+                    self.state.lock().unwrap().last_day = Some(today.to_string());
                     self.start(services.clone());
                 }
             }
         });
+    }
+}
+
+/// when automatic backups run (BACKUP_SCHEDULE and BACKUP_TIME)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub at: (u32, u32),
+    pub rule: Rule,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Rule {
+    /// every n days (1 = daily, 7 = weekly)
+    Every(i64),
+    /// on these weekdays (0 = Sunday)
+    Weekdays(Vec<i64>),
+    /// on these days of the month
+    MonthDays(Vec<u32>),
+}
+
+impl Plan {
+    /// "daily" / "harian", "weekly" / "mingguan", "monthly" / "bulanan", "every 3 days" / "3 hari",
+    /// "mon,thu" / "senin,kamis", "1,15" (days of the month); None for "off" / "manual" or nonsense
+    pub fn parse(schedule: &str, time: &str) -> Option<Plan> {
+        let at = time
+            .split_once(':')
+            .and_then(|(h, m)| Some((h.trim().parse().ok()?, m.trim().parse().ok()?)))
+            .filter(|&(h, m): &(u32, u32)| h < 24 && m < 60)
+            .unwrap_or((3, 0));
+        let s = schedule.trim().to_lowercase();
+        let rule = match s.as_str() {
+            "" | "daily" | "harian" | "setiap hari" | "tiap hari" => Rule::Every(1),
+            "weekly" | "mingguan" | "seminggu sekali" => Rule::Every(7),
+            "monthly" | "bulanan" | "sebulan sekali" => Rule::MonthDays(vec![1]),
+            "off" | "manual" | "mati" | "0" | "no" | "tidak" => return None,
+            _ => {
+                let nums: Vec<i64> = s
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                let words: Vec<&str> = s
+                    .split(|c: char| !c.is_alphabetic())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let days: Vec<i64> = words.iter().filter_map(|w| weekday(w)).collect();
+                if !days.is_empty() {
+                    Rule::Weekdays(days)
+                } else if nums.len() == 1
+                    && words.iter().any(|w| {
+                        matches!(*w, "day" | "days" | "hari" | "every" | "setiap" | "tiap")
+                    })
+                {
+                    Rule::Every(nums[0].clamp(1, 365))
+                } else if !nums.is_empty() && nums.iter().all(|&n| (1..=31).contains(&n)) {
+                    Rule::MonthDays(nums.iter().map(|&n| n as u32).collect())
+                } else {
+                    return None;
+                }
+            }
+        };
+        Some(Plan { at, rule })
+    }
+
+    /// should a backup run on `today` (days since 1970), the last one having been on `last`?
+    pub fn due(&self, today: i64, last: Option<i64>) -> bool {
+        match &self.rule {
+            Rule::Every(n) => last.map(|l| today - l >= *n).unwrap_or(true),
+            Rule::Weekdays(d) => d.contains(&(today + 4).rem_euclid(7)),
+            Rule::MonthDays(d) => d.contains(&day_of_month(today)),
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        let t = format!("{:02}:{:02}", self.at.0, self.at.1);
+        match &self.rule {
+            Rule::Every(1) => format!("every day at {t}"),
+            Rule::Every(7) => format!("once a week at {t}"),
+            Rule::Every(n) => format!("every {n} days at {t}"),
+            Rule::Weekdays(d) => {
+                const N: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+                let names: Vec<&str> = d.iter().map(|&i| N[i as usize]).collect();
+                format!("on {} at {t}", names.join(", "))
+            }
+            Rule::MonthDays(d) => {
+                let n: Vec<String> = d.iter().map(|x| x.to_string()).collect();
+                format!("on day {} of the month at {t}", n.join(", "))
+            }
+        }
+    }
+}
+
+fn weekday(w: &str) -> Option<i64> {
+    let w = w.to_lowercase();
+    Some(match w.as_str() {
+        "sun" | "sunday" | "min" | "minggu" | "ahad" => 0,
+        "mon" | "monday" | "sen" | "senin" => 1,
+        "tue" | "tuesday" | "sel" | "selasa" => 2,
+        "wed" | "wednesday" | "rab" | "rabu" => 3,
+        "thu" | "thursday" | "kam" | "kamis" => 4,
+        "fri" | "friday" | "jum" | "jumat" => 5,
+        "sat" | "saturday" | "sab" | "sabtu" => 6,
+        _ => return None,
+    })
+}
+
+/// today, local time, as days since 1970-01-01
+fn local_day() -> i64 {
+    let t = timestamp();
+    day_number(&t[..10])
+}
+
+/// "2026-12-05" (or "20261205") as days since 1970-01-01
+fn day_number(date: &str) -> i64 {
+    let d: String = date.chars().filter(|c| c.is_ascii_digit()).collect();
+    if d.len() < 8 {
+        return 0;
+    }
+    let (y, m, dd): (i64, i64, i64) = (
+        d[0..4].parse().unwrap_or(1970),
+        d[4..6].parse().unwrap_or(1),
+        d[6..8].parse().unwrap_or(1),
+    );
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + dd - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn day_of_month(days: i64) -> u32 {
+    let s = crate::util::date_of(days);
+    s[8..10].parse().unwrap_or(1)
+}
+
+fn newest_backup_day(dest: &Path) -> Option<i64> {
+    fs::read_dir(dest)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let d = n.strip_prefix("HomeSuite-backup-")?.get(..8)?.to_string();
+            n.ends_with(".zip").then(|| day_number(&d))
+        })
+        .max()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn days() {
+        assert_eq!(day_number("1970-01-01"), 0);
+        assert_eq!(day_number("2026-12-05"), 20792);
+        assert_eq!(crate::util::date_of(20792), "2026-12-05");
+        // 2026-12-05 is a Saturday
+        assert_eq!((20792 + 4i64).rem_euclid(7), 6);
+        assert_eq!(day_of_month(20792), 5);
+    }
+
+    #[test]
+    fn plans() {
+        let p = |s: &str| Plan::parse(s, "03:00").map(|p| p.rule);
+        assert_eq!(p("daily"), Some(Rule::Every(1)));
+        assert_eq!(p(""), Some(Rule::Every(1)));
+        assert_eq!(p("mingguan"), Some(Rule::Every(7)));
+        assert_eq!(p("every 3 days"), Some(Rule::Every(3)));
+        assert_eq!(p("3 hari"), Some(Rule::Every(3)));
+        assert_eq!(p("senin,kamis"), Some(Rule::Weekdays(vec![1, 4])));
+        assert_eq!(p("Mon Thu"), Some(Rule::Weekdays(vec![1, 4])));
+        assert_eq!(p("1,15"), Some(Rule::MonthDays(vec![1, 15])));
+        assert_eq!(p("bulanan"), Some(Rule::MonthDays(vec![1])));
+        assert_eq!(p("off"), None);
+        let plan = Plan::parse("every 3 days", "03:00").unwrap();
+        assert!(plan.due(100, None));
+        assert!(!plan.due(102, Some(100)));
+        assert!(plan.due(103, Some(100)));
+        let w = Plan::parse("sabtu", "03:00").unwrap();
+        assert!(w.due(20792, None));
+        assert!(!w.due(20793, None));
+        assert_eq!(Plan::parse("daily", "21:30").unwrap().at, (21, 30));
     }
 }
 
@@ -315,7 +504,7 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
                 "could not move the current data folder aside (is HomeSuite still running?): {e}"
             ));
         }
-        // what a backup leaves out (logs, VS Code's server program) is carried over
+        // what a backup leaves out (logs, the old VS Code server program) is carried over
         for rel in ["logs", "code/cli", "code/cli-data"] {
             let (from, to) = (keep.join(rel), staging.join(rel));
             if from.exists() && !to.exists() {

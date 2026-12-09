@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (Cinny, newoffice, degoog,
-Tuwunel, mautrix-whatsapp, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
-web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi, MinGit).
+Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
+web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-next, MinGit).
 
     python build/build.py --cinny-dist src-cinny/dist --office-dist src-office/dist \
         --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
-        --launcher-exe launcher/target/release/HomeSuite-Server.exe --jdk "$JAVA_HOME"
+        --launcher-exe launcher/target/release/HomeSuite-Server.exe
 
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
 --platform linux fetches Linux binaries, for a local test run.
@@ -41,9 +41,13 @@ def fetch(url):
             print(f"  retry ({e})", flush=True)
 
 
-def gh_release(repo, tag="latest"):
-    path = "latest" if tag == "latest" else f"tags/{tag}"
-    return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/{path}"))
+def gh_release(repo, tag="latest", pre=False):
+    if tag != "latest":
+        return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/tags/{tag}"))
+    if not pre:
+        return json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/latest"))
+    # the newest release, pre-releases included (some projects only publish those)
+    return next(r for r in json.loads(fetch(f"https://api.github.com/repos/{repo}/releases?per_page=10")) if not r["draft"])
 
 
 def chmod_x(p):
@@ -130,6 +134,14 @@ def part_bin(out, v, args, record):
             shutil.copyfile(flag, os.path.join(bindir, name + exe))
             chmod_x(os.path.join(bindir, name + exe))
             record[name] = v[key] + (" + auto full text" if name == "yarr" else "")
+    # the other chat bridges: mautrix-<name>.exe, each with its version from UPSTREAM.env
+    keys = {"telegram": "TELEGRAM", "meta": "META", "instagram": "META", "linkedin": "LINKEDIN", "twitter": "TWITTER"}
+    for f in args.bridge_exe or []:
+        name = os.path.splitext(os.path.basename(f))[0]
+        key = keys[name.removeprefix("mautrix-")]
+        shutil.copyfile(f, os.path.join(bindir, name + exe))
+        chmod_x(os.path.join(bindir, name + exe))
+        record[name] = v[key].split()[-1]
     if args.launcher_exe:
         shutil.copyfile(args.launcher_exe, os.path.join(out, "HomeSuite-Server" + exe))
         chmod_x(os.path.join(out, "HomeSuite-Server" + exe))
@@ -186,10 +198,18 @@ def part_python(out, v, args, record):
 def part_ffmpeg(out, record, args):
     """ffmpeg: TubeHaus' HD saves, FileBrowser's previews and the player's conversions. The "shared" build keeps
     the codecs in DLLs that ffmpeg.exe and ffprobe.exe share (150 MB less than two static exes)."""
-    if args.platform != "windows":
-        print("  ffmpeg: Windows only (a Linux test uses the system ffmpeg)", flush=True)
-        return
     bindir = os.path.join(out, "bin")
+    if args.platform != "windows":
+        import tarfile
+        blob = fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz")
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:xz") as t:
+            for m in t.getmembers():
+                if m.isfile() and m.name.split("/")[-2:-1] == ["bin"] and os.path.basename(m.name) in ("ffmpeg", "ffprobe"):
+                    with t.extractfile(m) as src, open(os.path.join(bindir, os.path.basename(m.name)), "wb") as o:
+                        shutil.copyfileobj(src, o)
+                    chmod_x(os.path.join(bindir, os.path.basename(m.name)))
+        record["ffmpeg"] = "BtbN master-latest linux64-gpl"
+        return
     with zipfile.ZipFile(io.BytesIO(fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"))) as z:
         got = set()
         for m in z.infolist():
@@ -205,12 +225,11 @@ def part_ffmpeg(out, record, args):
 
 
 def part_tools(out, v, args, record):
-    """yarr (when the workflow did not build it), FileBrowser, Suwayomi, MinGit, whisper.cpp (optional)."""
-    if args.platform != "windows":
-        print("  tools: Windows only", flush=True)
-        return
+    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-next, MinGit, whisper.cpp (optional)."""
     bindir = os.path.join(out, "bin")
-    if not args.yarr_exe:
+    win = args.platform == "windows"
+    exe = ".exe" if win else ""
+    if not args.yarr_exe and win:
         repo, tag = v["YARR"].split()
         with zipfile.ZipFile(io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/yarr_windows_amd64.zip"))) as z:
             names = [m for m in z.namelist() if os.path.basename(m) in ("yarr", "yarr.exe")]
@@ -219,33 +238,68 @@ def part_tools(out, v, args, record):
         record["yarr"] = tag
 
     repo, tag = v["FILEBROWSER"].split()
-    with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
-        f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+    if win:
+        with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
+            f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+    else:
+        # the asset is a plain binary or a .tar.gz, by release: take what this one has
+        a = next((a for a in gh_release(repo, tag)["assets"] if "linux-amd64" in a["name"] and not a["name"].endswith((".sha256", ".txt"))), None)
+        if not a:
+            sys.exit(f"FileBrowser {tag}: no linux-amd64 asset")
+        blob = fetch(a["browser_download_url"])
+        if a["name"].endswith(".tar.gz"):
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                m = next(m for m in t.getmembers() if os.path.basename(m.name) == "filebrowser")
+                blob = t.extractfile(m).read()
+        with open(os.path.join(bindir, "filebrowser"), "wb") as o:
+            o.write(blob)
+        chmod_x(os.path.join(bindir, "filebrowser"))
     record["filebrowser"] = tag
 
     if not args.no_manga:
+        # Suwayomi-next: the server in Rust, sources (Tachiyomi extensions) in a small Java sandbox with
+        # its own trimmed JRE (the "+jre" package); its desktop tray is left out (HomeSuite starts the server)
         repo, tag = v["SUWAYOMI"].split()
-        blob = fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-windows-x64.zip")
+        rel = gh_release(repo, tag, pre=True)
+        plat = "windows-x64" if win else "linux-x64"
+        ext = ".zip" if win else ".tar.gz"
+        assets = [a for a in rel["assets"] if a["name"].startswith("Suwayomi-") and a["name"].endswith(plat + "+jre" + ext)]
+        if not assets:
+            sys.exit(f"Suwayomi-next {rel['tag_name']}: no {plat}+jre{ext} package")
+        blob = fetch(assets[0]["browser_download_url"])
         swdir = os.path.join(out, "suwayomi")
-        with zipfile.ZipFile(io.BytesIO(blob)) as z:
-            for m in z.infolist():
-                parts = m.filename.split("/", 1)
-                if len(parts) < 2 or m.is_dir():
-                    continue
-                rel = parts[1]
-                if not (rel.startswith("jre/") or rel == "bin/Suwayomi-Server.jar"):
-                    continue
-                d = os.path.join(swdir, *safe_rel(rel).split("/"))
-                os.makedirs(os.path.dirname(d), exist_ok=True)
-                with z.open(m) as src, open(d, "wb") as o:
-                    shutil.copyfileobj(src, o)
-        if not os.path.exists(os.path.join(swdir, "bin", "Suwayomi-Server.jar")) or not os.path.exists(os.path.join(swdir, "jre", "bin", "java.exe")):
-            sys.exit("Suwayomi zip: no bin/Suwayomi-Server.jar or jre/bin/java.exe")
-        record["suwayomi"] = tag
-        if args.jdk:
-            jlink_manga(swdir, args.jdk, record)
+        keep = lambda r: r.startswith(("bin/", "webui/", "jre/"))
+        if win:
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                for m in z.infolist():
+                    parts = m.filename.replace("\\", "/").split("/", 1)
+                    if len(parts) < 2 or m.is_dir() or not keep(parts[1]):
+                        continue
+                    d = os.path.join(swdir, *safe_rel(parts[1]).split("/"))
+                    os.makedirs(os.path.dirname(d), exist_ok=True)
+                    with z.open(m) as src, open(d, "wb") as o:
+                        shutil.copyfileobj(src, o)
+        else:
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
+                for m in t.getmembers():
+                    parts = m.name.split("/", 1)
+                    if len(parts) < 2 or not m.isfile() or not keep(parts[1]):
+                        continue
+                    d = os.path.join(swdir, *safe_rel(parts[1]).split("/"))
+                    os.makedirs(os.path.dirname(d), exist_ok=True)
+                    with t.extractfile(m) as src, open(d, "wb") as o:
+                        shutil.copyfileobj(src, o)
+                    os.chmod(d, m.mode | 0o200)
+        server = os.path.join(swdir, "bin", "suwayomi-server" + exe)
+        for need in (server, os.path.join(swdir, "bin", "ext-runtime.jar"), os.path.join(swdir, "jre", "bin", "java" + exe),
+                     os.path.join(swdir, "webui", "index.html")):
+            if not os.path.exists(need):
+                sys.exit(f"Suwayomi-next package: {need} is missing")
+        record["suwayomi-next"] = rel["tag_name"]
 
-    if v.get("MINGIT"):
+    if v.get("MINGIT") and win:
         repo, tag = v["MINGIT"].split()
         rel = gh_release(repo, tag)
         asset = next((a for a in rel["assets"] if re.match(r"^MinGit-[0-9.]+(\.windows\.\d+)?-64-bit\.zip$", a["name"])), None)
@@ -262,7 +316,7 @@ def part_tools(out, v, args, record):
                     shutil.copyfileobj(src, o)
         record["git"] = rel["tag_name"] + " (MinGit)"
 
-    if args.with_whisper:
+    if args.with_whisper and win:
         rel = gh_release("ggml-org/whisper.cpp")
         blob = fetch(f"https://github.com/ggml-org/whisper.cpp/releases/download/{rel['tag_name']}/whisper-bin-x64.zip")
         wdir = os.path.join(bindir, "whisper")
@@ -281,33 +335,6 @@ def part_tools(out, v, args, record):
         record["whisper.cpp"] = rel["tag_name"]
 
 
-# What Suwayomi's own Java has, less the developer tools (debugger, compiler, attach, RMI)
-MANGA_MODULES = ("java.base,java.datatransfer,java.xml,java.prefs,java.desktop,java.instrument,java.logging,java.management,"
-                 "java.security.sasl,java.naming,java.net.http,java.scripting,java.security.jgss,java.transaction.xa,java.sql,"
-                 "java.sql.rowset,java.xml.crypto,jdk.crypto.ec,jdk.management,jdk.net,jdk.unsupported,jdk.unsupported.desktop,"
-                 "jdk.zipfs,jdk.localedata,jdk.charsets")
-
-
-def jlink_manga(swdir, jdk, record):
-    """A smaller Java for the manga server: only the modules it uses, no debug symbols, compressed."""
-    jre = os.path.join(swdir, "jre")
-    want = open(os.path.join(jre, "release"), encoding="utf-8").read()
-    have = subprocess.check_output([os.path.join(jdk, "bin", "java"), "-version"], stderr=subprocess.STDOUT, text=True)
-    major = lambda t: (re.search(r'(?:JAVA_VERSION="|version ")(\d+)', t) or [None, "?"])[1]
-    if major(want) != major(have):
-        print(f"  manga: JDK {major(have)} differs from Suwayomi's Java {major(want)}; its own Java is kept", flush=True)
-        return
-    before = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(jre) for f in fs)
-    new = os.path.join(swdir, "jre-new")
-    subprocess.check_call([os.path.join(jdk, "bin", "jlink"), "--add-modules", MANGA_MODULES, "--strip-debug", "--no-header-files",
-                           "--no-man-pages", "--compress", "zip-6", "--include-locales", "en,id", "--output", new])
-    after = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(new) for f in fs)
-    shutil.rmtree(jre)
-    os.rename(new, jre)
-    record["manga java"] = f"jlink {major(have)} ({before >> 20} MB -> {after >> 20} MB)"
-    print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
-
-
 def part_player(out):
     dest = os.path.join(out, "apps", "player")
     copytree(os.path.join(REPO, "web", "player"), dest)
@@ -317,10 +344,11 @@ def part_player(out):
     open(sw, "w", encoding="utf-8").write(open(sw, encoding="utf-8").read().replace("'__VERSION__'", json.dumps(ver)))
 
 
+
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "code", "tube", "reddit", "rss", "files", "manga")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "tube", "reddit", "rss", "files", "manga")
 
 
 def part_chat(out, v, args, record):
@@ -551,6 +579,18 @@ def part_search(out, v, args, record):
     m.update(short_name="Cari", id="/")
     json.dump(m, open(man, "w", encoding="utf-8"), indent=2)
     record["degoog"] = v["DEGOOG"]
+    # put into data\search by the launcher: HomeSuite's own plugin (!yt/!r/!m, links into TubeHaus and
+    # Redlib), and the Google engines so Google results show from the first search
+    seed = os.path.join(dest, "homesuite-seed")
+    copytree(os.path.join(REPO, "web", "search-plugin"), os.path.join(seed, "plugins", "homesuite"))
+    repo, ref = v["DEGOOG_EXT"].split()
+    ext = os.path.join(out, "..", "degoog-ext-src")
+    if not os.path.isdir(ext):
+        subprocess.check_call(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", f"https://github.com/{repo}", ext])
+        subprocess.check_call(["git", "-C", ext, "checkout", "--quiet", ref])
+    for e in ("google", "google-images", "google-videos"):
+        copytree(os.path.join(ext, "engines", e), os.path.join(seed, "engines", e), skip=lambda r: r.startswith("screenshots/"))
+    record["degoog-extensions"] = f"{repo} {ref[:12]} (google, google-images, google-videos)"
 
 
 def main():
@@ -562,10 +602,10 @@ def main():
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
+    ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-telegram.exe, ...); repeatable")
     ap.add_argument("--redlib-exe")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")
-    ap.add_argument("--jdk", help="a JDK of the same major version as Suwayomi's Java, to trim it with jlink")
     ap.add_argument("--ytdlp-spec", default="yt-dlp[default]", help="pip requirement for yt-dlp")
     ap.add_argument("--no-pdf", action="store_true")
     ap.add_argument("--no-tubehaus", action="store_true")
