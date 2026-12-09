@@ -129,7 +129,8 @@ def part_bin(out, v, args, record):
     record["bun"] = bv
 
     for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
-                            (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR")):
+                            (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR"),
+                            (args.gomuks_exe, "gomuks", "GOMUKS")):
         if flag:
             shutil.copyfile(flag, os.path.join(bindir, name + exe))
             chmod_x(os.path.join(bindir, name + exe))
@@ -604,6 +605,7 @@ def main():
     ap.add_argument("--whatsapp-exe")
     ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-telegram.exe, ...); repeatable")
     ap.add_argument("--redlib-exe")
+    ap.add_argument("--gomuks-exe", help="gomuks (the chat's web client, built by the workflow)")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")
     ap.add_argument("--ytdlp-spec", default="yt-dlp[default]", help="pip requirement for yt-dlp")

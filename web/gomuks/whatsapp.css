@@ -1,0 +1,25 @@
+/* HomeSuite: gomuks with a WhatsApp-like look (Settings > Custom CSS can change or clear it) */
+:root {
+	--primary-color: #00a884; --primary-color-dark: #008069;
+	--background-color: #efeae2; --login-background-color: #f0f2f5;
+	--room-list-background: #fff; --room-list-background-overlay: #fff;
+	--space-list-background-overlay: #f0f2f5; --composer-background-color: #f0f2f5;
+	--wa-bubble: #fff; --wa-own: #d9fdd3; --wa-shadow: rgba(11, 20, 26, .13);
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--primary-color: #00a884; --primary-color-dark: #06cf9c;
+		--background-color: #0b141a; --login-background-color: #111b21; --text-color: #e9edef;
+		--room-list-background: #111b21; --room-list-background-overlay: #111b21;
+		--space-list-background-overlay: #202c33; --composer-background-color: #202c33;
+		--border-color: #222d34; --timeline-hover-bg-color: transparent;
+		--wa-bubble: #202c33; --wa-own: #005c4b; --wa-shadow: rgba(0, 0, 0, .3);
+	}
+}
+div.room-list-wrapper { border-right: 1px solid var(--border-color); }
+div.timeline-event:not(.membership-event):not(.hidden-event) > div.event-content {
+	background: var(--wa-bubble); border-radius: 8px; padding: 4px 8px;
+	box-shadow: 0 1px .5px var(--wa-shadow); width: fit-content; max-width: min(65ch, 100%);
+}
+div.timeline-event.own-event:not(.membership-event) > div.event-content { background: var(--wa-own); justify-self: end; }
+div.timeline-event:hover { background: none; }

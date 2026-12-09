@@ -42,6 +42,44 @@ pub fn with_receive(inner: Handler) -> Handler {
     })
 }
 
+/// The player's link to YouTube: /hs-tube.json says TubeHaus' port and whether the internet is
+/// there (checked at most once a minute), so the player shows YouTube when online and is a plain
+/// player offline
+pub fn with_tube(inner: Handler, port: u16) -> Handler {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // last check (seconds since start) << 1 | online
+    let seen = Arc::new(AtomicU64::new(0));
+    let start = std::time::Instant::now();
+    Arc::new(move |req, ctx| {
+        if req.uri().path() != "/hs-tube.json" {
+            return inner(req, ctx);
+        }
+        let seen = seen.clone();
+        Box::pin(async move {
+            let now = start.elapsed().as_secs() + 61;
+            let last = seen.load(Ordering::Relaxed);
+            let online = if last != 0 && now - (last >> 1) < 60 {
+                last & 1 == 1
+            } else {
+                let ok = port != 0
+                    && matches!(
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(3),
+                            tokio::net::TcpStream::connect("www.youtube.com:443")
+                        )
+                        .await,
+                        Ok(Ok(_))
+                    );
+                seen.store(now << 1 | ok as u64, Ordering::Relaxed);
+                ok
+            };
+            let mut r = json(format!("{{\"port\":{port},\"online\":{online}}}"));
+            set(&mut r, "cache-control", "no-store");
+            r
+        })
+    })
+}
+
 fn accepts_html(req: &Req) -> bool {
     req.headers()
         .get(header::ACCEPT)
@@ -138,15 +176,21 @@ fn status_json(p: &Portal) -> String {
 }
 
 // ------------------------------------------------------------------------------------- chat
-pub fn chat(dir: PathBuf, matrix: Arc<Service>) -> Handler {
+pub fn chat(dir: PathBuf, matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
     h(move |req, ctx| {
         let dir = dir.clone();
         let matrix = matrix.clone();
+        let client = client.clone();
         async move {
             let path = req.uri().path().to_string();
             let host = host_of(&req);
             let mut r = if path.starts_with("/_matrix/") || path.starts_with("/_tuwunel/") {
                 proxy_to(&matrix, req, &ctx, "https").await
+            } else if let Some(c) = client
+                .as_ref()
+                .filter(|_| !path.starts_with("/.well-known/"))
+            {
+                proxy_to(c, req, &ctx, "https").await
             } else if path == "/.well-known/matrix/client" {
                 let mut r = json(
                     serde_json::json!({"m.homeserver": {"base_url": format!("https://{host}")}})
