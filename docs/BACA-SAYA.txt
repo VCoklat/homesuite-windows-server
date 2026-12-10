@@ -151,12 +151,12 @@ http://<IP-PC>:8585 — login "admin", kata sandinya di jendela hitam dan di
 data\files\admin-password.txt. Yang dibagikan: folder user Windows Anda plus drive lokal lain
 (D:, E:, ...). Ganti dengan FILES_ROOT. Dari luar rumah: jangan buka port di router; pakai Tailscale.
 
-MANGA (Suwayomi-next)
-http://<IP-PC>:4567 — servernya Rust (cepat dan hemat memori); sumber manga (ekstensi Tachiyomi/Mihon)
-berjalan di sandbox Java kecil yang ikut di folder suwayomi. Tambah sumber: Settings > Browse >
-Extension repositories, lalu Browse > Extensions. Data di data\manga\library dan data\manga\appdata.
-Pindahan dari Suwayomi lama (sebelum 0.4.0): di Suwayomi lama buat backup (.tachibk), lalu pulihkan
-di Suwayomi-next lewat Settings > Backup; data\manga lama lalu boleh dihapus.
+MANGA (Suwayomi-Server)
+http://<IP-PC>:4567 — Suwayomi-Server dengan Java-nya sendiri (ikut di folder suwayomi). Tambah
+sumber: Settings > Browse > Extension repositories, isi
+https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json, lalu Browse > Extensions.
+Data di data\manga. Folder data\manga\library dan data\manga\appdata dari Suwayomi-next (0.4.0
+sampai 0.6.1) tidak dipakai lagi dan boleh dihapus.
 
 BACKUP
 Setiap hari jam 03:00 (bisa diatur) semua data (chat dan WhatsApp, manga, RSS, File, TubeHaus, Cari,

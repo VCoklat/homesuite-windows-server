@@ -23,7 +23,7 @@ Reddit         Redlib                AGPL-3.0           https://github.com/Nacht
 RSS            yarr                  MIT                https://github.com/nkanaev/yarr
                changed by HomeSuite ("Auto full text"): build/tubehaus/patch_yarr.py
 Files          FileBrowser Quantum   Apache-2.0         https://github.com/gtsteffaniak/filebrowser
-Manga          Suwayomi-next         MPL-2.0            https://github.com/576576/Suwayomi-next
+Manga          Suwayomi-Server       MPL-2.0            https://github.com/Suwayomi/Suwayomi-Server
                with an OpenJDK runtime (GPL-2.0 with the Classpath Exception)
 Python         CPython (embeddable)  PSF-2.0            https://www.python.org
 Downloader     yt-dlp                Unlicense          https://github.com/yt-dlp/yt-dlp

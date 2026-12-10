@@ -14,7 +14,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | **Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) |
 | **RSS** | 7070 (http) | [yarr](https://github.com/nkanaev/yarr) dengan "Auto full text" |
 | **File** | 8585 (http) | [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) |
-| **Manga** | 4567 (http) | [Suwayomi-next](https://github.com/576576/Suwayomi-next) (server Rust, sumber manga lewat sandbox Java kecil) |
+| **Manga** | 4567 (http) | [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server) |
 
 Repo ini menggabungkan HomeSuite dan TubeHaus Server for Windows. `HomeSuite-Server.exe` adalah
 launcher dan web server dalam Rust (`launcher/`): https dengan sertifikat lokal sendiri (memakai CA yang
@@ -59,7 +59,7 @@ Di Linux, Python 3 + yt-dlp diambil dari sistem (`pip install yt-dlp`); ffmpeg s
 GitHub Actions (`.github/workflows/build.yml`) membangun semuanya: halaman gomuks + patch dan newoffice di Linux,
 lalu di runner Windows launcher Rust, Tuwunel dan Redlib (Rust), mautrix-whatsapp dan yarr (Go),
 degoog (Bun). `build/build.py` merakit folder (ditambah unduhan rilis: Bun, PdfCraft, TubeHaus,
-Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-next, MinGit), lalu semua app diuji jalan: https tiap
+Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit), lalu semua app diuji jalan: https tiap
 app, app yang menyala saat dibuka, daftar akun chat dan bot WhatsApp, konversi pemutar, backup saat
 berjalan dan restore, dan tidak ada proses tersisa setelah launcher dimatikan. `build/components.py`
 memecah folder menjadi komponen update. Angka baru di `RELEASE_VERSION` membuat Release berisi zip

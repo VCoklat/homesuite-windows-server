@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (gomuks, newoffice, degoog,
 Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
-web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-next, MinGit).
+web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit).
 
     python build/build.py --office-dist src-office/dist \
         --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
@@ -226,7 +226,7 @@ def part_ffmpeg(out, record, args):
 
 
 def part_tools(out, v, args, record):
-    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-next, MinGit, whisper.cpp (optional)."""
+    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-Server, MinGit, whisper.cpp (optional)."""
     bindir = os.path.join(out, "bin")
     win = args.platform == "windows"
     exe = ".exe" if win else ""
@@ -259,22 +259,14 @@ def part_tools(out, v, args, record):
     record["filebrowser"] = tag
 
     if not args.no_manga:
-        # Suwayomi-next: the server in Rust, sources (Tachiyomi extensions) in a small Java sandbox with
-        # its own trimmed JRE (the "+jre" package); its desktop tray is left out (HomeSuite starts the server)
         repo, tag = v["SUWAYOMI"].split()
-        rel = gh_release(repo, tag, pre=True)
-        plat = "windows-x64" if win else "linux-x64"
-        ext = ".zip" if win else ".tar.gz"
-        assets = [a for a in rel["assets"] if a["name"].startswith("Suwayomi-") and a["name"].endswith(plat + "+jre" + ext)]
-        if not assets:
-            sys.exit(f"Suwayomi-next {rel['tag_name']}: no {plat}+jre{ext} package")
-        blob = fetch(assets[0]["browser_download_url"])
+        # Suwayomi-Server (Java) with its own Java; only the jar and the Java are kept
         swdir = os.path.join(out, "suwayomi")
-        keep = lambda r: r.startswith(("bin/", "webui/", "jre/"))
+        keep = lambda r: r.startswith("jre/") or r == "bin/Suwayomi-Server.jar"
         if win:
-            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            with zipfile.ZipFile(io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-windows-x64.zip"))) as z:
                 for m in z.infolist():
-                    parts = m.filename.replace("\\", "/").split("/", 1)
+                    parts = m.filename.split("/", 1)
                     if len(parts) < 2 or m.is_dir() or not keep(parts[1]):
                         continue
                     d = os.path.join(swdir, *safe_rel(parts[1]).split("/"))
@@ -283,6 +275,7 @@ def part_tools(out, v, args, record):
                         shutil.copyfileobj(src, o)
         else:
             import tarfile
+            blob = fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-linux-x64.tar.gz")
             with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
                 for m in t.getmembers():
                     parts = m.name.split("/", 1)
@@ -293,12 +286,11 @@ def part_tools(out, v, args, record):
                     with t.extractfile(m) as src, open(d, "wb") as o:
                         shutil.copyfileobj(src, o)
                     os.chmod(d, m.mode | 0o200)
-        server = os.path.join(swdir, "bin", "suwayomi-server" + exe)
-        for need in (server, os.path.join(swdir, "bin", "ext-runtime.jar"), os.path.join(swdir, "jre", "bin", "java" + exe),
-                     os.path.join(swdir, "webui", "index.html")):
-            if not os.path.exists(need):
-                sys.exit(f"Suwayomi-next package: {need} is missing")
-        record["suwayomi-next"] = rel["tag_name"]
+        if not os.path.exists(os.path.join(swdir, "bin", "Suwayomi-Server.jar")) or not os.path.exists(os.path.join(swdir, "jre", "bin", "java" + exe)):
+            sys.exit("Suwayomi package: no bin/Suwayomi-Server.jar or jre/bin/java")
+        record["suwayomi"] = tag
+        if args.jdk:
+            jlink_manga(swdir, args.jdk, record)
 
     if v.get("MINGIT") and win:
         repo, tag = v["MINGIT"].split()
@@ -334,6 +326,33 @@ def part_tools(out, v, args, record):
         with open(os.path.join(wdir, "ggml-base-q5_1.bin"), "wb") as f:
             f.write(fetch("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"))
         record["whisper.cpp"] = rel["tag_name"]
+
+
+# What Suwayomi's own Java has, less the developer tools (debugger, compiler, attach, RMI)
+MANGA_MODULES = ("java.base,java.datatransfer,java.xml,java.prefs,java.desktop,java.instrument,java.logging,java.management,"
+                 "java.security.sasl,java.naming,java.net.http,java.scripting,java.security.jgss,java.transaction.xa,java.sql,"
+                 "java.sql.rowset,java.xml.crypto,jdk.crypto.ec,jdk.management,jdk.net,jdk.unsupported,jdk.unsupported.desktop,"
+                 "jdk.zipfs,jdk.localedata,jdk.charsets")
+
+
+def jlink_manga(swdir, jdk, record):
+    """A smaller Java for the manga server: only the modules it uses, no debug symbols, compressed."""
+    jre = os.path.join(swdir, "jre")
+    want = open(os.path.join(jre, "release"), encoding="utf-8").read()
+    have = subprocess.check_output([os.path.join(jdk, "bin", "java"), "-version"], stderr=subprocess.STDOUT, text=True)
+    major = lambda t: (re.search(r'(?:JAVA_VERSION="|version ")(\d+)', t) or [None, "?"])[1]
+    if major(want) != major(have):
+        print(f"  manga: JDK {major(have)} differs from Suwayomi's Java {major(want)}; its own Java is kept", flush=True)
+        return
+    before = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(jre) for f in fs)
+    new = os.path.join(swdir, "jre-new")
+    subprocess.check_call([os.path.join(jdk, "bin", "jlink"), "--add-modules", MANGA_MODULES, "--strip-debug", "--no-header-files",
+                           "--no-man-pages", "--compress", "zip-6", "--include-locales", "en,id", "--output", new])
+    after = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(new) for f in fs)
+    shutil.rmtree(jre)
+    os.rename(new, jre)
+    record["manga java"] = f"jlink {major(have)} ({before >> 20} MB -> {after >> 20} MB)"
+    print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
 
 
 def part_player(out):
@@ -596,6 +615,7 @@ def main():
     ap.add_argument("--whatsapp-exe")
     ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-instagram.exe); repeatable")
     ap.add_argument("--redlib-exe")
+    ap.add_argument("--jdk", help="a JDK of the same major version as Suwayomi's Java, to trim it with jlink")
     ap.add_argument("--gomuks-exe", help="gomuks (the chat's web client, built by the workflow)")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")

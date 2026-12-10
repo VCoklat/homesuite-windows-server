@@ -309,10 +309,16 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # only to trim the manga server's Java (jlink); nothing of this JDK ships
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ steps.v.outputs.java }}
+
       - name: Assemble the folder
         shell: pwsh
         run: |
-          python build/build.py --platform windows `
+          python build/build.py --platform windows --jdk "$env:JAVA_HOME" `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
@@ -335,7 +341,7 @@ jobs:
           & "$r/bin/git/cmd/git.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/suwayomi/bin/suwayomi-server.exe" --version; Write-Host "suwayomi-server exit $LASTEXITCODE"
+          & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           foreach ($ps in Get-ChildItem "$r/*.ps1") {
             $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$null, [ref]$errs)
             if ($errs) { Write-Host "::error::$($ps.Name): $($errs[0].Message)"; $ok = $false }
@@ -490,7 +496,7 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "suwayomi-server", "ffmpeg", "node", "gomuks"
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node", "gomuks"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
             $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "redlib", "yarr", "filebrowser" }
@@ -517,7 +523,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, suwayomi-server, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
@@ -677,7 +683,7 @@ jobs:
             --bridge-exe bridges/mautrix-instagram \
             --redlib-exe redlib-src/target/release/redlib --yarr-exe yarr-src/yarr --gomuks-exe gomuks-src/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
-          dist/HomeSuite-Server/suwayomi/bin/suwayomi-server --version || true
+          dist/HomeSuite-Server/suwayomi/jre/bin/java -version
           tar -C dist -czf dist/HomeSuite-Server-linux-x64.tar.gz HomeSuite-Server
           ls -l dist/*.tar.gz
 
