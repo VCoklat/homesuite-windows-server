@@ -1,6 +1,6 @@
 [package]
 name = "homesuite-server"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 description = "HomeSuite Server for Windows: starts every app, serves them (https, local certificates), backs up and updates"
 license = "MIT"

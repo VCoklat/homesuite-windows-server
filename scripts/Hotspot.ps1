@@ -113,8 +113,16 @@ try {
             $r = Wait-Op ($m.StartTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult])
             if ($r.Status -ne 0) { throw "Windows did not start the hotspot: $($r.Status) $($r.AdditionalErrorMessage)" }
         }
+        # the hotspot's network counts as "Public": without this, Windows Firewall keeps phones out
+        $exe = Join-Path (Split-Path $PSScriptRoot -Parent) "HomeSuite-Server.exe"
+        if (-not (Test-Path $exe)) { $exe = Join-Path $PSScriptRoot "HomeSuite-Server.exe" }
+        if (-not (Get-NetFirewallRule -DisplayName "HomeSuite Server (all networks)" -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName "HomeSuite Server (all networks)" -Direction Inbound -Program $exe -Action Allow -Profile Any | Out-Null
+        }
         Write-Host "Hotspot on: Wi-Fi `"$ssid`", password `"$pw`""
-        Write-Host "On the phone, join it and open http://192.168.137.1:$(Get-EnvValue 'PORTAL_PORT' '9400')"
+        $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "192.168.137.*" } | Select-Object -First 1).IPAddress
+        if (-not $ip) { $ip = "192.168.137.1" }
+        Write-Host "On the phone, join it and open http://${ip}:$(Get-EnvValue 'PORTAL_PORT' '9400')"
     }
 } catch {
     Write-Host "Hotspot: $($_.Exception.Message)"
