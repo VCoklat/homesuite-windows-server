@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Assembles dist/HomeSuite-Server from parts the workflow built (Cinny, newoffice, degoog,
+"""Assembles dist/HomeSuite-Server from parts the workflow built (gomuks, newoffice, degoog,
 Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
 web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-next, MinGit).
 
-    python build/build.py --cinny-dist src-cinny/dist --office-dist src-office/dist \
+    python build/build.py --office-dist src-office/dist \
         --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
         --launcher-exe launcher/target/release/HomeSuite-Server.exe
 
@@ -136,7 +136,7 @@ def part_bin(out, v, args, record):
             chmod_x(os.path.join(bindir, name + exe))
             record[name] = v[key] + (" + auto full text" if name == "yarr" else "")
     # the other chat bridges: mautrix-<name>.exe, each with its version from UPSTREAM.env
-    keys = {"telegram": "TELEGRAM", "meta": "META", "instagram": "META", "linkedin": "LINKEDIN", "twitter": "TWITTER"}
+    keys = {"instagram": "META"}
     for f in args.bridge_exe or []:
         name = os.path.splitext(os.path.basename(f))[0]
         key = keys[name.removeprefix("mautrix-")]
@@ -350,14 +350,6 @@ def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
     icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "tube", "reddit", "rss", "files", "manga")
-
-
-def part_chat(out, v, args, record):
-    dest = os.path.join(out, "apps", "chat")
-    # source maps are only for debugging; config.json is answered by the launcher
-    copytree(args.cinny_dist, dest, skip=lambda r: r.endswith(".map") or r in ("config.json", "netlify.toml"))
-    icons(os.path.join(dest, "public", "hs"), "chat")
-    record["cinny"] = v["CINNY"] + " + HomeSuite WhatsApp-style patch"
 
 
 OFFICE_EXTS = {
@@ -598,12 +590,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "HomeSuite-Server"))
     ap.add_argument("--platform", choices=("windows", "linux"), default="windows" if os.name == "nt" else "linux")
-    ap.add_argument("--cinny-dist")
     ap.add_argument("--office-dist")
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
-    ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-telegram.exe, ...); repeatable")
+    ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-instagram.exe); repeatable")
     ap.add_argument("--redlib-exe")
     ap.add_argument("--gomuks-exe", help="gomuks (the chat's web client, built by the workflow)")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
@@ -625,9 +616,6 @@ def main():
     part_bin(out, v, args, record)
     print("portal", flush=True)
     part_portal(out)
-    if args.cinny_dist:
-        print("chat", flush=True)
-        part_chat(out, v, args, record)
     if args.office_dist:
         print("office", flush=True)
         part_office(out, v, args, record)

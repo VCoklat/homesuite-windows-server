@@ -110,12 +110,12 @@
   <h2>Mulai chat WhatsApp</h2>
   <div class="card">
     <ol style="margin:0">
-      <li>Buka <b>Chat</b>, pilih <b>Register</b>. Token pendaftaran tertulis di jendela HomeSuite dan di <code>data\chat\registration-token.txt</code>.</li>
-      <li>Ketuk ikon chat baru, isi <code>@whatsappbot:home.lan</code> (ganti <code>home.lan</code> bila Anda mengubah <code>CHAT_SERVER_NAME</code>), lalu kirim <code>login qr</code>.</li>
-      <li>Di HP: WhatsApp &gt; <b>Perangkat tertaut &gt; Tautkan perangkat</b>, lalu pindai QR-nya. Chat Anda muncul dalam beberapa menit.</li>
+      <li>Daftar akun di <a data-chat-path="/hs-register">halaman daftar Chat</a>. Token pendaftaran tertulis di jendela HomeSuite dan di <code>data\chat\registration-token.txt</code>.</li>
+      <li>Buka <b>Chat</b>. Masuk halaman dengan user <code>homesuite</code> (kata sandi di <code>data\chat\gomuks\web-password.txt</code>), lalu masuk akun Chat dengan Homeserver URL <code>http://127.0.0.1:9411</code>.</li>
+      <li>Klik + (buat chat), pilih chat langsung, undang <code>@whatsappbot:home.lan</code> lalu kirim <code>login qr</code>. Di HP: WhatsApp &gt; <b>Perangkat tertaut &gt; Tautkan perangkat</b>, lalu pindai QR-nya.</li>
     </ol>
-    <p class="note">Aplikasi lain caranya sama, kirim pesan ke bot-nya: <code>@telegrambot</code> (<code>login qr</code>, perlu <code>CHAT_TELEGRAM_API_ID</code> dan <code>CHAT_TELEGRAM_API_HASH</code> dari my.telegram.org di homesuite.env), <code>@facebookbot</code> untuk Messenger (<code>login messenger-lite-android</code>), <code>@instagrambot</code> (<code>login android</code>), <code>@linkedinbot</code> dan <code>@twitterbot</code> untuk X (<code>login password</code>). Semuanya di <code>:home.lan</code>. Petunjuk lengkap ada di BACA-SAYA.txt.</p>
-    <p class="note">Sematkan, arsipkan, atau bisukan chat lewat klik kanan (tekan lama di HP) pada chat. Kotak cari di atas daftar mencari nama chat, kontak, dan isi pesan.</p>
+    <p class="note">Instagram caranya sama: <code>@instagrambot:home.lan</code>, kirim <code>login android</code>. Ganti <code>home.lan</code> bila Anda mengubah <code>CHAT_SERVER_NAME</code>.</p>
+    <p class="note">Filter Semua, Belum dibaca, Grup, Berbintang dan Diarsipkan ada di atas daftar chat. Sematkan, bintangi, arsipkan, bisukan atau tandai belum dibaca lewat klik kanan (tekan lama di HP) pada chat.</p>
   </div>
 </main>
 <script>
@@ -126,6 +126,7 @@
       if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
       a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + '/';
     });
+    document.querySelectorAll('[data-chat-path]').forEach(a => { if (p.chat) a.href = 'https://' + location.hostname + ':' + p.chat + a.dataset.chatPath; });
     const hs = document.getElementById('hsinstall');
     if (location.protocol === 'https:') hs.closest('.card').querySelector('p.note').insertAdjacentHTML('afterbegin', 'Anda sudah di aplikasinya. ');
     if (p.home) hs.href = 'https://' + location.hostname + ':' + p.home + '/'; else hs.closest('.card').hidden = true;

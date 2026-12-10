@@ -97,11 +97,11 @@ pub struct Chat {
     pub server_name: String,
 }
 
-/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Telegram, ...), always running
+/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Instagram), always running
 pub fn chat(e: &Env) -> Option<Chat> {
     let cfg = e.cfg;
     let hs_exe = e.bin("tuwunel");
-    if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() || !e.root.join("apps/chat").is_dir() {
+    if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() {
         return None;
     }
     let hport = cfg.port("CHAT_HS_PORT", 9411);
@@ -285,23 +285,6 @@ fn no_network(_: &Cfg) -> Result<Vec<(String, String)>, String> {
     Ok(vec![])
 }
 
-/// Telegram lets only registered apps in: the app id and hash come from my.telegram.org
-fn telegram_network(cfg: &Cfg) -> Result<Vec<(String, String)>, String> {
-    let id = cfg
-        .get("CHAT_TELEGRAM_API_ID")
-        .map(|s| s.trim().to_string());
-    let hash = cfg
-        .get("CHAT_TELEGRAM_API_HASH")
-        .map(|s| s.trim().to_string());
-    match (id, hash) {
-        (Some(id), Some(hash)) if id.chars().all(|c| c.is_ascii_digit()) => Ok(vec![
-            ("api_id".into(), id),
-            ("api_hash".into(), yaml_str(&hash)),
-        ]),
-        _ => Err("set CHAT_TELEGRAM_API_ID and CHAT_TELEGRAM_API_HASH in homesuite.env (from https://my.telegram.org)".into()),
-    }
-}
-
 pub const BRIDGES: &[Bridge] = &[
     Bridge {
         key: "WHATSAPP",
@@ -314,26 +297,6 @@ pub const BRIDGES: &[Bridge] = &[
         network: no_network,
     },
     Bridge {
-        key: "TELEGRAM",
-        label: "Telegram bridge",
-        exe: "mautrix-telegram",
-        dir: "telegram",
-        port: 9415,
-        bot: "telegrambot",
-        login: "login qr, then scan it in Telegram > Settings > Devices",
-        network: telegram_network,
-    },
-    Bridge {
-        key: "MESSENGER",
-        label: "Facebook Messenger bridge",
-        exe: "mautrix-meta",
-        dir: "messenger",
-        port: 9416,
-        bot: "facebookbot",
-        login: "login messenger-lite-android, with your email and password",
-        network: no_network,
-    },
-    Bridge {
         key: "INSTAGRAM",
         label: "Instagram bridge",
         exe: "mautrix-instagram",
@@ -341,26 +304,6 @@ pub const BRIDGES: &[Bridge] = &[
         port: 9417,
         bot: "instagrambot",
         login: "login android, with your username and password",
-        network: no_network,
-    },
-    Bridge {
-        key: "LINKEDIN",
-        label: "LinkedIn bridge",
-        exe: "mautrix-linkedin",
-        dir: "linkedin",
-        port: 9418,
-        bot: "linkedinbot",
-        login: "login password",
-        network: no_network,
-    },
-    Bridge {
-        key: "TWITTER",
-        label: "X (Twitter) bridge",
-        exe: "mautrix-twitter",
-        dir: "twitter",
-        port: 9419,
-        bot: "twitterbot",
-        login: "login password",
         network: no_network,
     },
 ];
@@ -803,11 +746,10 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
 
 // ------------------------------------------------------------------------------------------- reddit, rss, files, manga
 /// gomuks: the chat in the browser, with the work (sync, encryption, search) on this PC, so the
-/// page stays light. One Matrix account; CHAT_CLIENT=cinny goes back to Cinny (each person their own
-/// account, all in the browser).
+/// page stays light. One Matrix account.
 pub fn gomuks(e: &Env) -> Option<Spec> {
     let exe = e.bin("gomuks");
-    if e.cfg.str("CHAT_CLIENT", "gomuks").to_lowercase() != "gomuks" || !exe.exists() {
+    if !exe.exists() {
         return None;
     }
     let port = e.cfg.port("CHAT_CLIENT_INTERNAL_PORT", 9426);
