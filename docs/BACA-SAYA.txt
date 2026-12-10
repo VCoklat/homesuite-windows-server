@@ -2,7 +2,7 @@ HomeSuite Server untuk Windows
 ==============================
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
-  Chat (WhatsApp, Telegram, Messenger, Instagram, LinkedIn, X di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
+  Chat (WhatsApp dan Instagram di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
   Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
   iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
@@ -19,7 +19,7 @@ MENJALANKAN
 Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
-  9400  halaman awal (http)   9401  Chat (gomuks; Cinny di 9409)      9402  Office    9403  PDF
+  9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
   9404  Cari                  9406  Pemutar   9408  Aplikasi HomeSuite
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
@@ -52,42 +52,23 @@ dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat p
     lagi sertifikatnya, atau salin data\caddy\pki dari folder lama sebelum start pertama. Tanda
     sertifikat belum dipercaya: Chat "Failed to connect".
 
-CHAT WHATSAPP
-Chat di 9401 sekarang gomuks: halamannya ringan (sinkron, enkripsi dan pencarian dikerjakan PC),
-tampilan mirip WhatsApp, untuk SATU akun Chat. Cinny tetap ada di 9409 untuk daftar akun dan akun lain.
-1. Daftar akun di Cinny (https://<IP-PC>:9409), pilih Register. Token pendaftaran ada di jendela hitam
+CHAT WHATSAPP DAN INSTAGRAM
+Chat di 9401 memakai gomuks: halamannya ringan (sinkron, enkripsi dan pencarian dikerjakan PC),
+tampilan mirip WhatsApp, untuk SATU akun Chat.
+1. Daftar akun (sekali): https://<IP-PC>:9401/hs-register. Token pendaftaran ada di jendela hitam
    dan di data\chat\registration-token.txt.
-1b. Buka https://<IP-PC>:9401. Masuk halaman gomuks: user homesuite, kata sandi di
+2. Buka https://<IP-PC>:9401. Masuk halaman gomuks: user homesuite, kata sandi di
    data\chat\gomuks\web-password.txt. Lalu masuk akun Chat: User ID @nama:home.lan, Homeserver URL
-   http://127.0.0.1:9411, kata sandi akun.
-   Ingin kembali ke Cinny di 9401: CHAT_CLIENT=cinny di homesuite.env.
-2. Ketuk ikon chat baru, isi @whatsappbot:home.lan, lalu kirim:  login qr
-3. Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
-Banyak akun: setiap orang mendaftar akun Chat sendiri lalu menautkan WhatsApp-nya sendiri. Chat
-WhatsApp tiap orang hanya masuk ke akun Chat orang itu. Satu akun Chat juga bisa menautkan lebih dari
-satu nomor.
-Fitur: satu daftar chat (pribadi dan grup), cari nama chat, kontak, dan isi pesan, filter Belum
-dibaca/Disematkan/Grup, sematkan dan arsipkan chat (klik kanan, atau tekan lama di HP), bisukan,
-tema hijau terang/gelap. Panggilan suara/video WhatsApp tidak bisa diteruskan oleh bridge;
-notifikasi panggilan masuk tetap muncul sebagai pesan.
-
-TELEGRAM, MESSENGER, INSTAGRAM, LINKEDIN, X
-Caranya sama seperti WhatsApp: ketuk ikon chat baru, isi nama bot-nya, kirim perintah login, lalu
-ikuti petunjuk bot. Ganti home.lan bila Anda mengubah CHAT_SERVER_NAME.
-  Telegram   @telegrambot:home.lan   login qr, lalu di HP: Telegram > Settings > Devices >
-                                     Link Desktop Device, pindai QR-nya. (Atau: login phone)
-  Messenger  @facebookbot:home.lan   login messenger-lite-android, lalu email dan kata sandi Facebook
-  Instagram  @instagrambot:home.lan  login android, lalu username dan kata sandi Instagram
-  LinkedIn   @linkedinbot:home.lan   login password, lalu email dan kata sandi LinkedIn
-  X          @twitterbot:home.lan    login password, lalu username dan kata sandi X
-Kirim "help" ke bot untuk perintah lainnya, atau "login" saja untuk melihat semua cara masuk. Bila
-masuk dengan kata sandi ditolak (verifikasi keamanan), pakai cara cookies: login cookies (LinkedIn,
-X), login facebook (Messenger), atau login instagram (Instagram), lalu tempel cookies dari browser
-sesuai petunjuk bot.
-Telegram perlu kunci aplikasi sekali saja: buka https://my.telegram.org > API development tools,
-buat aplikasi, lalu isi CHAT_TELEGRAM_API_ID dan CHAT_TELEGRAM_API_HASH di homesuite.env dan
-jalankan ulang HomeSuite. Tanpa itu bot Telegram tidak ada.
-Jembatan yang tidak dipakai bisa dimatikan supaya hemat memori, misalnya CHAT_TWITTER_ENABLE=0.
+   http://127.0.0.1:9411, kata sandi akun. Klik "Set up encryption" dan simpan recovery key-nya.
+3. Klik ikon + (buat chat), pilih chat langsung, undang @whatsappbot:home.lan, lalu kirim:  login qr
+   Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
+4. Instagram sama: undang @instagrambot:home.lan, kirim  login android  lalu username dan kata
+   sandi Instagram (ditolak? kirim  login instagram  dan tempel cookies sesuai petunjuk bot).
+Ganti home.lan bila Anda mengubah CHAT_SERVER_NAME.
+Daftar chat: filter Semua / Belum dibaca / Grup / Berbintang / Diarsipkan di atas daftar. Klik
+kanan sebuah chat (tekan lama di HP) untuk Sematkan, Bintangi, Arsipkan, Bisukan, atau Tandai belum
+dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan. Panggilan suara/video WhatsApp
+tidak bisa diteruskan oleh bridge; notifikasi panggilan masuk tetap muncul sebagai pesan.
 
 APLIKASI HOMESUITE (SATU APLIKASI UNTUK SEMUA)
 https://<IP-PC>:9408 adalah halaman awal yang bisa dipasang sebagai aplikasi (Instal aplikasi di

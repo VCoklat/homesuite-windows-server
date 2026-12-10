@@ -176,9 +176,8 @@ fn status_json(p: &Portal) -> String {
 }
 
 // ------------------------------------------------------------------------------------- chat
-pub fn chat(dir: PathBuf, matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
+pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
     h(move |req, ctx| {
-        let dir = dir.clone();
         let matrix = matrix.clone();
         let client = client.clone();
         async move {
@@ -186,11 +185,6 @@ pub fn chat(dir: PathBuf, matrix: Arc<Service>, client: Option<Arc<Service>>) ->
             let host = host_of(&req);
             let mut r = if path.starts_with("/_matrix/") || path.starts_with("/_tuwunel/") {
                 proxy_to(&matrix, req, &ctx, "https").await
-            } else if let Some(c) = client
-                .as_ref()
-                .filter(|_| !path.starts_with("/.well-known/"))
-            {
-                proxy_to(c, req, &ctx, "https").await
             } else if path == "/.well-known/matrix/client" {
                 let mut r = json(
                     serde_json::json!({"m.homeserver": {"base_url": format!("https://{host}")}})
@@ -198,30 +192,15 @@ pub fn chat(dir: PathBuf, matrix: Arc<Service>, client: Option<Arc<Service>>) ->
                 );
                 set(&mut r, "access-control-allow-origin", "*");
                 r
-            } else if path == "/config.json" {
-                json(
-                    serde_json::json!({
-                        "defaultHomeserver": 0, "homeserverList": [format!("https://{host}")], "allowCustomHomeservers": false,
-                        "featuredCommunities": {"openAsDefault": false, "spaces": [], "rooms": [], "servers": []},
-                        "hashRouter": {"enabled": false, "basename": "/"}
-                    })
-                    .to_string(),
-                )
-            } else {
-                let f = resolve(&dir, &path)
-                    .filter(|f| is_file(f))
-                    .unwrap_or_else(|| dir.join("index.html"));
-                let mut r = file(&req, &f).await;
-                if path.starts_with("/assets/") {
-                    set(
-                        &mut r,
-                        "cache-control",
-                        "public, max-age=31536000, immutable",
-                    );
-                } else {
-                    set(&mut r, "cache-control", "no-cache");
-                }
+            } else if path == "/hs-register" {
+                // a new Chat account (with the registration token); gomuks only signs in
+                let mut r = html(StatusCode::OK, include_str!("../../web/chat/register.html"));
+                set(&mut r, "cache-control", "no-cache");
                 r
+            } else if let Some(c) = client {
+                proxy_to(&c, req, &ctx, "https").await
+            } else {
+                text(StatusCode::SERVICE_UNAVAILABLE, "the chat page (bin\\gomuks) is missing")
             };
             common(&mut r);
             r

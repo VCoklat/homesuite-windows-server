@@ -27,9 +27,9 @@ jobs:
 
       - uses: actions/checkout@v5
         with:
-          repository: ${{ steps.v.outputs.cinny_repo }}
-          ref: ${{ steps.v.outputs.cinny }}
-          path: cinny-src
+          repository: ${{ steps.v.outputs.gomuks_repo }}
+          ref: ${{ steps.v.outputs.gomuks }}
+          path: gomuks-src
           fetch-depth: 1
 
       - uses: actions/checkout@v5
@@ -43,13 +43,21 @@ jobs:
         with:
           node-version: "24.13.1"
 
-      - name: Build Chat (Cinny + WhatsApp-style patch)
-        working-directory: cinny-src
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: gomuks-src/go.mod
+          cache-dependency-path: gomuks-src/go.sum
+
+      # the chat page (gomuks' web part, with HomeSuite's chat list: pin, star, archive, filters): the same
+      # files for Windows and Linux, built once here; each system then builds only gomuks' program around them
+      - name: Build Chat (gomuks web + HomeSuite patch)
+        working-directory: gomuks-src
+        env:
+          GOTOOLCHAIN: auto
         run: |
-          git apply --whitespace=nowarn ../patches/cinny/homesuite.patch
-          npm ci --no-audit --no-fund
-          npm run build
-          du -sh dist
+          python3 ../build/gomuks/patch_gomuks.py .
+          go generate ./web
+          du -sh web/dist
 
       - uses: pnpm/action-setup@v4
         with:
@@ -68,7 +76,7 @@ jobs:
         with:
           name: web
           path: |
-            cinny-src/dist/
+            gomuks-src/web/dist/
             office-src/dist/
           retention-days: 3
 
@@ -118,30 +126,9 @@ jobs:
 
       - uses: actions/checkout@v5
         with:
-          repository: ${{ steps.v.outputs.telegram_repo }}
-          ref: ${{ steps.v.outputs.telegram }}
-          path: bridges-src/telegram
-          fetch-depth: 1
-
-      - uses: actions/checkout@v5
-        with:
           repository: ${{ steps.v.outputs.meta_repo }}
           ref: ${{ steps.v.outputs.meta }}
           path: bridges-src/meta
-          fetch-depth: 1
-
-      - uses: actions/checkout@v5
-        with:
-          repository: ${{ steps.v.outputs.linkedin_repo }}
-          ref: ${{ steps.v.outputs.linkedin }}
-          path: bridges-src/linkedin
-          fetch-depth: 1
-
-      - uses: actions/checkout@v5
-        with:
-          repository: ${{ steps.v.outputs.twitter_repo }}
-          ref: ${{ steps.v.outputs.twitter }}
-          path: bridges-src/twitter
           fetch-depth: 1
 
       - uses: actions/checkout@v5
@@ -249,15 +236,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./mautrix-whatsapp.exe --version
 
-      # Telegram, Facebook Messenger, Instagram, LinkedIn and X: the same kind of bridge, built the same way
+      # Instagram: the same kind of bridge, built the same way
       - name: Build the other chat bridges
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "1"
           $env:GOTOOLCHAIN = "auto"
           New-Item -ItemType Directory -Force bridges | Out-Null
-          $tags = @{ telegram = "${{ steps.v.outputs.telegram }}"; meta = "${{ steps.v.outputs.meta }}"; linkedin = "${{ steps.v.outputs.linkedin }}"; twitter = "${{ steps.v.outputs.twitter }}" }
-          foreach ($b in @(@("telegram", "mautrix-telegram"), @("meta", "mautrix-meta"), @("meta", "mautrix-instagram"), @("linkedin", "mautrix-linkedin"), @("twitter", "mautrix-twitter"))) {
+          $tags = @{ meta = "${{ steps.v.outputs.meta }}" }
+          foreach ($b in @(,@("meta", "mautrix-instagram"))) {
             Push-Location "bridges-src/$($b[0])"
             $tag = $tags[$b[0]]
             go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o "../../bridges/$($b[1]).exe" "./cmd/$($b[1])"
@@ -292,16 +279,16 @@ jobs:
           path: gomuks-src
           fetch-depth: 1
 
-      # gomuks: the chat page, served by a small program that does the Matrix work (go generate builds its web part)
+      # gomuks: the chat page, served by a small program that does the Matrix work
       - name: Build gomuks.exe (chat web client)
         working-directory: gomuks-src
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "1"
           $env:GOTOOLCHAIN = "auto"
-          # go generate runs ./x.sh, which Windows cannot start: the same steps through Git's bash
-          bash -c "cd web && sh ./export-go-data.sh && sh ./build-wasm.sh && npm install --no-audit --no-fund && npm run build"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # the page was built once in the web job
+          Remove-Item -Recurse -Force web/dist -ErrorAction SilentlyContinue
+          Copy-Item -Recurse ../web-dist/gomuks-src/web/dist web/dist
           go build -tags sqlite_fts5 -ldflags "-s -w -extldflags=-static" -o gomuks.exe ./cmd/gomuks
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
@@ -326,13 +313,11 @@ jobs:
         shell: pwsh
         run: |
           python build/build.py --platform windows `
-            --cinny-dist web-dist/cinny-src/dist `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
             --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe `
-            --bridge-exe bridges/mautrix-telegram.exe --bridge-exe bridges/mautrix-meta.exe --bridge-exe bridges/mautrix-instagram.exe `
-            --bridge-exe bridges/mautrix-linkedin.exe --bridge-exe bridges/mautrix-twitter.exe `
+            --bridge-exe bridges/mautrix-instagram.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
             --yarr-exe yarr-src/yarr.exe `
             --gomuks-exe gomuks-src/gomuks.exe `
@@ -424,7 +409,7 @@ jobs:
             }
             return $code
           }
-          foreach ($u in "https://localhost:9401/", "https://localhost:9401/_matrix/client/versions", "https://localhost:9409/", "https://localhost:9409/config.json",
+          foreach ($u in "https://localhost:9401/", "https://localhost:9401/_matrix/client/versions", "https://localhost:9401/hs-register",
                          "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
@@ -450,14 +435,14 @@ jobs:
           $probe = & "$root/bin/ffprobe.exe" -v error -show_entries stream=codec_name -of csv=p=0 stream.mp4
           Write-Host "player stream: $($probe -join ', ')"
           if (($probe -join ',') -notmatch 'h264' -or ($probe -join ',') -notmatch 'aac') { Write-Host "::error::the player's conversion did not give H.264/AAC"; $ok = $false }
-          $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9409/index.html | Select-String -Pattern "Content-Encoding"
+          $enc = curl.exe -s -D - -o NUL --ssl-no-revoke --cacert $ca -H "Accept-Encoding: gzip" https://localhost:9401/ | Select-String -Pattern "Content-Encoding"
           Write-Host "chat index.html: $enc"
           $st = Invoke-RestMethod http://127.0.0.1:9400/status.json
           Write-Host "status: $(($st.apps | ForEach-Object { "$($_.name)=$($_.state)" }) -join ' ')"
           # chat: the homeserver through the chat port, sign up with the token, the bridge bot
           try {
-            $c = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9409/config.json | ConvertFrom-Json
-            Write-Host "chat config: $($c.homeserverList -join ', ')"
+            $c = curl.exe -s --ssl-no-revoke --cacert $ca https://localhost:9401/.well-known/matrix/client | ConvertFrom-Json
+            Write-Host "chat homeserver: $($c.'m.homeserver'.base_url)"
             $tok = (Get-Content "$root/data/chat/registration-token.txt").Trim()
             $sn = (Get-Content "$root/data/chat/server_name.txt").Trim()
             $base = "http://127.0.0.1:9411"
@@ -473,7 +458,7 @@ jobs:
               try { $bot = Invoke-RestMethod -Headers $hdr "$base/_matrix/client/v3/profile/@whatsappbot:$sn" } catch { Start-Sleep 2 }
             }
             if ($bot) { Write-Host "bridge bot is there: $($bot.displayname)" } else { Write-Host "::error::the WhatsApp bridge bot never appeared"; $ok = $false }
-            foreach ($b in "facebookbot", "instagrambot", "linkedinbot", "twitterbot") {
+            foreach ($b in @("instagrambot")) {
               $bot = $null
               for ($i = 0; $i -lt 30 -and -not $bot; $i++) {
                 try { $bot = Invoke-RestMethod -Headers $hdr "$base/_matrix/client/v3/profile/@${b}:$sn" } catch { Start-Sleep 2 }
@@ -505,10 +490,10 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "python", "redlib", "yarr", "filebrowser", "java", "suwayomi-server", "ffmpeg", "node", "gomuks"
+          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "suwayomi-server", "ffmpeg", "node", "gomuks"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
-            $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-meta", "mautrix-instagram", "mautrix-linkedin", "mautrix-twitter", "redlib", "yarr", "filebrowser" }
+            $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "redlib", "yarr", "filebrowser" }
             if (-not $left) { break }
           }
           if ($left) {
@@ -532,7 +517,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-telegram, mautrix-meta, mautrix-instagram, mautrix-linkedin, mautrix-twitter, python, redlib, yarr, filebrowser, java, suwayomi-server, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, suwayomi-server, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
@@ -607,10 +592,7 @@ jobs:
           get() { git clone -q --depth 1 --branch "$2" "https://github.com/$1" "$3" 2>/dev/null || { git init -q "$3"; git -C "$3" fetch -q --depth 1 "https://github.com/$1" "$2"; git -C "$3" checkout -q FETCH_HEAD; }; }
           get ${{ steps.v.outputs.tuwunel_repo }} ${{ steps.v.outputs.tuwunel }} tuwunel-src
           get ${{ steps.v.outputs.whatsapp_repo }} ${{ steps.v.outputs.whatsapp }} whatsapp-src
-          get ${{ steps.v.outputs.telegram_repo }} ${{ steps.v.outputs.telegram }} bridges-src/telegram
           get ${{ steps.v.outputs.meta_repo }} ${{ steps.v.outputs.meta }} bridges-src/meta
-          get ${{ steps.v.outputs.linkedin_repo }} ${{ steps.v.outputs.linkedin }} bridges-src/linkedin
-          get ${{ steps.v.outputs.twitter_repo }} ${{ steps.v.outputs.twitter }} bridges-src/twitter
           get ${{ steps.v.outputs.degoog_repo }} ${{ steps.v.outputs.degoog }} degoog-src
           get ${{ steps.v.outputs.redlib_repo }} ${{ steps.v.outputs.redlib }} redlib-src
           get ${{ steps.v.outputs.yarr_repo }} ${{ steps.v.outputs.yarr }} yarr-src
@@ -669,13 +651,14 @@ jobs:
         run: |
           (cd whatsapp-src && go build -tags goolm -ldflags "-s -w -X main.Tag=${{ steps.v.outputs.whatsapp }}" -o mautrix-whatsapp ./cmd/mautrix-whatsapp)
           mkdir -p bridges
-          declare -A tags=([telegram]=${{ steps.v.outputs.telegram }} [meta]=${{ steps.v.outputs.meta }} [linkedin]=${{ steps.v.outputs.linkedin }} [twitter]=${{ steps.v.outputs.twitter }})
-          for b in telegram:mautrix-telegram meta:mautrix-meta meta:mautrix-instagram linkedin:mautrix-linkedin twitter:mautrix-twitter; do
+          declare -A tags=([meta]=${{ steps.v.outputs.meta }})
+          for b in meta:mautrix-instagram; do
             src=${b%%:*}; name=${b#*:}
             (cd bridges-src/$src && go build -tags goolm -ldflags "-s -w -X main.Tag=${tags[$src]}" -o ../../bridges/$name ./cmd/$name)
           done
           python3 build/tubehaus/patch_yarr.py yarr-src
-          (cd gomuks-src && go generate ./web && go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks ./cmd/gomuks)
+          rm -rf gomuks-src/web/dist && cp -r web-dist/gomuks-src/web/dist gomuks-src/web/dist
+          (cd gomuks-src && go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks ./cmd/gomuks)
           (cd yarr-src && npm ci --no-audit --no-fund && npm run build -- --minify && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr ./cmd/yarr)
 
       - uses: oven-sh/setup-bun@v2
@@ -689,10 +672,9 @@ jobs:
       - name: Assemble and pack
         run: |
           python3 build/build.py --platform linux \
-            --cinny-dist web-dist/cinny-src/dist --office-dist web-dist/office-src/dist --degoog-dir degoog-src \
+            --office-dist web-dist/office-src/dist --degoog-dir degoog-src \
             --tuwunel-exe tuwunel-bin/tuwunel --whatsapp-exe whatsapp-src/mautrix-whatsapp \
-            --bridge-exe bridges/mautrix-telegram --bridge-exe bridges/mautrix-meta --bridge-exe bridges/mautrix-instagram \
-            --bridge-exe bridges/mautrix-linkedin --bridge-exe bridges/mautrix-twitter \
+            --bridge-exe bridges/mautrix-instagram \
             --redlib-exe redlib-src/target/release/redlib --yarr-exe yarr-src/yarr --gomuks-exe gomuks-src/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
           dist/HomeSuite-Server/suwayomi/bin/suwayomi-server --version || true

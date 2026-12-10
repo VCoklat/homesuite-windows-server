@@ -396,20 +396,9 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                sites::chat(root.join("apps/chat"), matrix.clone(), client.clone()),
+                sites::chat(matrix, client),
                 "https"
             );
-            // with gomuks on 9401, Cinny stays on its own port: signing up, and every other account
-            if client.is_some() {
-                site!(
-                    "chat2",
-                    "Chat (Cinny: daftar akun, akun lain)",
-                    any(lan, p("CHAT_CINNY_PORT", 9409)),
-                    Some(tls_cfg.clone()),
-                    sites::chat(root.join("apps/chat"), matrix, None),
-                    "https"
-                );
-            }
             let _ = (chat.hs_port, chat.server_name);
         }
         None => {
@@ -694,7 +683,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             precompress::run(
                 &root,
                 &[
-                    "apps/chat",
                     "apps/pdf",
                     "apps/office",
                     "apps/portal",
