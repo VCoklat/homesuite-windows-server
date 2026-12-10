@@ -538,6 +538,7 @@ jobs:
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
           Get-ChildItem -Recurse -Filter *.gz "$r/apps", "$r/tubehaus" | Remove-Item -Force
           Get-ChildItem -Recurse -Filter .precompressed "$r/apps", "$r/tubehaus" -Force | Remove-Item -Force
+          $ok = $true
           # every exe runs on a PC without MinGW: no libstdc++/libgcc/libwinpthread DLLs (the runner has them, users don't)
           foreach ($f in Get-ChildItem "$r/HomeSuite-Server.exe", "$r/bin/*.exe") {
             $dlls = objdump -p $f.FullName | Select-String "DLL Name: (lib(stdc\+\+|gcc_s|winpthread)[^ ]*)" | ForEach-Object { $_.Matches[0].Groups[1].Value }
