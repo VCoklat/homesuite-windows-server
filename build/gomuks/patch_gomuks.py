@@ -66,7 +66,7 @@ FIXES = {
     ],
     "web/src/ui/roomlist/RoomList.css": [
         ("div.room-list {\n",
-         "div.room-list > div.hs-filters {\n\tposition: sticky; top: 0; z-index: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;\n"
+         "div.room-list > div.hs-filters {\n\tposition: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px;\n"
          "\tpadding: 6px 8px; background-color: var(--room-list-background-overlay);\n\n"
          "\t> button {\n\t\tflex: none; border: none; border-radius: 16px; padding: 4px 12px; font: inherit; font-size: .875rem; cursor: pointer;\n"
          "\t\tbackground-color: var(--light-hover-color); color: var(--text-color);\n\n"
