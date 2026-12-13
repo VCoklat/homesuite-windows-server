@@ -454,6 +454,45 @@ fn walk(
     Ok(())
 }
 
+/// a zip path made safe for this system: on Windows, characters and names it refuses are replaced
+fn portable_path(rel: &str) -> PathBuf {
+    rel.split(['/', '\\'])
+        .filter(|c| !c.is_empty() && *c != "." && *c != "..")
+        .map(|c| if cfg!(windows) { windows_name(c) } else { c.to_string() })
+        .collect()
+}
+
+fn windows_name(c: &str) -> String {
+    let mut n: String = c
+        .chars()
+        .map(|ch| if "<>:\"|?*".contains(ch) || (ch as u32) < 32 { '_' } else { ch })
+        .collect();
+    let kept = n.trim_end_matches(['.', ' ']).len();
+    let cut = n.len() - kept;
+    n.truncate(kept);
+    n.push_str(&"_".repeat(cut));
+    let stem = n.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        n.insert(0, '_');
+    }
+    n
+}
+
+#[cfg(test)]
+mod portable {
+    #[test]
+    fn names() {
+        assert_eq!(super::windows_name("a:b?.txt"), "a_b_.txt");
+        assert_eq!(super::windows_name("con.txt"), "_con.txt");
+        assert_eq!(super::windows_name("x. "), "x__");
+        assert_eq!(super::windows_name("normal.db"), "normal.db");
+    }
+}
+
 /// puts a backup back: the current data folder is kept beside it as data.before-restore-<time>
 pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
     let f = File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
@@ -470,7 +509,8 @@ pub fn restore(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
         let Some(rel) = e.enclosed_name() else {
             continue;
         };
-        let out = staging.join(rel);
+        // a backup made on Linux can hold names Windows refuses; Windows and Linux backups both use '/'
+        let out = staging.join(portable_path(&rel.to_string_lossy()));
         if e.is_dir() {
             let _ = fs::create_dir_all(&out);
             continue;

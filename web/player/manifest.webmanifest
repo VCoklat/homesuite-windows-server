@@ -3,8 +3,8 @@
   "short_name": "Pemutar",
   "description": "Pemutar video dan audio. Format yang didukung browser diputar offline; format lain lewat server HomeSuite.",
   "id": "/",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#14111c",
   "theme_color": "#14111c",
@@ -16,7 +16,7 @@
   ],
   "file_handlers": [
     {
-      "action": "/",
+      "action": "./",
       "accept": {
         "video/mp4": [".mp4", ".m4v"],
         "video/webm": [".webm"],

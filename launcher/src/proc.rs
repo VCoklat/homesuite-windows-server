@@ -328,7 +328,7 @@ impl Service {
         Ok((child, killer))
     }
 
-    /// stops it when unused for its idle time; restarts it when it stops answering (3 checks a minute apart)
+    /// stops it when unused for its idle time; restarts it when it stops answering (checked every 5 minutes; after a miss, 3 checks a minute apart)
     async fn watchdog(self: Arc<Self>) {
         let mut misses = 0;
         let mut tick = 0u64;
@@ -349,7 +349,9 @@ impl Service {
             let Some(path) = &self.spec.health else {
                 continue;
             };
-            if tick % 3 != 0 || now_secs() - self.started_at.load(Ordering::SeqCst) < 240 {
+            // every 5 minutes while it answers; once a minute after a miss
+            let every = if misses > 0 { 3 } else { 15 };
+            if tick % every != 0 || now_secs() - self.started_at.load(Ordering::SeqCst) < 240 {
                 continue;
             }
             let url = format!("http://127.0.0.1:{}{}", self.spec.port, path);

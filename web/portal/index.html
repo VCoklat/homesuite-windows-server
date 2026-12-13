@@ -7,7 +7,7 @@
 <title>HomeSuite</title>
 <link rel="icon" href="/icons/home.svg">
 <link rel="apple-touch-icon" href="/icons/home-180.png">
-<link rel="manifest" href="/manifest.webmanifest">
+<link rel="manifest" href="./manifest.webmanifest">
 <style>
   :root { color-scheme: light dark; --bg:#f0f2f5; --card:#fff; --text:#111b21; --muted:#54656f; --line:#e9edef; --accent:#008069; }
   @media (prefers-color-scheme: dark) { :root { --bg:#0b141a; --card:#111b21; --text:#e9edef; --muted:#8696a0; --line:#222d34; --accent:#00a884; } }
@@ -157,7 +157,7 @@
     status();
   };
   status();
-  if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 </script>
 </body>
 </html>

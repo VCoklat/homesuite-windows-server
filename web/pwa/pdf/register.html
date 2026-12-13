@@ -1,5 +1,5 @@
     <!-- HomeSuite: installable and offline -->
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="theme-color" content="#d93a3a" />
     <link rel="icon" href="/hs/pdf.svg" />
     <link rel="apple-touch-icon" href="/hs/pdf-180.png" />
@@ -41,6 +41,6 @@
         });
       }
       if ('serviceWorker' in navigator) {
-        addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+        addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
       }
     </script>

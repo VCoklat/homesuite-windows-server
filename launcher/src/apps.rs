@@ -26,13 +26,17 @@ impl Env<'_> {
         let path = std::env::var("PATH").unwrap_or_default();
         let sep = if cfg!(windows) { ";" } else { ":" };
         let home = self.data.join("home").join(app);
-        let mk = |rel: &str| {
+        // TEMP, TMP and TMPDIR (and HOME, USERPROFILE) are one folder: made once
+        let mut made = std::collections::HashSet::new();
+        let mut mk = |rel: &str| {
             let p = if rel.is_empty() {
                 home.clone()
             } else {
                 home.join(rel)
             };
-            let _ = fs::create_dir_all(&p);
+            if made.insert(rel.to_string()) {
+                let _ = fs::create_dir_all(&p);
+            }
             p.to_string_lossy().to_string()
         };
         // the bundled MinGit too: the search engine's "Add a repository" (git clone)

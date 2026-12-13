@@ -14,7 +14,7 @@ const keep = (recs) => new Promise((ok) => {
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'POST' || u.pathname !== '/share') return;
+  if (e.request.method !== 'POST' || u.pathname !== new URL('share', self.registration.scope).pathname) return;
   e.respondWith((async () => {
     const f = await e.request.formData();
     const files = f.getAll('files').filter((x) => x instanceof File && x.size);
@@ -22,6 +22,6 @@ self.addEventListener('fetch', (e) => {
     if (recs.length) await keep(recs);
     const q = new URLSearchParams({ url: f.get('url') || '', text: f.get('text') || '' });
     if (recs.length) q.set('shared', '1');
-    return Response.redirect(`/open.html?${q}`, 303);
+    return Response.redirect(new URL(`open.html?${q}`, self.registration.scope).href, 303);
   })());
 });

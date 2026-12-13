@@ -210,12 +210,17 @@ where
 
 // ------------------------------------------------------------------------------------- static files
 pub fn mime(path: &Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
+    // lower case without allocating: extensions are short
+    let raw = path.extension().and_then(|e| e.to_str()).unwrap_or("").as_bytes();
+    let mut buf = [0u8; 12];
+    let ext = if raw.len() <= buf.len() {
+        buf[..raw.len()].copy_from_slice(raw);
+        buf[..raw.len()].make_ascii_lowercase();
+        std::str::from_utf8(&buf[..raw.len()]).unwrap_or("")
+    } else {
+        ""
+    };
+    match ext {
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -348,23 +353,28 @@ pub async fn send_file(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let accepts_gzip = req_headers
-        .get(header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').any(|e| e.trim().starts_with("gzip")))
-        .unwrap_or(false);
+    let accepts = |enc: &str| {
+        req_headers
+            .get(header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.split(',').any(|e| e.trim().starts_with(enc)))
+            .unwrap_or(false)
+    };
     let mut file_path = path.to_path_buf();
     let mut len = meta.len();
     if opts.gzip && range.is_none() {
-        let gz = PathBuf::from(format!("{}.gz", path.display()));
-        if let Ok(gm) = tokio::fs::metadata(&gz).await {
+        // brotli first (smaller), then gzip
+        for (ext, name) in [("br", "br"), ("gz", "gzip")] {
+            let c = PathBuf::from(format!("{}.{ext}", path.display()));
+            let Ok(cm) = tokio::fs::metadata(&c).await else { continue };
             resp.headers_mut()
                 .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-            if accepts_gzip && gm.modified().ok() >= meta.modified().ok() {
-                file_path = gz;
-                len = gm.len();
+            if accepts(name) && cm.modified().ok() >= meta.modified().ok() {
+                file_path = c;
+                len = cm.len();
                 resp.headers_mut()
-                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static(name));
+                break;
             }
         }
     }
