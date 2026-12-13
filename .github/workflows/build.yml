@@ -359,7 +359,6 @@ jobs:
       # every app at once (nothing waits to be opened), then shut down
       - name: Start everything and wait until each app answers
         shell: pwsh
-        env:
         run: |
           dist/HomeSuite-Server/HomeSuite-Server.exe --no-browser --exit-after-healthy
           $code = $LASTEXITCODE
