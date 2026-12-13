@@ -170,7 +170,7 @@ fn status_json(p: &Portal) -> String {
     let apps: Vec<serde_json::Value> = p
         .services
         .iter()
-        .map(|s| serde_json::json!({ "name": s.spec.name, "label": s.spec.label, "state": format!("{:?}", s.phase()).to_lowercase(), "on_demand": s.is_on_demand() }))
+        .map(|s| serde_json::json!({ "name": s.spec.name, "label": s.spec.label, "state": format!("{:?}", s.phase()).to_lowercase() }))
         .collect();
     serde_json::json!({ "apps": apps, "backup": p.backup.status() }).to_string()
 }
@@ -200,7 +200,10 @@ pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
             } else if let Some(c) = client {
                 proxy_to(&c, req, &ctx, "https").await
             } else {
-                text(StatusCode::SERVICE_UNAVAILABLE, "the chat page (bin\\gomuks) is missing")
+                text(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the chat page (bin\\gomuks) is missing",
+                )
             };
             common(&mut r);
             r
@@ -454,14 +457,12 @@ async fn tube_inner(
                 }
             }
             if !basic_ok(given.as_deref(), user, hash) {
-                let guard = server.activity();
                 return proxy(
                     req,
                     &ctx,
                     server.spec.port,
                     "http",
                     Some("/api/p/auth/basic-fail"),
-                    Some(guard),
                 )
                 .await;
             }

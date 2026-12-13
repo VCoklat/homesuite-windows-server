@@ -55,7 +55,7 @@
     <a class="app" data-app="files" data-svc="files" data-http><img src="/icons/files.svg" alt=""><div><b>File</b><span>File di PC dari HP</span><i></i></div></a>
     <a class="app" data-app="manga" data-svc="manga" data-http><img src="/icons/manga.svg" alt=""><div><b>Manga</b><span>Baca manga</span><i></i></div></a>
   </div>
-  <p class="note">Semua aplikasi selalu menyala. Bila <code>HOMESUITE_ON_DEMAND=1</code> di homesuite.env, aplikasi bertanda <b>siaga</b> baru menyala saat dibuka dan mati sendiri bila lama tidak dipakai.</p>
+  <p class="note">Semua aplikasi selalu menyala dan dinyalakan ulang sendiri bila berhenti menjawab.</p>
 
   <div class="card" id="hsapp">
     <p style="margin-top:0"><b>Aplikasi HomeSuite</b>: satu aplikasi yang membuka semuanya. File Word, Excel, PowerPoint, PDF, video, dan musik terbuka di aplikasinya masing-masing, dan tautan YouTube atau Reddit yang dibagikan dari aplikasi lain terbuka di TubeHaus atau Reddit.</p>
@@ -139,7 +139,7 @@
       for (const app of s.apps) {
         const card = document.querySelector('.app[data-svc="' + app.name + '"] i');
         if (!card) continue;
-        const word = app.state === 'ready' ? 'menyala' : app.state === 'starting' ? 'sedang menyala…' : app.on_demand ? 'siaga' : 'mati';
+        const word = app.state === 'ready' ? 'menyala' : app.state === 'starting' ? 'sedang menyala…' : 'mati';
         card.textContent = word; card.className = app.state === 'ready' ? 'ready' : '';
       }
       const b = s.backup, el = document.getElementById('bstate'), btn = document.getElementById('bnow');

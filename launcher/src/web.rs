@@ -8,7 +8,6 @@ use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
 
 use bytes::Bytes;
@@ -23,7 +22,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::proc::{Activity, Service};
+use crate::proc::Service;
 use crate::say;
 
 pub type Body = BoxBody<Bytes, io::Error>;
@@ -211,7 +210,11 @@ where
 // ------------------------------------------------------------------------------------- static files
 pub fn mime(path: &Path) -> &'static str {
     // lower case without allocating: extensions are short
-    let raw = path.extension().and_then(|e| e.to_str()).unwrap_or("").as_bytes();
+    let raw = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .as_bytes();
     let mut buf = [0u8; 12];
     let ext = if raw.len() <= buf.len() {
         buf[..raw.len()].copy_from_slice(raw);
@@ -366,7 +369,9 @@ pub async fn send_file(
         // brotli first (smaller), then gzip
         for (ext, name) in [("br", "br"), ("gz", "gzip")] {
             let c = PathBuf::from(format!("{}.{ext}", path.display()));
-            let Ok(cm) = tokio::fs::metadata(&c).await else { continue };
+            let Ok(cm) = tokio::fs::metadata(&c).await else {
+                continue;
+            };
             resp.headers_mut()
                 .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
             if accepts(name) && cm.modified().ok() >= meta.modified().ok() {
@@ -492,29 +497,6 @@ pub fn forwarded_headers<B>(req: &mut Request<B>, ctx: &Ctx, proto: &str) {
     );
 }
 
-/// a body that keeps the app marked as in use until the last byte is sent
-struct Guarded {
-    inner: Body,
-    _guard: Option<Activity>,
-}
-
-impl http_body::Body for Guarded {
-    type Data = Bytes;
-    type Error = io::Error;
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        Pin::new(&mut self.inner).poll_frame(cx)
-    }
-    fn is_end_stream(&self) -> bool {
-        self.inner.is_end_stream()
-    }
-    fn size_hint(&self) -> http_body::SizeHint {
-        self.inner.size_hint()
-    }
-}
-
 fn io_err(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
@@ -548,18 +530,10 @@ pub async fn proxy_to(svc: &Arc<Service>, req: Req, ctx: &Ctx, proto: &str) -> R
             text(StatusCode::SERVICE_UNAVAILABLE, "starting, try again")
         };
     }
-    let guard = svc.activity();
-    proxy(req, ctx, svc.spec.port, proto, None, Some(guard)).await
+    proxy(req, ctx, svc.spec.port, proto, None).await
 }
 
-pub async fn proxy(
-    mut req: Req,
-    ctx: &Ctx,
-    port: u16,
-    proto: &str,
-    path: Option<&str>,
-    guard: Option<Activity>,
-) -> Resp {
+pub async fn proxy(mut req: Req, ctx: &Ctx, port: u16, proto: &str, path: Option<&str>) -> Resp {
     let upgrade = req.headers().get(header::UPGRADE).cloned();
     let pq = path.map(|p| p.to_string()).unwrap_or_else(|| {
         req.uri()
@@ -569,7 +543,7 @@ pub async fn proxy(
     });
     forwarded_headers(&mut req, ctx, proto);
     if upgrade.is_some() {
-        return proxy_upgrade(req, port, &pq, upgrade.unwrap(), guard).await;
+        return proxy_upgrade(req, port, &pq, upgrade.unwrap()).await;
     }
     let (mut parts, body) = req.into_parts();
     strip_hop(&mut parts.headers);
@@ -583,12 +557,7 @@ pub async fn proxy(
         Ok(resp) => {
             let (mut parts, body) = resp.into_parts();
             strip_hop(&mut parts.headers);
-            let body = Guarded {
-                inner: body.map_err(io_err).boxed(),
-                _guard: guard,
-            }
-            .boxed();
-            Response::from_parts(parts, body)
+            Response::from_parts(parts, body.map_err(io_err).boxed())
         }
         Err(e) => {
             say!("proxy", "127.0.0.1:{port}{pq}: {e}");
@@ -597,13 +566,7 @@ pub async fn proxy(
     }
 }
 
-async fn proxy_upgrade(
-    mut req: Req,
-    port: u16,
-    pq: &str,
-    upgrade: HeaderValue,
-    guard: Option<Activity>,
-) -> Resp {
+async fn proxy_upgrade(mut req: Req, port: u16, pq: &str, upgrade: HeaderValue) -> Resp {
     let client_up = hyper::upgrade::on(&mut req);
     let Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await else {
         return text(StatusCode::BAD_GATEWAY, "the app is not answering");
@@ -636,7 +599,6 @@ async fn proxy_upgrade(
                 let (mut a, mut b) = (TokioIo::new(a), TokioIo::new(b));
                 let _ = tokio::io::copy_bidirectional(&mut a, &mut b).await;
             }
-            drop(guard);
         });
     }
     let (parts, body) = resp.into_parts();

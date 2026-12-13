@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::proc::{Policy, Spec};
+use crate::proc::Spec;
 use crate::say;
 use crate::util::*;
 
@@ -69,19 +69,6 @@ impl Env<'_> {
             v.push((k.into(), mk(rel)));
         }
         v
-    }
-
-    /// idle minutes before an app that started on demand is stopped again (0: keep it running)
-    pub fn idle(&self, key: &str, default_min: u64) -> Policy {
-        if !self.cfg.on_or("HOMESUITE_ON_DEMAND", false) {
-            return Policy::Always;
-        }
-        match self.cfg.num(key, default_min) {
-            0 => Policy::OnDemand { idle: None },
-            m => Policy::OnDemand {
-                idle: Some(Duration::from_secs(m * 60)),
-            },
-        }
     }
 }
 
@@ -243,7 +230,6 @@ pub fn chat(e: &Env) -> Option<Chat> {
         port: hport,
         health: Some("/_matrix/client/versions".into()),
         start_timeout: Duration::from_secs(120),
-        policy: Policy::Always,
         prepare: None,
         stop: None,
     }];
@@ -469,7 +455,6 @@ fn bridge(
         port,
         health: None,
         start_timeout: Duration::from_secs(120),
-        policy: Policy::Always,
         prepare: None,
         stop: None,
     })
@@ -607,7 +592,6 @@ pub fn search(e: &Env) -> Option<Spec> {
         port,
         health: Some("/readyz".into()),
         start_timeout: Duration::from_secs(90),
-        policy: e.idle("SEARCH_IDLE_MIN", 30),
         prepare: None,
         stop: None,
     })
@@ -741,8 +725,6 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
         port,
         health: Some("/api/p/health".into()),
         start_timeout: Duration::from_secs(90),
-        // saved videos download inside the server: once started it keeps running unless set
-        policy: e.idle("TUBEHAUS_IDLE_MIN", 0),
         prepare: None,
         stop: None,
     })
@@ -795,7 +777,6 @@ pub fn gomuks(e: &Env) -> Option<Spec> {
         port,
         health: None,
         start_timeout: Duration::from_secs(60),
-        policy: Policy::Always,
         prepare: None,
         stop: None,
     })
@@ -822,11 +803,7 @@ pub fn redlib(e: &Env) -> Option<Spec> {
         if k.starts_with("REDLIB_")
             && !matches!(
                 k.as_str(),
-                "REDLIB_ENABLE"
-                    | "REDLIB_PORT"
-                    | "REDLIB_LAN"
-                    | "REDLIB_INTERNAL_PORT"
-                    | "REDLIB_IDLE_MIN"
+                "REDLIB_ENABLE" | "REDLIB_PORT" | "REDLIB_LAN" | "REDLIB_INTERNAL_PORT"
             )
         {
             env.push((k.clone(), v.clone()));
@@ -847,7 +824,6 @@ pub fn redlib(e: &Env) -> Option<Spec> {
         port,
         health: None,
         start_timeout: Duration::from_secs(60),
-        policy: e.idle("REDLIB_IDLE_MIN", 30),
         prepare: None,
         stop: None,
     })
@@ -894,7 +870,6 @@ pub fn rss(e: &Env, reddit_port: u16) -> Option<Spec> {
         port,
         health: None,
         start_timeout: Duration::from_secs(60),
-        policy: e.idle("RSS_IDLE_MIN", 30),
         prepare: None,
         stop: None,
     })
@@ -962,7 +937,6 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
             port,
             health: None,
             start_timeout: Duration::from_secs(120),
-            policy: e.idle("FILES_IDLE_MIN", 30),
             prepare: None,
             stop: None,
         },
@@ -1038,7 +1012,6 @@ pub fn manga(e: &Env) -> Option<Spec> {
         port,
         health: Some("/".into()),
         start_timeout: Duration::from_secs(240),
-        policy: e.idle("MANGA_IDLE_MIN", 30),
         prepare: None,
         stop: None,
     })

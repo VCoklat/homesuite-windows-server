@@ -360,7 +360,6 @@ jobs:
       - name: Start everything and wait until each app answers
         shell: pwsh
         env:
-          HOMESUITE_ON_DEMAND: "0"
         run: |
           dist/HomeSuite-Server/HomeSuite-Server.exe --no-browser --exit-after-healthy
           $code = $LASTEXITCODE

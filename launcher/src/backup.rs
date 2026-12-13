@@ -107,10 +107,8 @@ impl Backup {
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r);
-        for (s, ran) in was {
-            if ran || !s.is_on_demand() {
-                s.resume();
-            }
+        for (s, _) in was {
+            s.resume();
         }
         let mut st = self.state.lock().unwrap();
         st.running = false;
@@ -458,14 +456,26 @@ fn walk(
 fn portable_path(rel: &str) -> PathBuf {
     rel.split(['/', '\\'])
         .filter(|c| !c.is_empty() && *c != "." && *c != "..")
-        .map(|c| if cfg!(windows) { windows_name(c) } else { c.to_string() })
+        .map(|c| {
+            if cfg!(windows) {
+                windows_name(c)
+            } else {
+                c.to_string()
+            }
+        })
         .collect()
 }
 
 fn windows_name(c: &str) -> String {
     let mut n: String = c
         .chars()
-        .map(|ch| if "<>:\"|?*".contains(ch) || (ch as u32) < 32 { '_' } else { ch })
+        .map(|ch| {
+            if "<>:\"|?*".contains(ch) || (ch as u32) < 32 {
+                '_'
+            } else {
+                ch
+            }
+        })
         .collect();
     let kept = n.trim_end_matches(['.', ' ']).len();
     let cut = n.len() - kept;

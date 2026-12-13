@@ -606,11 +606,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
 
     // ---- wait for what always runs
     let mut code = if fatal { 1 } else { 0 };
-    let always: Vec<Arc<Service>> = services
-        .iter()
-        .filter(|s| !s.is_on_demand())
-        .cloned()
-        .collect();
+    let always: Vec<Arc<Service>> = services.to_vec();
     for s in &always {
         if !s.ensure_up().await {
             say!(
@@ -633,12 +629,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     );
     for l in &lines {
         say!("launcher", "{l}");
-    }
-    if cfg.on_or("HOMESUITE_ON_DEMAND", false) {
-        say!(
-            "launcher",
-            "Apps other than chat start when first opened and stop again when unused."
-        );
     }
     // the laptop's Wi-Fi hotspot, also without internet (Hotspot.ps1 next to this program)
     if cfg!(windows) && cfg.on_or("HOTSPOT_AUTO", false) {

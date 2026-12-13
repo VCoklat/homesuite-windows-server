@@ -5,7 +5,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,14 +22,6 @@ pub enum Phase {
     Ready,
 }
 
-#[derive(Clone)]
-pub enum Policy {
-    /// started with the launcher and kept running
-    Always,
-    /// started by the first request; stopped after `idle` without use (None: kept once started)
-    OnDemand { idle: Option<Duration> },
-}
-
 /// what to run; `prepare` runs (blocking) before every start, for downloads or config files
 pub struct Spec {
     pub name: String,
@@ -43,7 +35,6 @@ pub struct Spec {
     /// path on `port` that must answer (any HTTP status) for the app to count as alive
     pub health: Option<String>,
     pub start_timeout: Duration,
-    pub policy: Policy,
     pub prepare: Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>,
     /// asks the app to close by itself before it is killed (none needs it now)
     pub stop: Option<Box<dyn Fn() + Send + Sync>>,
@@ -53,34 +44,21 @@ pub struct Service {
     pub spec: Spec,
     phase_tx: watch::Sender<Phase>,
     want: watch::Sender<bool>,
-    last_used: AtomicU64,
-    active: AtomicUsize,
     started_at: AtomicU64,
     pid: AtomicU64,
     stopping_all: AtomicBool,
     kill_now: Mutex<Option<Killer>>,
 }
 
-pub struct Activity(Arc<Service>);
-
-impl Drop for Activity {
-    fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::SeqCst);
-        self.0.last_used.store(now_secs(), Ordering::SeqCst);
-    }
-}
-
 impl Service {
     pub fn new(spec: Spec) -> Arc<Service> {
         let (phase_tx, _) = watch::channel(Phase::Stopped);
-        let always = matches!(spec.policy, Policy::Always);
-        let (want, _) = watch::channel(always);
+        // every app starts with the launcher and is kept running
+        let (want, _) = watch::channel(true);
         let s = Arc::new(Service {
             spec,
             phase_tx,
             want,
-            last_used: AtomicU64::new(now_secs()),
-            active: AtomicUsize::new(0),
             started_at: AtomicU64::new(0),
             pid: AtomicU64::new(0),
             stopping_all: AtomicBool::new(false),
@@ -95,16 +73,8 @@ impl Service {
         *self.phase_tx.borrow()
     }
 
-    /// marks the app as in use for as long as the returned value lives
-    pub fn activity(self: &Arc<Self>) -> Activity {
-        self.active.fetch_add(1, Ordering::SeqCst);
-        self.last_used.store(now_secs(), Ordering::SeqCst);
-        Activity(self.clone())
-    }
-
     /// starts the app when it is not running and waits until it answers
     pub async fn ensure_up(self: &Arc<Self>) -> bool {
-        self.last_used.store(now_secs(), Ordering::SeqCst);
         if self.phase() == Phase::Ready {
             return true;
         }
@@ -158,10 +128,6 @@ impl Service {
         }
     }
 
-    pub fn is_on_demand(&self) -> bool {
-        matches!(self.spec.policy, Policy::OnDemand { .. })
-    }
-
     async fn run(self: Arc<Self>) {
         let mut fails = 0u32;
         let mut want_rx = self.want.subscribe();
@@ -200,9 +166,6 @@ impl Service {
                     let killer = Arc::new(killer);
                     *self.kill_now.lock().unwrap() = Some(killer.as_ref().clone());
                     self.started_at.store(now_secs(), Ordering::SeqCst);
-                    if self.is_on_demand() {
-                        say!("launcher", "{}: starting", self.spec.label);
-                    }
                     // ready once the port answers
                     let port = self.spec.port;
                     let ready = async {
@@ -224,14 +187,6 @@ impl Service {
                     let code = match exited {
                         None => {
                             self.phase_tx.send_replace(Phase::Ready);
-                            if self.is_on_demand() {
-                                say!(
-                                    "launcher",
-                                    "{}: ready after {}s",
-                                    self.spec.label,
-                                    now_secs() - t0
-                                );
-                            }
                             tokio::select! {
                                 code = child.wait() => Some(code),
                                 _ = until(&mut want_rx, false) => {
@@ -248,13 +203,6 @@ impl Service {
                     self.phase_tx.send_replace(Phase::Stopped);
                     killer.kill(); // whatever it left behind
                     if !self.wanted() || self.stopping_all.load(Ordering::SeqCst) {
-                        if self.is_on_demand() && !self.stopping_all.load(Ordering::SeqCst) {
-                            say!(
-                                "launcher",
-                                "{}: stopped (not used for a while; starts again when opened)",
-                                self.spec.label
-                            );
-                        }
                         if self.stopping_all.load(Ordering::SeqCst) {
                             return;
                         }
@@ -328,7 +276,7 @@ impl Service {
         Ok((child, killer))
     }
 
-    /// stops it when unused for its idle time; restarts it when it stops answering (checked every 5 minutes; after a miss, 3 checks a minute apart)
+    /// restarts it when it stops answering (checked every 5 minutes; after a miss, 3 checks a minute apart)
     async fn watchdog(self: Arc<Self>) {
         let mut misses = 0;
         let mut tick = 0u64;
@@ -338,13 +286,6 @@ impl Service {
             if self.phase() != Phase::Ready {
                 misses = 0;
                 continue;
-            }
-            if let Policy::OnDemand { idle: Some(idle) } = self.spec.policy {
-                let quiet = now_secs().saturating_sub(self.last_used.load(Ordering::SeqCst));
-                if self.active.load(Ordering::SeqCst) == 0 && quiet >= idle.as_secs() {
-                    self.stop();
-                    continue;
-                }
             }
             let Some(path) = &self.spec.health else {
                 continue;

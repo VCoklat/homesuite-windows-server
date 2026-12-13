@@ -35,8 +35,10 @@ fn compressible(p: &Path) -> bool {
 }
 
 fn gzip_bytes(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut enc =
-        flate2::write::GzEncoder::new(Vec::with_capacity(raw.len() / 3), flate2::Compression::new(6));
+    let mut enc = flate2::write::GzEncoder::new(
+        Vec::with_capacity(raw.len() / 3),
+        flate2::Compression::new(6),
+    );
     enc.write_all(raw).ok()?;
     enc.finish().ok()
 }
@@ -92,13 +94,19 @@ pub fn run(root: &Path, dirs: &[&str]) {
                     {
                         continue;
                     }
-                    let Some(out) = (if ext == "br" { brotli_bytes(&raw) } else { gzip_bytes(&raw) })
-                    else {
+                    let Some(out) = (if ext == "br" {
+                        brotli_bytes(&raw)
+                    } else {
+                        gzip_bytes(&raw)
+                    }) else {
                         continue;
                     };
                     if (out.len() as f64) < raw.len() as f64 * 0.9 {
                         let tmp = out_p.with_extension(format!("{ext}.tmp"));
-                        if fs::write(&tmp, &out).is_ok() && fs::rename(&tmp, &out_p).is_ok() && ext == "br" {
+                        if fs::write(&tmp, &out).is_ok()
+                            && fs::rename(&tmp, &out_p).is_ok()
+                            && ext == "br"
+                        {
                             saved += (raw.len() - out.len()) as u64;
                         }
                     }

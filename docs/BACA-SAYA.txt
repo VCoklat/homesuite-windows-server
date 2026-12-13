@@ -26,9 +26,11 @@ PORT
 
 SELALU MENYALA
 Semua aplikasi menyala bersama HomeSuite dan terus menyala, jadi langsung terbuka tanpa menunggu.
-Mau hemat memori: HOMESUITE_ON_DEMAND=1 di homesuite.env. Aplikasi berat (Cari, TubeHaus, Reddit,
-RSS, File, Manga) lalu baru menyala saat dibuka dan mati sendiri setelah 30 menit tidak dipakai;
-Chat tetap selalu menyala. Halaman awal menunjukkan status tiap aplikasi (menyala / siaga).
+Halaman awal menunjukkan status tiap aplikasi. Aplikasi yang berhenti menjawab dinyalakan ulang sendiri.
+
+PINDAH ANTARA WINDOWS DAN LINUX
+Backup (zip) dari Windows bisa dipulihkan di Linux dan sebaliknya. Nama file yang tidak diizinkan
+Windows disesuaikan otomatis saat dipulihkan.
 
 HOTSPOT TANPA INTERNET
 Laptop bisa jadi hotspot Wi-Fi walau tidak tersambung ke internet, supaya HP tetap bisa memakai
