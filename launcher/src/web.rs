@@ -557,6 +557,8 @@ pub async fn proxy(mut req: Req, ctx: &Ctx, port: u16, proto: &str, path: Option
         Ok(resp) => {
             let (mut parts, body) = resp.into_parts();
             strip_hop(&mut parts.headers);
+            // the HomeSuite desktop shows each app in a window (a frame from another port)
+            parts.headers.remove(header::X_FRAME_OPTIONS);
             Response::from_parts(parts, body.map_err(io_err).boxed())
         }
         Err(e) => {

@@ -377,7 +377,6 @@ pub fn tubehaus(web: PathBuf, server: Arc<Service>, auth: TubeAuth) -> Handler {
             let mut r = tube_inner(req, ctx, &web, &server, &auth).await;
             set(&mut r, "referrer-policy", "same-origin");
             set(&mut r, "x-content-type-options", "nosniff");
-            set(&mut r, "x-frame-options", "SAMEORIGIN");
             set(
                 &mut r,
                 "permissions-policy",

@@ -28,6 +28,10 @@ SELALU MENYALA
 Semua aplikasi menyala bersama HomeSuite dan terus menyala, jadi langsung terbuka tanpa menunggu.
 Halaman awal menunjukkan status tiap aplikasi. Aplikasi yang berhenti menjawab dinyalakan ulang sendiri.
 
+DESKTOP HOMESUITE
+Buka http://<alamat-server>:9400/desktop/ : semua aplikasi dalam jendela (taskbar, menu Mulai),
+seperti di Windows. Setiap aplikasi tetap bisa dibuka sendiri di port-nya.
+
 PINDAH ANTARA WINDOWS DAN LINUX
 Backup (zip) dari Windows bisa dipulihkan di Linux dan sebaliknya. Nama file yang tidak diizinkan
 Windows disesuaikan otomatis saat dipulihkan.

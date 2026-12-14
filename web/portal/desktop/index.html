@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1d33">
+<title>Desktop HomeSuite</title>
+<link rel="icon" href="../icons/home.svg">
+<style>
+  :root { --bar: 48px; --glass: rgba(20, 28, 44, .78); --line: rgba(255,255,255,.12); --text: #eef2f8; --accent: #4c9bff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.35 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; color: var(--text); }
+  body { background: radial-gradient(1200px 700px at 70% 110%, #2f6fd6 0%, transparent 60%), radial-gradient(900px 600px at 10% -10%, #6b3fd6 0%, transparent 55%), linear-gradient(160deg, #0b1d33, #102a4c 60%, #0d1f38); user-select: none; -webkit-user-select: none; }
+  #icons { position: absolute; inset: 12px 12px calc(var(--bar) + 12px) 12px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 96px); grid-auto-columns: 88px; gap: 6px; align-content: start; }
+  .icon { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border-radius: 8px; cursor: default; text-align: center; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.7); font-size: 12.5px; border: 1px solid transparent; }
+  .icon img { width: 44px; height: 44px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.35)); }
+  .icon:hover { background: rgba(255,255,255,.10); }
+  .icon.sel { background: rgba(76,155,255,.28); border-color: rgba(76,155,255,.55); }
+  .icon.off { opacity: .4; }
+
+  .win { position: absolute; display: flex; flex-direction: column; min-width: 320px; min-height: 220px; background: #1b2232; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.5); overflow: hidden; }
+  .win.active { border-color: rgba(76,155,255,.55); }
+  .win.max { inset: 0 0 var(--bar) 0 !important; width: auto !important; height: auto !important; border-radius: 0; }
+  .win.min { display: none; }
+  .title { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding-left: 10px; background: #232c40; cursor: default; touch-action: none; }
+  .title img { width: 18px; height: 18px; }
+  .title b { flex: 1; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title button { width: 44px; height: 36px; border: 0; background: none; color: var(--text); font-size: 15px; cursor: pointer; }
+  .title button:hover { background: rgba(255,255,255,.1); }
+  .title button.x:hover { background: #c42b1c; }
+  .body { position: relative; flex: 1; background: #fff; }
+  .body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .shield { position: absolute; inset: 0; display: none; }
+  body.dragging .shield { display: block; }
+  .grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none; }
+
+  #bar, #menu { z-index: 2000000000; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar); display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); border-top: 1px solid var(--line); padding: 0 8px; }
+  #bar .tb { height: 40px; min-width: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; position: relative; }
+  #bar .tb:hover { background: rgba(255,255,255,.1); }
+  #bar .tb img { width: 24px; height: 24px; }
+  #bar .tb.open::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 6px; height: 3px; margin-left: -3px; border-radius: 2px; background: #9aa6b8; }
+  #bar .tb.active::after { width: 16px; margin-left: -8px; background: var(--accent); }
+  #clock { position: absolute; right: 12px; text-align: right; font-size: 12px; line-height: 1.3; }
+  #start svg { width: 22px; height: 22px; }
+
+  #menu { position: absolute; left: 50%; bottom: calc(var(--bar) + 10px); width: min(560px, calc(100vw - 20px)); transform: translateX(-50%); background: var(--glass); backdrop-filter: blur(30px) saturate(1.4); -webkit-backdrop-filter: blur(30px) saturate(1.4); border: 1px solid var(--line); border-radius: 12px; padding: 20px; box-shadow: 0 20px 60px rgba(0,0,0,.5); display: none; }
+  #menu.show { display: block; }
+  #menu input { width: 100%; padding: 9px 12px; border-radius: 20px; border: 1px solid var(--line); background: rgba(0,0,0,.25); color: var(--text); font: inherit; outline: none; }
+  #menu h3 { margin: 16px 4px 8px; font-size: 13px; font-weight: 600; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 4px; }
+  #grid .icon { text-shadow: none; }
+  #menu .foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 12.5px; }
+  #menu .foot a { color: var(--text); }
+
+  /* phones: one app at a time, full screen */
+  @media (max-width: 700px) {
+    .win { inset: 0 0 var(--bar) 0 !important; width: auto !important; height: auto !important; border-radius: 0; }
+    .grip, .title .mx { display: none; }
+    #clock { display: none; }
+    #bar { justify-content: flex-start; overflow-x: auto; }
+  }
+</style>
+</head>
+<body>
+<div id="icons"></div>
+<div id="menu">
+  <input id="q" placeholder="Cari aplikasi" autocomplete="off">
+  <h3>Aplikasi</h3>
+  <div id="grid"></div>
+  <div class="foot"><a href="../">Halaman awal HomeSuite</a><span id="ip"></span></div>
+</div>
+<div id="bar">
+  <button class="tb" id="start" title="Mulai"><svg viewBox="0 0 24 24"><path fill="#4c9bff" d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg></button>
+  <span id="tasks" style="display:contents"></span>
+  <div id="clock"></div>
+</div>
+<script>
+// HomeSuite desktop: every app in a window. The apps stay on their own ports, so each one can also be opened alone.
+const APPS = [
+  { id: 'chat', name: 'Chat', icon: 'chat' },
+  { id: 'office', name: 'Office', icon: 'office' },
+  { id: 'pdf', name: 'PDF', icon: 'pdf' },
+  { id: 'player', name: 'Pemutar', icon: 'player' },
+  { id: 'files', name: 'File', icon: 'files', http: true },
+  { id: 'search', name: 'Cari', icon: 'search' },
+  { id: 'tube', name: 'TubeHaus', icon: 'tube', http: true },
+  { id: 'reddit', name: 'Reddit', icon: 'reddit', http: true },
+  { id: 'rss', name: 'RSS', icon: 'rss', http: true },
+  { id: 'manga', name: 'Manga', icon: 'manga', http: true },
+  { id: 'firefox', name: 'Firefox', icon: 'firefox', path: 'firefox/' },
+];
+const $ = (s, el = document) => el.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
+const iconSrc = (a) => '../icons/' + a.icon + '.svg';
+let ports = {}, z = 10, wins = [], seq = 0;
+
+function urlOf(a) {
+  if (a.path) return new URL('../' + a.path, location.href).href;
+  const p = ports[a.id];
+  return p ? (a.http ? 'http://' : 'https://') + location.hostname + ':' + p + '/' : null;
+}
+function available(a) { return a.path ? a.ok !== false : !!ports[a.id]; }
+
+function makeIcon(a, onOpen) {
+  const d = el('div', 'icon' + (available(a) ? '' : ' off'));
+  d.innerHTML = '<img alt="" src="' + iconSrc(a) + '"><span>' + a.name + '</span>';
+  d.title = available(a) ? a.name : a.name + ' (tidak aktif)';
+  d.onclick = (e) => { document.querySelectorAll('#icons .icon.sel').forEach(x => x.classList.remove('sel')); d.classList.add('sel'); if (onOpen && (e.detail === 1 && matchMedia('(pointer:coarse)').matches)) onOpen(); };
+  d.ondblclick = () => onOpen && onOpen();
+  return d;
+}
+
+function render() {
+  const icons = $('#icons'); icons.innerHTML = '';
+  const grid = $('#grid'); grid.innerHTML = '';
+  const q = $('#q').value.trim().toLowerCase();
+  for (const a of APPS) {
+    if (!available(a) && a.path) continue;
+    icons.append(makeIcon(a, () => open(a)));
+    if (!q || a.name.toLowerCase().includes(q)) {
+      const g = makeIcon(a, () => { open(a); menu(false); });
+      g.onclick = () => { open(a); menu(false); };
+      grid.append(g);
+    }
+  }
+}
+
+function focus(w) {
+  wins.forEach(x => x.el.classList.toggle('active', x === w));
+  if (w) { w.el.style.zIndex = ++z; w.el.classList.remove('min'); }
+  tasks();
+}
+
+function open(a) {
+  const url = urlOf(a);
+  if (!url) return;
+  const existing = wins.find(w => w.app === a);
+  if (existing) return focus(existing);
+  const w = { app: a, id: ++seq };
+  const e = w.el = el('div', 'win');
+  const W = Math.min(1100, innerWidth - 80), H = Math.min(720, innerHeight - 140);
+  const off = (wins.length % 6) * 28;
+  Object.assign(e.style, { left: Math.max(10, (innerWidth - W) / 2 - 80 + off) + 'px', top: Math.max(10, (innerHeight - H) / 2 - 40 + off) + 'px', width: W + 'px', height: H + 'px' });
+  e.innerHTML = '<div class="title"><img alt=""><b></b><button class="nt" title="Buka di tab baru">&#8599;</button><button class="mn" title="Kecilkan">&#8212;</button><button class="mx" title="Perbesar">&#9744;</button><button class="x" title="Tutup">&#10005;</button></div><div class="body"><iframe allow="autoplay; fullscreen; clipboard-read; clipboard-write; camera; microphone; display-capture"></iframe><div class="shield"></div></div><div class="grip"></div>';
+  $('.title img', e).src = iconSrc(a);
+  $('.title b', e).textContent = a.name;
+  $('iframe', e).src = url;
+  $('.nt', e).onclick = () => window.open(url, '_blank', 'noopener');
+  $('.mn', e).onclick = (ev) => { ev.stopPropagation(); e.classList.add('min'); focus(null); };
+  $('.mx', e).onclick = () => e.classList.toggle('max');
+  $('.x', e).onclick = (ev) => { ev.stopPropagation(); e.remove(); wins = wins.filter(x => x !== w); tasks(); };
+  $('.title', e).ondblclick = (ev) => { if (ev.target.tagName !== 'BUTTON') e.classList.toggle('max'); };
+  e.addEventListener('pointerdown', () => focus(w), true);
+  drag($('.title', e), (dx, dy, s) => { if (e.classList.contains('max')) return; e.style.left = s.l + dx + 'px'; e.style.top = Math.max(0, s.t + dy) + 'px'; }, () => ({ l: e.offsetLeft, t: e.offsetTop }));
+  drag($('.grip', e), (dx, dy, s) => { e.style.width = Math.max(320, s.w + dx) + 'px'; e.style.height = Math.max(220, s.h + dy) + 'px'; }, () => ({ w: e.offsetWidth, h: e.offsetHeight }));
+  document.body.append(e);
+  wins.push(w);
+  focus(w);
+}
+
+function drag(handle, move, start) {
+  handle.addEventListener('pointerdown', (ev) => {
+    if (ev.target.tagName === 'BUTTON') return;
+    const x0 = ev.clientX, y0 = ev.clientY, s = start();
+    handle.setPointerCapture(ev.pointerId);
+    document.body.classList.add('dragging');
+    const mv = (m) => move(m.clientX - x0, m.clientY - y0, s);
+    const up = () => { document.body.classList.remove('dragging'); handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); };
+    handle.addEventListener('pointermove', mv);
+    handle.addEventListener('pointerup', up);
+  });
+}
+
+function tasks() {
+  const t = $('#tasks'); t.innerHTML = '';
+  const top = wins.filter(w => !w.el.classList.contains('min')).sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0];
+  for (const w of wins) {
+    const b = el('button', 'tb open' + (w === top && w.el.classList.contains('active') ? ' active' : ''));
+    b.title = w.app.name;
+    b.innerHTML = '<img alt="" src="' + iconSrc(w.app) + '">';
+    b.onclick = () => { if (w === top && !w.el.classList.contains('min')) { w.el.classList.add('min'); focus(null); } else focus(w); };
+    t.append(b);
+  }
+}
+
+function menu(show) { $('#menu').classList.toggle('show', show); if (show) { $('#q').value = ''; render(); setTimeout(() => $('#q').focus(), 0); } }
+$('#start').onclick = (e) => { e.stopPropagation(); menu(!$('#menu').classList.contains('show')); };
+$('#menu').onclick = (e) => e.stopPropagation();
+document.addEventListener('click', () => menu(false));
+$('#q').oninput = render;
+$('#q').onkeydown = (e) => { if (e.key === 'Enter') { const g = $('#grid .icon:not(.off)'); if (g) g.click(); } if (e.key === 'Escape') menu(false); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Meta' || (e.ctrlKey && e.key === 'Escape')) menu(!$('#menu').classList.contains('show')); });
+
+function clock() {
+  const d = new Date();
+  $('#clock').innerHTML = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + '<br>' + d.toLocaleDateString('id-ID', { day: 'numeric', month: 'numeric', year: 'numeric' });
+}
+setInterval(clock, 10000); clock();
+$('#ip').textContent = location.host;
+
+fetch('../ports.json', { cache: 'no-store' }).then(r => r.json()).then(p => { ports = p; render(); }).catch(render);
+// Firefox only when it is installed
+fetch('../firefox/', { method: 'HEAD' }).then(r => { APPS.find(a => a.id === 'firefox').ok = r.ok; render(); }).catch(() => { APPS.find(a => a.id === 'firefox').ok = false; render(); });
+render();
+</script>
+</body>
+</html>
