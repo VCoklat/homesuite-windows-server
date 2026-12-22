@@ -994,6 +994,13 @@ pub fn manga(e: &Env) -> Option<Spec> {
         ),
         "-Djava.util.prefs.userRoot=.".into(),
     ];
+    // smaller Java objects, so less memory (Java 25; an older Java ignores it)
+    if e.cfg.get("MANGA_COMPACT_HEADERS") != Some("0") {
+        args.extend([
+            "-XX:+IgnoreUnrecognizedVMOptions".into(),
+            "-XX:+UseCompactObjectHeaders".into(),
+        ]);
+    }
     if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
         args.extend([
             prop("authMode", "basic_auth"),

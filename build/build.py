@@ -352,6 +352,11 @@ def jlink_manga(swdir, jdk, record):
     shutil.rmtree(jre)
     os.rename(new, jre)
     record["manga java"] = f"jlink {major(have)} ({before >> 20} MB -> {after >> 20} MB)"
+    # the class archive for the launcher's flags: Java starts faster and shares that memory
+    dump = [os.path.join(swdir, "jre", "bin", "java"), "-XX:+UseSerialGC", "-XX:+IgnoreUnrecognizedVMOptions",
+            "-XX:+UseCompactObjectHeaders", "-Xshare:dump"]
+    if subprocess.call(dump, stdout=subprocess.DEVNULL):
+        print("  manga: no class archive could be made (Java still runs, it starts a little slower)", flush=True)
     print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
 
 

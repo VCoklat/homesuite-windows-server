@@ -453,6 +453,8 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             ffprobe: env.bin("ffprobe"),
             dir: data.join("player"),
             max_bytes: cfg.num("PLAYER_MAX_GB", 20) << 30,
+            hardware: cfg.get("PLAYER_ENCODER") != Some("x264"),
+            encoder: Default::default(),
         });
         m.clean(true);
         site!(

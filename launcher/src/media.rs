@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::TryStreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use http_body::Frame;
 use http_body_util::{BodyExt, StreamBody};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Response, StatusCode};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdout, Command};
 
 use crate::say;
 use crate::web::*;
@@ -22,6 +23,55 @@ pub struct Media {
     pub ffprobe: PathBuf,
     pub dir: PathBuf,
     pub max_bytes: u64,
+    /// try the graphics chip's H.264 encoder before x264 (PLAYER_ENCODER=x264 turns this off)
+    pub hardware: bool,
+    pub encoder: tokio::sync::OnceCell<Encoder>,
+}
+
+pub type Encoder = &'static [&'static str];
+
+const X264: Encoder = &[
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+];
+
+/// NVIDIA, Intel Quick Sync, AMD: much less CPU and power than x264, when the PC has one
+const HARDWARE: [Encoder; 3] = [
+    &[
+        "-c:v",
+        "h264_nvenc",
+        "-preset",
+        "p4",
+        "-rc",
+        "vbr",
+        "-cq",
+        "23",
+        "-b:v",
+        "0",
+        "-pix_fmt",
+        "yuv420p",
+    ],
+    &[
+        "-c:v",
+        "h264_qsv",
+        "-preset",
+        "veryfast",
+        "-global_quality",
+        "23",
+        "-pix_fmt",
+        "nv12",
+    ],
+    &[
+        "-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24",
+        "-pix_fmt", "yuv420p",
+    ],
+];
+
+fn ffmpeg_command(exe: &PathBuf, args: &[String]) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    cmd
 }
 
 fn valid_id(id: &str) -> bool {
@@ -177,7 +227,98 @@ impl Media {
     }
 
     /// ffmpeg arguments for one start time and sound track: copies what browsers play, converts the rest
-    async fn args(&self, file: &PathBuf, t: f64, a: usize) -> Vec<String> {
+    /// does this encoder open on this PC? (listed by ffmpeg is not enough: it needs the chip and driver)
+    async fn works(&self, video: Encoder) -> bool {
+        let mut args: Vec<String> = [
+            "-hide_banner",
+            "-loglevel",
+            "quiet",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:size=640x360:rate=25",
+            "-frames:v",
+            "5",
+        ]
+        .map(String::from)
+        .into();
+        args.extend(video.iter().map(|s| s.to_string()));
+        args.extend(["-f", "null", "-"].map(String::from));
+        let run = ffmpeg_command(&self.ffmpeg, &args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        matches!(
+            tokio::time::timeout(Duration::from_secs(10), run).await,
+            Ok(Ok(s)) if s.success()
+        )
+    }
+
+    async fn encoder(&self) -> Encoder {
+        self.encoder
+            .get_or_init(|| async {
+                if self.hardware {
+                    for e in HARDWARE {
+                        if self.works(e).await {
+                            say!("player", "video conversion uses {}", e[1]);
+                            return e;
+                        }
+                    }
+                }
+                X264
+            })
+            .await
+    }
+
+    /// ffmpeg converting to MP4 on its standard output, with the first piece already read: a
+    /// hardware encoder that does not start (all its sessions in use, say) is replaced by x264
+    async fn start_stream(
+        &self,
+        file: &PathBuf,
+        t: f64,
+        a: usize,
+    ) -> Option<(Child, ChildStdout, Vec<u8>)> {
+        let mut video = self.encoder().await;
+        loop {
+            let mut args = self.args(file, t, a, video).await;
+            args.extend(
+                [
+                    "-f",
+                    "mp4",
+                    "-movflags",
+                    "frag_keyframe+empty_moov+default_base_moof",
+                    "pipe:1",
+                ]
+                .map(String::from),
+            );
+            let mut child = ffmpeg_command(&self.ffmpeg, &args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .ok()?;
+            let mut stdout = child.stdout.take()?;
+            if let Some(err) = child.stderr.take() {
+                tokio::spawn(async move {
+                    use tokio::io::AsyncBufReadExt;
+                    let mut l = tokio::io::BufReader::new(err).lines();
+                    while let Ok(Some(line)) = l.next_line().await {
+                        say!("player", "{line}");
+                    }
+                });
+            }
+            let mut first = vec![0; 64 * 1024];
+            let n = stdout.read(&mut first).await.unwrap_or(0);
+            if n == 0 && video != X264 && !child.wait().await.is_ok_and(|s| s.success()) {
+                say!("player", "{} did not start: using libx264", video[1]);
+                video = X264;
+                continue;
+            }
+            first.truncate(n);
+            return Some((child, stdout, first));
+        }
+    }
+
+    async fn args(&self, file: &PathBuf, t: f64, a: usize, video: Encoder) -> Vec<String> {
         let out = tokio::process::Command::new(&self.ffprobe)
             .args(["-v", "error", "-print_format", "json", "-show_streams"])
             .arg(file)
@@ -213,23 +354,8 @@ impl Media {
             if plain_h264 {
                 args.extend(["-c:v".into(), "copy".into()]);
             } else {
-                args.extend(
-                    [
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "veryfast",
-                        "-crf",
-                        "23",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-vf",
-                        "scale='min(1920,iw)':-2",
-                        "-g",
-                        "48",
-                    ]
-                    .map(String::from),
-                );
+                args.extend(video.iter().map(|s| s.to_string()));
+                args.extend(["-vf", "scale='min(1920,iw)':-2", "-g", "48"].map(String::from));
             }
         } else {
             args.push("-vn".into());
@@ -256,48 +382,22 @@ impl Media {
             .unwrap_or(0.0)
             .max(0.0);
         let a: usize = query(req, "a").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut args = self.args(&file, t, a).await;
-        args.extend(
-            [
-                "-f",
-                "mp4",
-                "-movflags",
-                "frag_keyframe+empty_moov+default_base_moof",
-                "pipe:1",
-            ]
-            .map(String::from),
-        );
-        let mut cmd = tokio::process::Command::new(&self.ffmpeg);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
-        let Ok(mut child) = cmd.spawn() else {
+        let Some((child, stdout, first)) = self.start_stream(&file, t, a).await else {
             return text(StatusCode::INTERNAL_SERVER_ERROR, "ffmpeg did not start");
         };
-        let stdout = child.stdout.take().unwrap();
-        if let Some(err) = child.stderr.take() {
-            tokio::spawn(async move {
-                use tokio::io::AsyncBufReadExt;
-                let mut l = tokio::io::BufReader::new(err).lines();
-                while let Ok(Some(line)) = l.next_line().await {
-                    say!("player", "{line}");
-                }
-            });
-        }
         // the child lives as long as the stream: a closed tab stops ffmpeg
         let child = Arc::new(tokio::sync::Mutex::new(child));
         let keep = child.clone();
-        let stream = tokio_util::io::ReaderStream::with_capacity(stdout, 64 * 1024).map_ok(
-            move |b: Bytes| {
+        let stream = futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::from(first))])
+            .chain(tokio_util::io::ReaderStream::with_capacity(
+                stdout,
+                64 * 1024,
+            ))
+            .map_ok(move |b: Bytes| {
                 let _ = &keep;
                 Frame::data(b)
-            },
-        );
-        let mut r = Response::new(StreamBody::new(stream).boxed());
+            });
+        let mut r = Response::new(BodyExt::boxed(StreamBody::new(stream)));
         r.headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
         r.headers_mut()
@@ -348,35 +448,53 @@ impl Media {
         let list = dir.join("index.m3u8");
         if !dir.exists() {
             let _ = tokio::fs::create_dir_all(&dir).await;
-            let mut args = self.args(&file, 0.0, a).await;
-            args.extend(
-                [
-                    "-f",
-                    "hls",
-                    "-hls_time",
-                    "4",
-                    "-hls_playlist_type",
-                    "event",
-                    "-hls_segment_filename",
-                ]
-                .map(String::from),
-            );
-            args.push(dir.join("s%05d.ts").to_string_lossy().into());
-            args.push(list.to_string_lossy().into());
-            let mut cmd = tokio::process::Command::new(&self.ffmpeg);
-            cmd.args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            #[cfg(windows)]
-            cmd.creation_flags(0x0800_0000);
-            if let Ok(mut child) = cmd.spawn() {
+            let video = self.encoder().await;
+            let out: Vec<String> = [
+                "-f",
+                "hls",
+                "-hls_time",
+                "4",
+                "-hls_playlist_type",
+                "event",
+                "-hls_segment_filename",
+            ]
+            .map(String::from)
+            .into_iter()
+            .chain([
+                dir.join("s%05d.ts").to_string_lossy().into(),
+                list.to_string_lossy().into(),
+            ])
+            .collect();
+            let mut args = self.args(&file, 0.0, a, video).await;
+            args.extend(out.iter().cloned());
+            // what to run instead should the hardware encoder not start
+            let mut fallback = None;
+            if video != X264 {
+                let mut args = self.args(&file, 0.0, a, X264).await;
+                args.extend(out);
+                fallback = Some(args);
+            }
+            let ffmpeg = self.ffmpeg.clone();
+            let spawn = move |args: &[String]| {
+                ffmpeg_command(&ffmpeg, args)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            };
+            if let Ok(mut child) = spawn(&args) {
                 let file = file.clone();
+                let list = list.clone();
                 tokio::spawn(async move {
                     // stops when the upload is cleaned away
                     loop {
                         tokio::select! {
-                            _ = child.wait() => break,
+                            status = child.wait() => {
+                                let failed = !status.is_ok_and(|s| s.success()) && !list.exists();
+                                match fallback.take().filter(|_| failed).and_then(|a| spawn(&a).ok()) {
+                                    Some(next) => child = next,
+                                    None => break,
+                                }
+                            }
                             _ = tokio::time::sleep(Duration::from_secs(30)) => if !file.exists() { let _ = child.kill().await; break; }
                         }
                     }
@@ -412,5 +530,53 @@ impl Media {
         r.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// needs ffmpeg and ffprobe on PATH; does nothing without them
+    #[tokio::test]
+    async fn converts_and_falls_back_to_x264() {
+        let dir = std::env::temp_dir().join(format!("hs-media-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("in.avi");
+        let args: Vec<String> = [
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=25",
+            "-t",
+            "1",
+            "-c:v",
+            "mpeg4",
+        ]
+        .map(String::from)
+        .into();
+        let mut make = ffmpeg_command(&"ffmpeg".into(), &args);
+        if !make.arg(&file).status().await.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let media = Media {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+            dir: dir.clone(),
+            max_bytes: 0,
+            hardware: true,
+            // as if a hardware encoder had been picked and then could not open
+            encoder: tokio::sync::OnceCell::new_with(Some(&["-c:v", "no_such_encoder"])),
+        };
+        let (mut child, mut out, mut mp4) = media.start_stream(&file, 0.0, 0).await.unwrap();
+        out.read_to_end(&mut mp4).await.unwrap();
+        assert!(child.wait().await.unwrap().success());
+        assert_eq!(&mp4[4..8], b"ftyp");
+        assert!(media.works(X264).await);
+        assert!(!media.works(&["-c:v", "no_such_encoder"]).await);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
