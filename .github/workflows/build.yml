@@ -223,7 +223,8 @@ jobs:
         working-directory: tuwunel-src
         shell: pwsh
         env:
-          RUSTFLAGS: -C target-feature=+crt-static
+          # no PDB: since Tuwunel 2.1 it overflows the linker's limit (LNK4319), and it is not shipped anyway
+          RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/DEBUG:NONE
         run: |
           $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
           cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
