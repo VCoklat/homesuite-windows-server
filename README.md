@@ -22,7 +22,7 @@ sama dengan versi lama, jadi perangkat yang sudah memasangnya tidak perlu memasa
 rute TubeHaus, dan pengawas proses (Windows Job Object: menutup launcher menutup semua app).
 
 Supaya ringan:
-- App berat menyala saat dibuka dan mati sendiri bila lama tidak dipakai; Chat/WhatsApp selalu menyala.
+- Semua app menyala bersama HomeSuite dan tetap berjalan sampai HomeSuite ditutup; tiap app diatur agar hemat memori.
 - Satu runtime JavaScript (bun) untuk mesin pencari, SABR TubeHaus, dan tantangan yt-dlp; tanpa deno.
 - yt-dlp berjalan dengan Python bawaan (`python -m yt_dlp`), bukan yt-dlp.exe dengan Python kedua.
 - Java untuk Manga dipangkas dengan jlink.
@@ -60,10 +60,15 @@ GitHub Actions (`.github/workflows/build.yml`) membangun semuanya: halaman gomuk
 lalu di runner Windows launcher Rust, Tuwunel dan Redlib (Rust), mautrix-whatsapp dan yarr (Go),
 degoog (Bun). `build/build.py` merakit folder (ditambah unduhan rilis: Bun, PdfCraft, TubeHaus,
 Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit), lalu semua app diuji jalan: https tiap
-app, app yang menyala saat dibuka, daftar akun chat dan bot WhatsApp, konversi pemutar, backup saat
+app, daftar akun chat dan bot WhatsApp, konversi pemutar, backup saat
 berjalan dan restore, dan tidak ada proses tersisa setelah launcher dimatikan. `build/components.py`
 memecah folder menjadi komponen update. Angka baru di `RELEASE_VERSION` membuat Release berisi zip
 lengkap, zip lite (tanpa Manga), dan komponen update.
+
+Rilis mingguan: tiap Senin 03:23 UTC (10:23 WIB) workflow membangun ulang dengan yt-dlp, ffmpeg dan MinGit
+terbaru, lalu menerbitkan `vX.Y.Z-weekly.TANGGAL` bila semua uji lolos (`Update.cmd` mengambil rilis terbaru).
+Versi komponen lain tetap mengikuti `UPSTREAM.env`. Bisa juga dijalankan manual: Actions → build → Run workflow
+→ weekly. GitHub menonaktifkan jadwal di repo publik yang 60 hari tanpa aktivitas; aktifkan lagi di tab Actions.
 
 Lisensi: lihat `docs/licenses/NOTICES.txt`. gomuks, newoffice, degoog, TubeHaus, Redlib, dan
 mautrix-whatsapp berlisensi AGPL-3.0; sumber dan perubahan HomeSuite ada di repo ini.

@@ -668,7 +668,9 @@ def main():
         shutil.copyfile(os.path.join(REPO, "scripts", f), os.path.join(out, f))
     copytree(os.path.join(REPO, "docs", "licenses"), os.path.join(out, "LICENSES"))
     with open(os.path.join(out, "VERSIONS.txt"), "w", encoding="utf-8") as f:
-        f.write(f"HomeSuite Server {open(os.path.join(REPO, 'RELEASE_VERSION')).read().strip()}\n")
+        # the weekly rebuild names itself (0.8.2-weekly.20261228) so the updater says which one you have
+        release = os.environ.get("HOMESUITE_VERSION") or open(os.path.join(REPO, "RELEASE_VERSION")).read().strip()
+        f.write(f"HomeSuite Server {release}\n")
         for k, val in record.items():
             f.write(f"{k}: {val}\n")
     print("done:", out)
