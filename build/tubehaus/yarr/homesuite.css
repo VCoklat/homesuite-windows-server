@@ -1,0 +1,47 @@
+/* Added by HomeSuite (build/tubehaus/patch_yarr.py) */
+
+/* the web page itself, in the article's place */
+.hs-web {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+
+  & > iframe {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+    border-top: 1px solid var(--v-border-color);
+    background: #fff;
+  }
+
+  /* two columns: the article opens inside the list, which has no height of its own */
+  &.is-inline {
+    flex: none;
+    height: 80vh;
+  }
+}
+
+/* "Auto-hide sidebar" (on a phone only one column shows anyway) */
+.hs-sidebar-button {
+  display: none;
+}
+
+@media (width >= 768px) {
+  .hs-sidebar-button {
+    display: inline;
+  }
+  #app [data-sidebar="hidden"][data-active] > #col-feed-list {
+    display: none !important;
+  }
+  #app [data-sidebar="hidden"][data-active] > #col-item-list {
+    flex-grow: 1;
+  }
+}
+
+@media (width >= 992px) {
+  #app [data-sidebar="hidden"][data-layout="3column"] > #col-item-list {
+    flex-grow: 0;
+  }
+}

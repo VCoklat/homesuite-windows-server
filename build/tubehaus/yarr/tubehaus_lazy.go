@@ -1,4 +1,4 @@
-// Added by TubeHaus Server for Windows (build/patch_yarr.py): many sites put the real picture in
+// Added by HomeSuite (build/tubehaus/patch_yarr.py): many sites put the real picture in
 // data-src (lazy loading) and a blank placeholder in src, which left big empty gaps in articles.
 package sanitizer
 

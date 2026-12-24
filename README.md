@@ -27,6 +27,8 @@ Supaya ringan:
 - yt-dlp berjalan dengan Python bawaan (`python -m yt_dlp`), bukan yt-dlp.exe dengan Python kedua.
 - Java untuk Manga dipangkas dengan jlink.
 - Satu web server, satu sertifikat, satu Python, satu halaman awal; file web dikompres sekali saja.
+- Hemat data di HP: pesan chat dan halaman semua app dikirim terkompres, file yang tidak berubah tidak dikirim
+  ulang, dan TubeHaus di HP mulai dengan penghemat data (paling tinggi 480p).
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
 - Portabel: setiap app mendapat HOME/AppData/TEMP sendiri di `data\home\<app>`, tidak ada yang ditulis ke C:\Users.
 

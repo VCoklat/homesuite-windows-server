@@ -1,20 +1,24 @@
-// Added by TubeHaus Server for Windows (build/patch_yarr.py): local addresses the reader may
-// fetch (Redlib), and an image proxy that shrinks pictures to save data.
+// Added by HomeSuite (build/tubehaus/patch_yarr.py): local addresses the reader may fetch (Redlib),
+// an image proxy that shrinks pictures to save data, and the page's own files kept by the browser.
 package server
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/jpeg"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "image/gif"
@@ -34,6 +38,39 @@ func allowedLocal(host string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	assetsOnce sync.Once
+	assetsHash string
+)
+
+// assetsVersion names the page's script and styles by their content. They change only with the
+// program, so their address carries this and the browser keeps them; yarr sent them on every visit.
+func (s *Server) assetsVersion() string {
+	assetsOnce.Do(func() {
+		h := sha256.New()
+		if s.StaticFS != nil {
+			for _, name := range []string{"bundle.js", "bundle.css"} {
+				if b, err := fs.ReadFile(s.StaticFS, name); err == nil {
+					h.Write(b)
+				}
+			}
+		}
+		assetsHash = hex.EncodeToString(h.Sum(nil))[:12]
+	})
+	return assetsHash
+}
+
+func (s *Server) keptStatic(next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("v") == s.assetsVersion() {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "max-age=86400") // the icons
+		}
+		next.ServeHTTP(w, r)
+	}
 }
 
 const imgMaxBytes = 20 << 20

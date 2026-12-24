@@ -75,6 +75,7 @@ Daftar chat: filter Semua / Belum dibaca / Grup / Berbintang / Diarsipkan di ata
 kanan sebuah chat (tekan lama di HP) untuk Sematkan, Bintangi, Arsipkan, Bisukan, atau Tandai belum
 dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan. Panggilan suara/video WhatsApp
 tidak bisa diteruskan oleh bridge; notifikasi panggilan masuk tetap muncul sebagai pesan.
+Pesan dikirim ke HP dalam bentuk terkompres (Settings > Low bandwidth mode, menyala sejak awal).
 
 APLIKASI HOMESUITE (SATU APLIKASI UNTUK SEMUA)
 https://<IP-PC>:9408 adalah halaman awal yang bisa dipasang sebagai aplikasi (Instal aplikasi di
@@ -138,17 +139,23 @@ TUBEHAUS (YOUTUBE TANPA IKLAN)
 http://<IP-PC>:8080 — server baru meminta "setup code": 6 digit yang tertulis di jendela hitam.
 yt-dlp berjalan dengan Python bawaan folder ini, dan bun dipakai untuk tantangan JavaScript YouTube.
 Pengaturan TubeHaus ada di halaman pengaturannya; beberapa juga di homesuite.env (bagian TubeHaus).
+Di HP, "Penghemat data" menyala sejak awal: video paling tinggi 480p, dengan format terkecil yang
+didukung chip HP. Kualitas yang dipilih saat menonton tetap berlaku untuk video itu; matikan
+seterusnya di Setelan > Putar > Penghemat data.
 Login "basic": TUBEHAUS_AUTH=basic, TUBEHAUS_USER, dan TUBEHAUS_PASSWORD_HASH dari
   HomeSuite-Server.exe --hash-password
 
 REDDIT DAN RSS
   - Reddit tanpa iklan (Redlib):  http://<IP-PC>:8484
   - Pembaca RSS (yarr):           http://<IP-PC>:7070
-  - Feed dari Reddit: http://localhost:8484/r/indonesia.rss  (di yarr: tombol "+", tempel alamatnya)
-  - Feed diperbarui otomatis setiap 10 menit (ubah di menu gerigi > Refresh).
+  - Feed dari Reddit: http://localhost:8484/r/indonesia.rss  (di yarr: menu "..." di atas daftar feed
+    > New Feed, tempel alamatnya)
+  - Feed diperbarui otomatis setiap 10 menit (ubah di menu "..." yang sama > Auto Refresh).
   - Artikel langsung tampil sebagai halaman web aslinya di dalam pembaca (Auto web view, menyala
-    sejak awal). Menu gerigi: Auto web view, Auto full text, Auto-hide sidebar, Compress images.
-  - Per feed, menu "..." > Article view: Default / Text / Web (Web cocok untuk Reddit).
+    sejak awal). Menu jangkar di kiri atas: Auto web view, Auto full text, Auto-hide sidebar,
+    Compress images, dan tata letak dua atau tiga kolom.
+  - Per feed, menu "..." di atas daftar artikel > Article view: Default / Text / Web (Web cocok
+    untuk Reddit).
   - Auto-redirect link Reddit ke Redlib: folder "redirect" (LibRedirect, Redirector, Tampermonkey).
   - Kalau Reddit memblokir: REDLIB_REDDIT_COOKIE di homesuite.env.
 
@@ -212,5 +219,5 @@ CEK MASALAH
 
 Isi folder: HomeSuite-Server.exe (launcher dan web server, ditulis dengan Rust), apps\ (aplikasi web),
 bin\ (bun, ffmpeg, tuwunel, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
-portabel + yt-dlp), tubehaus\, suwayomi\ (manga: server Rust + Java kecil untuk sumber manga). Versi tiap komponen: VERSIONS.txt.
+portabel + yt-dlp), tubehaus\, suwayomi\ (manga: Suwayomi-Server dengan Java-nya sendiri). Versi tiap komponen: VERSIONS.txt.
 Lisensi: LICENSES\NOTICES.txt

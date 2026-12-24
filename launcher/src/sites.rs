@@ -176,13 +176,18 @@ fn status_json(p: &Portal) -> String {
 }
 
 // ------------------------------------------------------------------------------------- chat
-/// Files of the chat page that change only with a new version, which gomuks sends without a word about
-/// keeping them: each opening of the chat fetched them again (the notification sound alone 150 KB).
-fn chat_file(path: &str) -> bool {
-    path == "/gomuks.png"
+/// How long browsers keep the files of the chat page. gomuks says a week for those named by their
+/// content, which never change, and nothing for the rest: the notification sound (150 KB) and the logo
+/// came again each time the chat was opened.
+fn chat_keep(path: &str) -> Option<&'static str> {
+    if path.starts_with("/assets/") {
+        return Some("max-age=31536000, immutable");
+    }
+    let rest = path == "/gomuks.png"
         || ["/sounds/", "/images/", "/_gomuks/codeblock/"]
             .iter()
-            .any(|p| path.starts_with(p))
+            .any(|p| path.starts_with(p));
+    rest.then_some("max-age=604800")
 }
 
 pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
@@ -207,14 +212,16 @@ pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
                 set(&mut r, "cache-control", "no-cache");
                 r
             } else if let Some(c) = client {
-                let keep = chat_file(&path);
-                if keep {
+                let keep = chat_keep(&path);
+                if keep.is_some() {
                     // whole: browsers keep a part only with an ETag
                     req.headers_mut().remove(header::RANGE);
                 }
                 let mut r = proxy_to(&c, req, &ctx, "https").await;
-                if keep && matches!(r.status(), StatusCode::OK | StatusCode::NOT_MODIFIED) {
-                    set(&mut r, "cache-control", "max-age=604800");
+                if let Some(k) = keep {
+                    if matches!(r.status(), StatusCode::OK | StatusCode::NOT_MODIFIED) {
+                        set(&mut r, "cache-control", k);
+                    }
                 }
                 r
             } else {

@@ -300,9 +300,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Push-Location yarr-src
           npm ci --no-audit --no-fund
-          npm run build -- --minify
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $env:CGO_ENABLED = "1"
+          $env:GOTOOLCHAIN = "auto"
+          # its page: bundled by esbuild, which yarr carries as a Go package
+          go generate ./src/assets
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr.exe ./cmd/yarr
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
@@ -698,7 +701,7 @@ jobs:
           python3 build/tubehaus/patch_yarr.py yarr-src
           rm -rf gomuks-src/web/dist && cp -r web-dist/gomuks-src/web/dist gomuks-src/web/dist
           (cd gomuks-src && go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks ./cmd/gomuks)
-          (cd yarr-src && npm ci --no-audit --no-fund && npm run build -- --minify && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr ./cmd/yarr)
+          (cd yarr-src && npm ci --no-audit --no-fund && go generate ./src/assets && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr ./cmd/yarr)
 
       - uses: oven-sh/setup-bun@v2
         with:
