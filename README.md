@@ -30,7 +30,10 @@ Supaya ringan:
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
 - Portabel: setiap app mendapat HOME/AppData/TEMP sendiri di `data\home\<app>`, tidak ada yang ditulis ke C:\Users.
 
-Backup harian otomatis (plus tombol dan `Backup.cmd`/`Restore.cmd`) mencakup semua data.
+Backup harian otomatis (plus tombol dan `Backup.cmd`/`Restore.cmd`) mencakup semua data, berupa
+folder: file yang tidak pernah berubah di-hard link (NTFS), hanya database dan pengaturan yang disalin,
+dan restore di drive yang sama cukup memindahkan folder. Saat mulai, server chat dan gomuks dinyalakan
+dulu, lalu WhatsApp, lalu yang lain, dan manga terakhir.
 Panduan lengkap: [`docs/BACA-SAYA.txt`](docs/BACA-SAYA.txt). Dari TubeHaus Server lama:
 `HomeSuite-Server.exe --import-tubehaus <folder TubeHaus>`.
 

@@ -1,15 +1,10 @@
 @echo off
 rem Puts a backup back. Close HomeSuite first. The current data folder is kept as data.before-restore-...
+rem A backup folder is moved into place, so it takes seconds. Drag a folder (or an old .zip) onto
+rem this file to restore that one; double-click it to pick from the list.
 setlocal
 cd /d "%~dp0"
-set "ZIP=%~1"
-if not "%ZIP%"=="" goto run
-for /f "usebackq delims=" %%f in (`powershell -NoProfile -STA -Command "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Pilih file backup HomeSuite'; $d.Filter = 'Backup HomeSuite (*.zip)|*.zip'; if (Test-Path backups) { $d.InitialDirectory = (Resolve-Path backups).Path }; if ($d.ShowDialog() -eq 'OK') { $d.FileName }"`) do set "ZIP=%%f"
-if "%ZIP%"=="" (
-  echo Tidak ada file yang dipilih.
-  pause
-  exit /b 1
-)
-:run
-HomeSuite-Server.exe --restore "%ZIP%"
+set "SRC=%~1"
+if "%SRC%"=="" set "SRC=pick"
+HomeSuite-Server.exe --restore "%SRC%"
 pause

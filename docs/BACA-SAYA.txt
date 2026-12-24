@@ -166,16 +166,25 @@ sampai 0.6.1) tidak dipakai lagi dan boleh dihapus.
 
 BACKUP
 Setiap hari jam 03:00 (bisa diatur) semua data (chat dan WhatsApp, manga, RSS, File, TubeHaus, Cari,
-sertifikat) disimpan ke satu file zip di folder "backups"; 7 backup terakhir disimpan. Saat backup,
-aplikasi berhenti sebentar lalu menyala lagi. Cache dan file sementara tidak ikut.
+sertifikat) disimpan sebagai folder "HomeSuite-backup-<tanggal>_<jam>" di folder "backups"; 7 backup
+terakhir disimpan. Cache dan file sementara tidak ikut.
+  - Cepat: media chat, tabel database chat, dan bab manga tidak disalin ulang (hard link, drive NTFS).
+    Yang disalin hanya database dan pengaturan, dan aplikasi cuma berhenti selama itu. File besar lain
+    disalin sekali, lalu backup berikutnya memakainya lagi selama tidak berubah.
+  - Folder backup di drive yang sama TIDAK melindungi kalau drive-nya rusak. Untuk itu pakai BACKUP_DIR
+    di drive lain (backup pertama menyalin semuanya, berikutnya hanya yang berubah).
+  - Jangan mengubah isi folder backup (sebagian filenya sama persis dengan yang dipakai aplikasi).
   - Backup sekarang: tombol "Backup sekarang" di halaman awal (dibuka di PC ini), atau Backup.cmd.
   - Simpan di drive lain (lebih aman): BACKUP_DIR=E:\Backup-HomeSuite di homesuite.env.
     Jam dan jumlah: BACKUP_TIME, BACKUP_KEEP.
   - Jadwal: BACKUP_SCHEDULE di homesuite.env. Contoh: harian, "3 hari" (tiap 3 hari), mingguan,
     "senin,kamis", bulanan (tanggal 1), "1,15" (tanggal 1 dan 15), atau manual (hanya saat diminta).
     Backup yang terlewat karena PC mati dibuat saat HomeSuite berjalan lagi.
-  - Mengembalikan: tutup HomeSuite, klik dua kali Restore.cmd, pilih file zip-nya. Data lama
-    disimpan dulu sebagai folder data.before-restore-<tanggal>, jadi tidak ada yang hilang.
+  - Mengembalikan: tutup HomeSuite, klik dua kali Restore.cmd, pilih nomor backupnya (atau seret
+    folder backup ke Restore.cmd). Di drive yang sama folder itu langsung dipindah menjadi "data",
+    selesai dalam hitungan detik, dan tidak lagi ada di daftar backup. Dari drive lain disalin dulu.
+    Data lama disimpan sebagai folder data.before-restore-<tanggal>; hapus kalau sudah yakin.
+  - Backup zip lama tetap bisa dipulihkan. Mau tetap zip? BACKUP_FORMAT=zip (jauh lebih lambat).
 
 UPDATE
 Tutup HomeSuite, lalu klik dua kali Update.cmd. Hanya bagian yang berubah yang diunduh (misalnya

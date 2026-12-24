@@ -15,6 +15,13 @@ use tokio::sync::watch;
 use crate::say;
 use crate::util::now_secs;
 
+/// while set, no app starts (a backup is copying their files)
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+pub fn hold(on: bool) {
+    HOLD.store(on, Ordering::SeqCst);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     Stopped,
@@ -53,8 +60,8 @@ pub struct Service {
 impl Service {
     pub fn new(spec: Spec) -> Arc<Service> {
         let (phase_tx, _) = watch::channel(Phase::Stopped);
-        // every app starts with the launcher and is kept running
-        let (want, _) = watch::channel(true);
+        // started by the launcher's start-up sequence (or an opened page), then kept running
+        let (want, _) = watch::channel(false);
         let s = Arc::new(Service {
             spec,
             phase_tx,
@@ -105,7 +112,7 @@ impl Service {
         self.want.send_if_modified(|w| !std::mem::replace(w, true));
     }
 
-    fn wanted(&self) -> bool {
+    pub fn wanted(&self) -> bool {
         *self.want.borrow()
     }
 
@@ -133,8 +140,14 @@ impl Service {
         let mut want_rx = self.want.subscribe();
         loop {
             until(&mut want_rx, true).await;
+            while HOLD.load(Ordering::SeqCst) && self.wanted() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             if self.stopping_all.load(Ordering::SeqCst) {
                 return;
+            }
+            if !self.wanted() {
+                continue;
             }
             self.phase_tx.send_replace(Phase::Starting);
             if let Some(prep) = &self.spec.prepare {

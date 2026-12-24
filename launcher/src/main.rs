@@ -58,7 +58,7 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "HomeSuite-Server.exe [--no-browser] [--root <folder>]\n\
                      \x20 --backup                 back up the data folder now (to BACKUP_DIR)\n\
-                     \x20 --restore <zip>          put a backup back (HomeSuite must be closed)\n\
+                     \x20 --restore <folder|zip>   put a backup back (HomeSuite must be closed); \"pick\" lists them\n\
                      \x20 --update                 fetch the parts that changed in the newest release\n\
                      \x20 --import-tubehaus <dir>  take over the data of a TubeHaus Server folder\n\
                      \x20 --doctor                 the TubeHaus server's self-check\n\
@@ -124,6 +124,35 @@ fn main() -> ExitCode {
     ExitCode::from(code as u8)
 }
 
+/// asks which backup to put back (Enter: the newest)
+fn pick_backup(dest: &Path) -> Result<PathBuf, String> {
+    let mut all = backup::backups(dest);
+    all.reverse();
+    if all.is_empty() {
+        return Err(format!("no backups in {}", dest.display()));
+    }
+    println!("Backups in {} (newest first):", dest.display());
+    for (i, p) in all.iter().enumerate() {
+        println!(
+            "  {}. {}",
+            i + 1,
+            p.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
+    eprint!("Number (Enter = 1, 0 = cancel): ");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let n: usize = match line.trim() {
+        "" => 1,
+        t => t.parse().map_err(|_| "not a number".to_string())?,
+    };
+    n.checked_sub(1)
+        .and_then(|i| all.get(i).cloned())
+        .ok_or_else(|| "nothing restored".into())
+}
+
 /// \\?\C:\... (what canonicalize gives on Windows) as plain C:\...
 fn strip_unc(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
@@ -155,7 +184,11 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
             if port_busy(portal) {
                 return Err("HomeSuite is running: close its window first, then restore".into());
             }
-            let kept = backup::restore(Path::new(arg.unwrap()), data)?;
+            let from = match arg.unwrap() {
+                "pick" => pick_backup(&backup::Backup::new(data.to_path_buf(), cfg, root).dest)?,
+                path => PathBuf::from(path),
+            };
+            let kept = backup::restore(&from, data)?;
             say!(
                 "backup",
                 "restored. The data from before is kept in {}",
@@ -194,7 +227,7 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
                 }
             }
             let b = backup::Backup::new(data.to_path_buf(), cfg, root);
-            let (p, size) = backup::write_zip(data, &b.dest, b.keep)?;
+            let (p, size) = b.make()?;
             say!("backup", "done: {} ({} MB)", p.display(), size >> 20);
             Ok(())
         }
@@ -561,28 +594,6 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
 
     // ---- backups
     let backup = Arc::new(backup::Backup::new(data.clone(), &cfg, &root));
-    if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {
-        match backup::Plan::parse(
-            &cfg.str("BACKUP_SCHEDULE", "daily"),
-            &cfg.str("BACKUP_TIME", "03:00"),
-        ) {
-            Some(plan) => {
-                say!(
-                    "launcher",
-                    "backup: {} to {}",
-                    plan.describe(),
-                    backup.dest.display()
-                );
-                backup.clone().schedule(services.clone(), plan);
-            }
-            None => say!(
-                "launcher",
-                "backup: only when asked (BACKUP_SCHEDULE={}): Backup.cmd or the start page",
-                cfg.str("BACKUP_SCHEDULE", "")
-            ),
-        }
-    }
-
     // ---- the start page (plain http, so a phone can fetch the certificate before trusting it), and
     // the same over https: the one HomeSuite app that opens files and links in the right app
     let home_port = p("PORTAL_HTTPS_PORT", 9408);
@@ -606,19 +617,68 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         Err(e) => say!("launcher", "port {home_port} (HomeSuite app): {e}"),
     }
 
-    // ---- wait for what always runs
+    // ---- start the apps: chat first (the chat server, gomuks, then WhatsApp), then the rest, and
+    // the manga server, which takes longest, last
     let mut code = if fatal { 1 } else { 0 };
-    let always: Vec<Arc<Service>> = services.to_vec();
-    for s in &always {
-        if !s.ensure_up().await {
+    let stage = |names: &[&str]| -> Vec<Arc<Service>> {
+        services
+            .iter()
+            .filter(|s| names.contains(&s.spec.name.as_str()))
+            .cloned()
+            .collect()
+    };
+    const FIRST: [&[&str]; 2] = [&["matrix", "chat-web"], &["whatsapp"]];
+    let rest: Vec<Arc<Service>> = services
+        .iter()
+        .filter(|s| {
+            let n = s.spec.name.as_str();
+            n != "manga" && !FIRST.iter().any(|f| f.contains(&n))
+        })
+        .cloned()
+        .collect();
+    for group in [stage(FIRST[0]), stage(FIRST[1]), rest, stage(&["manga"])] {
+        let starting: Vec<_> = group
+            .into_iter()
+            .map(|s| tokio::spawn(async move { (s.ensure_up().await, s) }))
+            .collect();
+        for t in starting {
+            let Ok((up, s)) = t.await else { continue };
+            if up {
+                say!("launcher", "{} is ready", s.spec.label);
+                continue;
+            }
             say!(
                 "launcher",
-                "{} is not answering yet; see its lines above",
-                s.spec.label
+                "{} is not answering yet; see the [{}] lines above (also in data\\logs\\homesuite.log)",
+                s.spec.label,
+                s.spec.name
             );
             code = 1;
         }
     }
+    // ---- backups, once everything is up (a missed one is made up at once)
+    if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {
+        match backup::Plan::parse(
+            &cfg.str("BACKUP_SCHEDULE", "daily"),
+            &cfg.str("BACKUP_TIME", "03:00"),
+        ) {
+            Some(plan) => {
+                say!(
+                    "launcher",
+                    "backup: {} to {}",
+                    plan.describe(),
+                    backup.dest.display()
+                );
+                backup.clone().schedule(services.clone(), plan);
+            }
+            None => say!(
+                "launcher",
+                "backup: only when asked (BACKUP_SCHEDULE={}): Backup.cmd or the start page",
+                cfg.str("BACKUP_SCHEDULE", "")
+            ),
+        }
+    }
+
     say!("launcher", "{}", "=".repeat(64));
     say!(
         "launcher",

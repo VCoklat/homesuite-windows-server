@@ -516,12 +516,8 @@ jobs:
           Write-Host "backup: $($st.backup | ConvertTo-Json -Compress)"
           if (-not $st.backup.file -or $st.backup.error) { Write-Host "::error::the backup failed"; $ok = $false }
           else {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $z = [IO.Compression.ZipFile]::OpenRead($st.backup.file)
-            $tops = $z.Entries | ForEach-Object { ($_.FullName -split '/')[0..1] -join '/' } | Sort-Object -Unique
-            $z.Dispose()
-            Write-Host "in the backup: $($tops -join ' ')"
-            foreach ($need in "chat/whatsapp", "chat/instagram", "rss/yarr.db") { if (-not ($tops | Where-Object { $_ -like "$need*" })) { Write-Host "::error::$need is not in the backup"; $ok = $false } }
+            Write-Host "in the backup: $((Get-ChildItem $st.backup.file | Select-Object -ExpandProperty Name) -join ' ')"
+            foreach ($need in "chat/whatsapp", "chat/instagram", "rss/yarr.db") { if (-not (Test-Path (Join-Path $st.backup.file $need))) { Write-Host "::error::$need is not in the backup"; $ok = $false } }
           }
           $code = Get-Url "https://localhost:9401/_matrix/client/versions"
           if ($code -ne "200") { Write-Host "::error::chat did not come back after the backup ($code)"; $ok = $false }
@@ -549,8 +545,9 @@ jobs:
         shell: pwsh
         run: |
           $root = "dist/HomeSuite-Server"
-          $zip = Get-ChildItem "$root/backups/*.zip" | Select-Object -First 1
-          & "$root/HomeSuite-Server.exe" --restore $zip.FullName
+          $backup = Get-ChildItem "$root/backups" -Directory -Filter "HomeSuite-backup-*" | Select-Object -First 1
+          if (-not $backup) { Write-Host "::error::no backup folder"; exit 1 }
+          & "$root/HomeSuite-Server.exe" --restore $backup.FullName
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (-not (Test-Path "$root/data/chat/registration-token.txt")) { Write-Host "::error::restore lost the chat data"; exit 1 }
           Get-ChildItem $root -Directory | Select-Object Name
