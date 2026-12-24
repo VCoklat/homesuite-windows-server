@@ -164,6 +164,7 @@ def part_tubehaus(out, v, record):
     shutil.rmtree(tmp, ignore_errors=True)
     subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_server.py"),
                            os.path.join(dest, "server", "tubehaus_server.py")])
+    subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_web.py"), os.path.join(dest, "web")])
     copytree(os.path.join(REPO, "extras", "redirect"), os.path.join(out, "redirect"))
     record["tubehaus"] = f"{ref} ({sha[:12]})"
 
