@@ -139,6 +139,13 @@ impl Backup {
         services: &[Arc<Service>],
         snap: Option<Snapshot>,
     ) -> Result<(PathBuf, u64), String> {
+        // an app still opening its database (or upgrading it) is not killed in the middle of it
+        for _ in 0..1800 {
+            if !services.iter().any(|s| s.phase() == Phase::Starting) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         say!("backup", "the apps pause for a moment");
         // nothing may start meanwhile (an opened page, the start-up sequence)
         crate::proc::hold(true);
