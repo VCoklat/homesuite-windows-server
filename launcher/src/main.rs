@@ -617,8 +617,8 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         Err(e) => say!("launcher", "port {home_port} (HomeSuite app): {e}"),
     }
 
-    // ---- start the apps: chat first (the chat server, gomuks, then WhatsApp), then the rest, and
-    // the manga server, which takes longest, last
+    // ---- start the apps: the chat server, then gomuks and WhatsApp (both need it), then the rest,
+    // and the manga server, which takes longest, last
     let mut code = if fatal { 1 } else { 0 };
     let stage = |names: &[&str]| -> Vec<Arc<Service>> {
         services
@@ -627,7 +627,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             .cloned()
             .collect()
     };
-    const FIRST: [&[&str]; 2] = [&["matrix", "chat-web"], &["whatsapp"]];
+    const FIRST: [&[&str]; 2] = [&["matrix"], &["chat-web", "whatsapp"]];
     let rest: Vec<Arc<Service>> = services
         .iter()
         .filter(|s| {
