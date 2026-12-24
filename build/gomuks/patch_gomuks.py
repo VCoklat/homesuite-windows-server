@@ -4,6 +4,8 @@
 WhatsApp-like chat list: filters (All, Unread, Groups, Starred, Archived) above the list, and in a
 chat's menu Pin (m.favourite, kept on top), Star (u.starred) and Archive (u.archived, the tag the
 HomeSuite Cinny used, so old archives carry over), next to gomuks' own Mute and Mark unread.
+Less data: what the server sends is compressed unless turned off in the settings (gomuks has it off
+unless turned on), and the notification sound (150 KB) is fetched when it is first needed.
 Each change names the exact text it replaces, so a gomuks version that changed it fails loudly.
 Usage: patch_gomuks.py <gomuks source folder>
 """
@@ -40,9 +42,24 @@ FIXES = {
          "export class SpaceEdgeStore extends Space {"),
     ],
     "web/src/api/types/preferences/preferences.ts": [
+        # compressed messages: opening the chat costs a sixth, each message a tenth
+        ("\t\tdescription: \"Whether to enable bandwidth saving features. Refresh to apply changes.\",\n\t\tallowedContexts: globalDeviceSpecific,\n\t\tdefaultValue: false,",
+         "\t\tdescription: \"Whether to enable bandwidth saving features. Refresh to apply changes.\",\n\t\tallowedContexts: globalDeviceSpecific,\n\t\tdefaultValue: true,"),
         # pinned chats stay on top, as in WhatsApp
         ("\t\tdescription: \"Always keep favorited rooms at the top of the room list, ignoring recent activity.\",\n\t\tallowedContexts: anyGlobalContext,\n\t\tdefaultValue: false,",
          "\t\tdescription: \"Always keep favorited rooms at the top of the room list, ignoring recent activity.\",\n\t\tallowedContexts: anyGlobalContext,\n\t\tdefaultValue: true,"),
+    ],
+    "web/src/App.tsx": [
+        ("function makeRPCClient(): RPCClient {\n",
+         "// browsers from before 2022-2023 cannot unpack it\n"
+         "function canInflate(): boolean {\n\ttry {\n\t\tnew DecompressionStream(\"deflate-raw\")\n\t\treturn true\n\t} catch {\n\t\treturn false\n\t}\n}\n\n"
+         "function makeRPCClient(): RPCClient {\n"),
+        ("\treturn new WSClient(\"_gomuks/websocket\", prefs.low_bandwidth ?? false)",
+         "\treturn new WSClient(\n\t\t\"_gomuks/websocket\",\n\t\t(prefs.low_bandwidth ?? preferences.low_bandwidth.defaultValue) && canInflate(),\n\t)"),
+    ],
+    "web/src/util/sound.ts": [
+        ("const sounds = new Map<string, HTMLAudioElement>([\n\t[\"sounds/bright.flac\", new Audio(\"sounds/bright.flac\")],\n])",
+         "const sounds = new Map<string, HTMLAudioElement>()"),
     ],
     "web/src/ui/roomlist/FakeSpace.tsx": [
         ("\tcase \"fi.mau.gomuks.space_orphans\":\n\t\treturn [\"Rooms outside spaces\", <TagIcon />]",

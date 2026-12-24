@@ -176,8 +176,17 @@ fn status_json(p: &Portal) -> String {
 }
 
 // ------------------------------------------------------------------------------------- chat
+/// Files of the chat page that change only with a new version, which gomuks sends without a word about
+/// keeping them: each opening of the chat fetched them again (the notification sound alone 150 KB).
+fn chat_file(path: &str) -> bool {
+    path == "/gomuks.png"
+        || ["/sounds/", "/images/", "/_gomuks/codeblock/"]
+            .iter()
+            .any(|p| path.starts_with(p))
+}
+
 pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
-    h(move |req, ctx| {
+    h(move |mut req, ctx| {
         let matrix = matrix.clone();
         let client = client.clone();
         async move {
@@ -198,7 +207,16 @@ pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
                 set(&mut r, "cache-control", "no-cache");
                 r
             } else if let Some(c) = client {
-                proxy_to(&c, req, &ctx, "https").await
+                let keep = chat_file(&path);
+                if keep {
+                    // whole: browsers keep a part only with an ETag
+                    req.headers_mut().remove(header::RANGE);
+                }
+                let mut r = proxy_to(&c, req, &ctx, "https").await;
+                if keep && matches!(r.status(), StatusCode::OK | StatusCode::NOT_MODIFIED) {
+                    set(&mut r, "cache-control", "max-age=604800");
+                }
+                r
             } else {
                 text(
                     StatusCode::SERVICE_UNAVAILABLE,

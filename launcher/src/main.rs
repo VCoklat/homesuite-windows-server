@@ -5,6 +5,7 @@
 mod apps;
 mod backup;
 mod media;
+mod pack;
 mod precompress;
 mod proc;
 mod sites;

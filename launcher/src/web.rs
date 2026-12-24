@@ -1,6 +1,6 @@
 //! The web server: listeners (plain or https with the local certificates), static files (with the
 //! gzip copies made in the background, ranges, caching), and a reverse proxy (streaming, WebSockets)
-//! that starts an app on its first request.
+//! that starts an app on its first request and compresses what it sends (pack.rs).
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
@@ -22,6 +22,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::pack;
 use crate::proc::Service;
 use crate::say;
 
@@ -547,6 +548,7 @@ pub async fn proxy(mut req: Req, ctx: &Ctx, port: u16, proto: &str, path: Option
     }
     let (mut parts, body) = req.into_parts();
     strip_hop(&mut parts.headers);
+    let asked = pack::asked(&parts.method, &mut parts.headers);
     parts.version = hyper::Version::HTTP_11;
     parts.uri = match format!("http://127.0.0.1:{port}{pq}").parse() {
         Ok(u) => u,
@@ -559,7 +561,11 @@ pub async fn proxy(mut req: Req, ctx: &Ctx, port: u16, proto: &str, path: Option
             strip_hop(&mut parts.headers);
             // the HomeSuite desktop shows each app in a window (a frame from another port)
             parts.headers.remove(header::X_FRAME_OPTIONS);
-            Response::from_parts(parts, body.map_err(io_err).boxed())
+            pack::pack(
+                Response::from_parts(parts, body.map_err(io_err).boxed()),
+                asked,
+            )
+            .await
         }
         Err(e) => {
             say!("proxy", "127.0.0.1:{port}{pq}: {e}");
