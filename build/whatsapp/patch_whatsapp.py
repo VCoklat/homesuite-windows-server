@@ -49,11 +49,16 @@ replace github.com/purpshell/meowcaller => ./hs-meowcaller
 """
 
 
+def read(path):
+    """git on Windows may have made its line ends of its own"""
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read().replace("\r\n", "\n")
+
+
 def main(src):
     for rel, fixes in FIXES.items():
         p = os.path.join(src, *rel.split("/"))
-        with open(p, encoding="utf-8", newline="") as f:
-            s = f.read()
+        s = read(p)
         for old, new in fixes:
             if s.count(old) != 1:
                 sys.exit(f"{rel}: expected exactly once, found {s.count(old)} times:\n{old}")
@@ -66,8 +71,7 @@ def main(src):
     for name in ("connector_calls.go", "connector_calls_test.go"):
         shutil.copyfile(os.path.join(HERE, name), os.path.join(src, "pkg", "connector", name.replace("connector_", "hs")))
     p = os.path.join(src, "go.mod")
-    with open(p, encoding="utf-8", newline="") as f:
-        s = f.read()
+    s = read(p)
     # gopus asks for this version of Go
     s, n = re.subn(r"(?m)^go (\d+)\.(\d+)(?:\.(\d+))?$",
                    lambda m: "go %d.%d.%d" % max(GO, tuple(int(x or 0) for x in m.groups())), s, count=1)
