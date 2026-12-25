@@ -20,6 +20,8 @@ PDF            PdfCraft (web)        MIT or Apache-2.0  https://github.com/story
 Search         degoog                AGPL-3.0           https://github.com/degoog-org/degoog
                HomeSuite adds an offline page to its service worker and leaves out the scripts other than
                Latin in its fonts (Google Sans, Inter, Montserrat: OFL-1.1)
+Games          mGBA (for browsers)   MPL-2.0            https://github.com/thenick775/mgba (branch feature/wasm)
+               as published: https://www.npmjs.com/package/@thenick775/mgba-wasm, unchanged; of https://mgba.io
 Runtime        Bun                   MIT                https://github.com/oven-sh/bun
 YouTube        TubeHaus              AGPL-3.0           https://github.com/biolend83/tubehaus
                changed by HomeSuite to run from this folder and to save data: build/tubehaus/patch_server.py, patch_web.py

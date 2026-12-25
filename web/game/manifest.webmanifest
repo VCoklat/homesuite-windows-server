@@ -1,0 +1,23 @@
+{
+  "name": "Game (HomeSuite)",
+  "short_name": "Game",
+  "description": "Game Boy, Game Boy Color, dan Game Boy Advance. Main di perangkat mana pun, simpanannya ikut lewat PC Anda.",
+  "id": "/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#12141c",
+  "theme_color": "#12141c",
+  "categories": ["games"],
+  "icons": [
+    { "src": "hs/game-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "hs/game-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "hs/game-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "hs/game.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "application/x-gba-rom": [".gba"], "application/x-gameboy-rom": [".gb"], "application/x-gameboy-color-rom": [".gbc"] } }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}

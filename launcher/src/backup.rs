@@ -877,7 +877,7 @@ fn portable_path(rel: &str) -> PathBuf {
         .collect()
 }
 
-fn windows_name(c: &str) -> String {
+pub fn windows_name(c: &str) -> String {
     let mut n: String = c
         .chars()
         .map(|ch| {

@@ -902,6 +902,43 @@ pub fn player(dir: PathBuf, media: Arc<crate::media::Media>) -> Handler {
     })
 }
 
+/// the games' page and their data (games.rs)
+pub fn game(dir: PathBuf, games: Arc<crate::games::Games>) -> Handler {
+    h(move |req, _| {
+        let (dir, games) = (dir.clone(), games.clone());
+        async move {
+            let path = req.uri().path().to_string();
+            let mut r = if path.starts_with("/hs-game/") {
+                games.handle(req).await
+            } else {
+                let f = resolve(&dir, &path)
+                    .map(|f| if is_dir(&f) { f.join("index.html") } else { f })
+                    .filter(|f| is_file(f));
+                match f {
+                    Some(f) => {
+                        let mut r = file(&req, &f).await;
+                        set(&mut r, "cache-control", "no-cache");
+                        r
+                    }
+                    None => text(StatusCode::NOT_FOUND, "not found"),
+                }
+            };
+            common(&mut r);
+            // the emulator runs in threads that share memory, which browsers allow only a page on its own
+            set(&mut r, "cross-origin-opener-policy", "same-origin");
+            set(&mut r, "cross-origin-embedder-policy", "require-corp");
+            set(&mut r, "cross-origin-resource-policy", "same-origin");
+            // the same for a page in a window of the HomeSuite desktop, where the browser knows this one
+            set(
+                &mut r,
+                "document-isolation-policy",
+                "isolate-and-require-corp",
+            );
+            r
+        }
+    })
+}
+
 #[allow(dead_code)]
 fn _hv(s: &str) -> HeaderValue {
     HeaderValue::from_str(s).unwrap()

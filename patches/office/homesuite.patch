@@ -638,7 +638,7 @@ index 6aee9d9..2c31a4d 100644
          // `cache: 'no-cache'` on the revalidation too: without it this fetch can be served
          // from the browser's HTTP cache, so the "revalidate" half of stale-while-revalidate
          // never actually reaches the server and the entry can never converge.
-@@ -433,8 +465,180 @@ self.addEventListener('fetch', (event) => {
+@@ -433,8 +465,191 @@ self.addEventListener('fetch', (event) => {
              return cachedResponse;
            });
  
@@ -689,17 +689,28 @@ index 6aee9d9..2c31a4d 100644
 +  return fetch(url, { cache: 'no-cache', signal: stop.signal }).finally(() => clearTimeout(timer));
 +};
 +
++let here = false; // this browser runs on the PC itself
 +/** Is there room for what is only fetched for later? The server knows whether this device is at home. */
 +const lineVerdict = async () => {
 +  const net = self.navigator.connection;
 +  if (net && (net.saveData || net.type === 'cellular')) return 'home';
-+  try {
-+    const near = (await fetchWithin('/hs-line?near', 8000)).headers.get('x-hs-near') === 'yes';
-+    if (!near && /Android|iPhone|iPad|Mobile/.test(self.navigator.userAgent)) return 'home';
-+    // a little first, which already tells a slow line, then enough to measure one
-+    if ((await tryLine(128, 600)) && (await tryLine(near ? 1024 : 2048, 1000))) return ''; // 8 or 16 Mbit/s
-+  } catch {
-+    // too slow
++  const where = await fetchWithin('/hs-line?near', 8000).then(
++    (res) => res.headers.get('x-hs-near'),
++    () => '',
++  );
++  here = where === 'here';
++  if (here) return ''; // the PC itself: there is no line in between
++  const near = where === 'yes';
++  if (!near && /Android|iPhone|iPad|Mobile/.test(self.navigator.userAgent)) return 'home';
++  // at home a slow moment is more likely a busy PC: asked again a little later
++  for (let tries = near ? 3 : 1; tries > 0; tries -= 1) {
++    try {
++      // a little first, which already tells a slow line, then enough to measure one
++      if ((await tryLine(128, 600)) && (await tryLine(near ? 1024 : 2048, 1000))) return ''; // 8 or 16 Mbit/s
++    } catch {
++      // too slow
++    }
++    if (tries > 1) await hsWait(5000);
 +  }
 +  return 'line';
 +};
@@ -783,7 +794,7 @@ index 6aee9d9..2c31a4d 100644
 +          got += bytes;
 +          // the line got worse on the way (out of the house, say)
 +          if (Date.now() - since > 15000) {
-+            if (!hurry && (got * 8) / (Date.now() - since) < 4000) state.waits = 'line';
++            if (!hurry && !here && (got * 8) / (Date.now() - since) < 4000) state.waits = 'line';
 +            since = Date.now();
 +            got = 0;
 +          }

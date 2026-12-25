@@ -213,7 +213,7 @@ jobs:
         working-directory: launcher
         shell: pwsh
         run: |
-          cargo test --locked -- email sites pack calls line pictures web backup moving
+          cargo test --locked -- email sites pack calls line pictures web backup moving games
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
@@ -453,7 +453,7 @@ jobs:
             try { $ports = Invoke-RestMethod http://127.0.0.1:9400/ports.json } catch { Start-Sleep 1 }
           }
           Write-Host "portal: $($ports | ConvertTo-Json -Compress)"
-          foreach ($k in "chat", "office", "pdf", "search", "player", "tube", "reddit", "rss", "files", "manga") {
+          foreach ($k in "chat", "office", "pdf", "search", "player", "game", "tube", "reddit", "rss", "files", "manga") {
             if (-not $ports.$k) { Write-Host "::error::$k is not served"; $ok = $false }
           }
           if ($ports.code) { Write-Host "::error::VS Code is still served"; $ok = $false }
@@ -475,13 +475,14 @@ jobs:
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
                          "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping", "https://localhost:9406/hs-receive", "https://localhost:9406/hs-tube.json",
+                         "https://localhost:9407/", "https://localhost:9407/sw.js", "https://localhost:9407/mgba/mgba.wasm", "https://localhost:9407/hs-game/list",
                          "https://localhost:9408/", "https://localhost:9408/manifest.webmanifest", "https://localhost:9408/open.html", "https://localhost:9402/hs-receive", "https://localhost:9403/hs-receive",
                          "http://127.0.0.1:8080/api/p/health", "http://127.0.0.1:8484/settings", "http://127.0.0.1:7070/", "http://127.0.0.1:8585/", "http://127.0.0.1:4567/") {
             $code = Get-Url $u
             Write-Host "GET $u -> $code"
             if ($code -ne "200") { Write-Host "::error::$u answered $code"; $ok = $false }
           }
-          foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"))) {
+          foreach ($m in @(@("https://localhost:9402/manifest.json", ".docx"), @("https://localhost:9403/manifest.webmanifest", ".pdf"), @("https://localhost:9406/manifest.webmanifest", ".mkv"), @("https://localhost:9407/manifest.webmanifest", ".gba"))) {
             $j = curl.exe -s --ssl-no-revoke --cacert $ca $m[0] | ConvertFrom-Json
             $exts = $j.file_handlers[0].accept.PSObject.Properties.Value | ForEach-Object { $_ }
             if ($exts -notcontains $m[1]) { Write-Host "::error::$($m[0]) does not open $($m[1])"; $ok = $false } else { Write-Host "$($m[0]) opens $($exts.Count) file types" }

@@ -10,7 +10,7 @@ web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit).
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
 --platform linux fetches Linux binaries, for a local test run.
 """
-import argparse, glob, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile, zlib
+import argparse, base64, glob, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile, zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -394,10 +394,38 @@ def part_player(out):
     finish_worker(os.path.join(dest, "sw.js"), VERSION=ver)
 
 
+def part_game(out, v, record):
+    """the games' page with mGBA, which runs in the browser; launcher/src/games.rs keeps games and progress"""
+    mv = v["MGBA_WASM"]
+    dest = os.path.join(out, "apps", "game")
+    copytree(os.path.join(REPO, "web", "game"), dest)
+    icons(os.path.join(dest, "hs"), "game")
+    about = json.loads(fetch(f"https://registry.npmjs.org/@thenick775/mgba-wasm/{mv}"))["dist"]
+    blob = fetch(about["tarball"])
+    if about["integrity"] != "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode():
+        sys.exit("mgba-wasm: the package is not what npm says it is")
+    os.makedirs(os.path.join(dest, "mgba"))
+    with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+        for f in ("mgba.wrapper.js", "mgba.js", "mgba.wasm", "mgba.data"):
+            with open(os.path.join(dest, "mgba", f), "wb") as o:
+                o.write(t.extractfile("package/dist/" + f).read())
+    h = hashlib.sha256()
+    for f in ("index.html", "app.js", "sync.js", "sw.js", "manifest.webmanifest"):
+        h.update(open(os.path.join(dest, f), "rb").read())
+    ver = h.hexdigest()[:12]
+    p = os.path.join(dest, "sw.js")
+    s = open(p, encoding="utf-8").read()
+    if "__VERSION__" not in s or "__EMULATOR__" not in s:
+        sys.exit(f"{p}: has no place for its version")
+    with open(p, "w", encoding="utf-8", newline="\n") as o:
+        o.write(s.replace("__VERSION__", ver).replace("__EMULATOR__", mv))
+    record["mgba-wasm"] = mv
+
+
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "tube", "reddit", "rss", "files", "manga")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "game", "tube", "reddit", "rss", "files", "manga")
     files = {}
     for base, _, fs in os.walk(dest):
         for f in fs:
@@ -852,6 +880,8 @@ def main():
         part_search(out, v, args, record)
     print("player", flush=True)
     part_player(out)
+    print("game", flush=True)
+    part_game(out, v, record)
     print("ffmpeg", flush=True)
     part_ffmpeg(out, record, args)
     if not args.no_tubehaus:

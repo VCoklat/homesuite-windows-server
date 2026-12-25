@@ -10,7 +10,7 @@
     move-check.py mail <HomeSuite folder> <pc|b64|none>  how the mail password is kept (none: puts an account there)
 Needs only Python and its websockets package. HomeSuite runs on this computer with its usual ports.
 """
-import base64, hashlib, http.server, json, os, re, ssl, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, gzip, hashlib, http.server, json, os, re, ssl, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 MANGA = 4568  # not the usual one: from homesuite.env, which has to come along too
 FEED = 9990
@@ -283,6 +283,39 @@ class Search:
         ok(b"<html" in ask("GET", "https://127.0.0.1:9404/", raw=True)[0].lower(), "Cari: opens")
 
 
+class Game:
+    """there since 0.9.0: a folder of before has none to fill"""
+    URL = "https://127.0.0.1:9407/hs-game/"
+
+    def fill(self, root, n, name):
+        if not ask("GET", "http://127.0.0.1:9400/ports.json").get("game"):
+            return
+        h = {"x-hs": "1"}
+        rom = bytearray(os.urandom(1_500_000))
+        rom[0xB2] = 0x96  # what tells a Game Boy Advance game
+        g = ask("PUT", f"{self.URL}rom?name=Petualangan%20{name}.gba", bytes(rom), h)["ids"][0]
+        save, state = os.urandom(32768), os.urandom(60000)
+        parts = [("save", gzip.compress(save)), ("state", state)]
+        head = json.dumps({"time": int(time.time() * 1000), "device": "HP " + name, "seconds": 61, "parts": [[k, len(b)] for k, b in parts]})
+        ask("PUT", f"{self.URL}progress/{g}?base=", head.encode() + b"\n" + b"".join(b for _, b in parts), h)
+        n["game"] = [g, "HP " + name] + [hashlib.sha256(b).hexdigest() for b in (rom, save, state)]
+
+    def check(self, root, n):
+        if "game" not in n:
+            return
+        g, device, rom, save, state = n["game"]
+        it = until("the games", lambda: [x for x in ask("GET", self.URL + "list")["games"] if x["id"] == g and not x.get("gone")])[0]
+        ok(it["progress"]["device"] == device and it["progress"]["seconds"] == 61, "Game: listed, with who played it last")
+        got = b"".join(ask("GET", f"{self.URL}rom/{g}/{i}", raw=True)[0] for i in range(2))
+        ok(hashlib.sha256(got).hexdigest() == rom, "Game: the game itself")
+        b, _ = ask("GET", self.URL + "progress/" + g, raw=True)
+        head, b = b.split(b"\n", 1)
+        parts = {}
+        for k, size in json.loads(head)["parts"]:
+            parts[k], b = b[:size], b[size:]
+        ok(hashlib.sha256(gzip.decompress(parts["save"])).hexdigest() == save and hashlib.sha256(parts["state"]).hexdigest() == state, "Game: the save, and the place where it was left")
+
+
 class Rest:
     def fill(self, root, n, name):
         n["ca"] = hashlib.sha256(open(os.path.join(root, "data/caddy/pki/authorities/local/root.crt"), "rb").read()).hexdigest()
@@ -299,7 +332,7 @@ class Rest:
         ok(not re.search(r"^BACKUP_DIR=" + ("/" if os.name == "nt" else "[A-Z]:"), env, re.M), "no folder of the other system in it")
 
 
-APPS = [Chat(), Page(), Rss(), Files(), Manga(), Tube(), Search(), Rest()]
+APPS = [Chat(), Page(), Rss(), Files(), Manga(), Tube(), Search(), Game(), Rest()]
 
 # 1x1, grey
 JPEG = base64.b64decode(

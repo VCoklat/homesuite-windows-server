@@ -10,6 +10,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |
 | **Pemutar** | 9406 | pemutar video/musik PWA sendiri: offline untuk format browser, ffmpeg di PC untuk sisanya |
+| **Game** | 9407 | Game Boy, Game Boy Color, Game Boy Advance di perangkat mana pun, simpanannya ikut lewat PC: [mGBA](https://github.com/thenick775/mgba) di browser |
 | **TubeHaus** | 8080 (http) | [TubeHaus](https://github.com/biolend83/tubehaus), YouTube tanpa iklan |
 | **Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) |
 | **RSS** | 7070 (http) | [yarr](https://github.com/nkanaev/yarr) dengan "Auto full text" |
@@ -33,7 +34,7 @@ Supaya ringan:
   tiap file; Chat dan beranda TubeHaus menampilkan isi terakhir sambil mengambil yang baru.
 - Hemat baterai: Chat memberi tanda hidup tiap 4 menit (dulu tiap 15 detik) dan memutus sambungan bila tidak dilihat
   selama satu menit di HP, supaya radio HP bisa istirahat.
-- Halaman awal, Office, PDF, dan Pemutar tetap terbuka saat server mati, juga bila PC-nya tidak menjawab sama
+- Halaman awal, Office, PDF, Pemutar, dan Game tetap terbuka saat server mati, juga bila PC-nya tidak menjawab sama
   sekali ([`web/pwa/silent.js`](web/pwa/silent.js)); tiap rilis diuji begitu di Chrome (`build/offline-check.mjs`).
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
 - Portabel: setiap app mendapat HOME/AppData/TEMP sendiri di `data\home\<app>`, tidak ada yang ditulis ke C:\Users.
@@ -78,6 +79,14 @@ milik bridge. Halaman Chat berbicara WebRTC (peredam gema browser, Opus 60 ms, Â
 `hscalls` di dalam mautrix-whatsapp; teleponnya sendiri dibuat pustaka [meowcaller](https://github.com/purpshell/meowcaller).
 Suara lewat UDP 9419, atau lewat port Chat kalau UDP tertutup. Tidak resmi, jadi bisa berhenti bekerja bila WhatsApp
 mengubah protokolnya; pesan tidak ikut terganggu. Panggilan antar akun Matrix (Element Call + LiveKit) belum disertakan.
+
+## Game
+
+Emulatornya berjalan di browser ([`web/game`](web/game)), jadi tidak ada gambar atau suara yang lewat jaringan. PC hanya
+menyimpan game dan kemajuannya ([`launcher/src/games.rs`](launcher/src/games.rs)): game dikirim per potong 1 MB dan
+dilanjutkan bila terputus; kemajuan (`.sav` dan keadaan saat itu) punya nomor versi, sehingga dua perangkat yang
+sama-sama maju tidak saling menimpa. Yang diganti disimpan di `Lama`. Di perangkat semuanya ditulis ke IndexedDB dulu,
+juga saat tab ditutup mendadak, dan service worker mengirimnya begitu tersambung.
 
 ## Build
 

@@ -151,7 +151,7 @@ fn noise() -> Bytes {
 }
 
 /// `/hs-line`, for a service worker that has something to fetch for later: `?near` tells, in x-hs-near, whether the
-/// device is at home; `?kb=128` sends that much to try the line with.
+/// device is at home ("here": it is this PC); `?kb=128` sends that much to try the line with.
 pub fn with_line(inner: Handler) -> Handler {
     std::sync::Arc::new(move |req, ctx| {
         if req.uri().path() != "/hs-line" || req.method() != Method::GET {
@@ -174,6 +174,7 @@ pub fn with_line(inner: Handler) -> Handler {
                     &mut r,
                     "x-hs-near",
                     match near {
+                        _ if ip.to_canonical().is_loopback() => "here",
                         Some(true) => "yes",
                         Some(false) => "no",
                         None => "unknown",

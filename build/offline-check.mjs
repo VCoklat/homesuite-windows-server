@@ -58,6 +58,7 @@ const steps = {
   prepare: [
     ['start page', at(9408) + '/', kept('/ports.json'), 60],
     ['player', at(9406) + '/', kept('/index.html'), 60],
+    ['game', at(9407) + '/', kept('/mgba/mgba.data'), 60],
     ['PDF', at(9403) + '/', program, 180],
     ['Office', at(9402) + '/home', pack, 300],
     // once an editor had been used, its own empty worker took Office's place
@@ -66,6 +67,8 @@ const steps = {
   check: [
     ['start page', at(9408) + '/', `document.querySelector('[data-app=office]').href.includes(':9402')&&document.title`, 30],
     ['player', at(9406) + '/', `document.getElementById('v')&&document.title`, 30],
+    // the emulator itself starts, too
+    ['game', at(9407) + '/', `emulator().then(m=>m.version&&document.title+', mGBA '+m.version.projectVersion)`, 60],
     ['PDF', at(9403) + '/', `window.wasmBindings&&document.title`, 60],
     ['Office', at(9402) + '/home', `document.querySelector('a[href*="new=docx"]')&&document.title`, 30],
     ['Office, a document', at(9402) + '/editor?new=docx', editor, 120],

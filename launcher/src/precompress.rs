@@ -29,6 +29,7 @@ fn compressible(p: &Path) -> bool {
             | "xml"
             | "webmanifest"
             | "bin"
+            | "data"
     ) || (s.contains("/fonts/")
         && p.file_name()
             .map(|n| n.to_string_lossy().chars().all(|c| c.is_ascii_digit()))

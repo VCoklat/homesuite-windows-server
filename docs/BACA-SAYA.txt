@@ -3,7 +3,7 @@ HomeSuite Server untuk Windows
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
   Chat (WhatsApp, Instagram, dan email di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
-  Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
+  Game (GBA dan Game Boy), Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
   iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
 atau AppData. Semua data ada di folder "data". Folder ini bisa dipindah ke drive atau PC lain.
@@ -20,7 +20,7 @@ Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
 
 PORT
   9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
-  9404  Cari                  9406  Pemutar   9408  Aplikasi HomeSuite
+  9404  Cari                  9406  Pemutar   9407  Game      9408  Aplikasi HomeSuite
   8080  TubeHaus (http)       8484  Reddit    7070  RSS       8585  File      4567  Manga
   Semua bisa diganti di homesuite.env.
 
@@ -64,7 +64,7 @@ homesuite.env. Menyala otomatis setiap HomeSuite start: HOTSPOT_AUTO=1. Mematika
 Kartu Wi-Fi laptop harus mendukung hotspot (hampir semua laptop modern bisa).
 
 SERTIFIKAT (SEKALI SAJA PER PERANGKAT)
-Chat, Office, PDF, Cari, dan Pemutar dibuka lewat https supaya bisa dipasang di HP (PWA)
+Chat, Office, PDF, Cari, Pemutar, dan Game dibuka lewat https supaya bisa dipasang di HP (PWA)
 dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat perlu memercayainya:
   - PC ini: klik kanan Pasang-Sertifikat.cmd > Run as administrator.
   - HP/laptop lain: buka http://<IP-PC>:9400, unduh sertifikat, ikuti petunjuk di halaman itu.
@@ -179,8 +179,8 @@ kolom alamat, atau menu ⋮ > Instal aplikasi di HP). Setelah dipasang:
 Aplikasi per aplikasi (Office, PDF, Pemutar) tetap bisa dipasang terpisah seperti sebelumnya.
 
 SAAT SERVER MATI (OFFLINE)
-Halaman awal, Chat (pesan terakhir), Office, PDF, dan Pemutar tetap terbuka di perangkat yang sudah pernah membukanya, baik
-HomeSuite ditutup, PC-nya dimatikan, maupun perangkatnya tidak ada internet. Syaratnya:
+Halaman awal, Chat (pesan terakhir), Office, PDF, Pemutar, dan Game tetap terbuka di perangkat yang sudah pernah
+membukanya, baik HomeSuite ditutup, PC-nya dimatikan, maupun perangkatnya tidak ada internet. Syaratnya:
   1. Buka tiap aplikasi sekali saat server menyala, juga sekali sesudah HomeSuite diperbarui. Di
      Office tunggu sampai tulisan di bawah halaman berubah menjadi "Siap dipakai offline" (sekitar
      70 MB, sekali saja).
@@ -220,6 +220,24 @@ Fitur: daftar putar, kecepatan 0.5–3×, subtitle .srt/.vtt/.ass (dari file, at
 video), pilihan trek suara, lanjut dari posisi terakhir, ulangi, gambar-dalam-gambar.
 Tombol: Spasi putar/jeda, ←/→ 5 detik, J/L 10 detik, ↑/↓ volume, M bisu, F layar penuh,
 N/P berikutnya/sebelumnya, [ ] kecepatan, C subtitle, 0–9 lompat ke 0–90%.
+
+GAME (GAME BOY ADVANCE, GAME BOY, GAME BOY COLOR)
+https://<IP-PC>:9407 — main di HP, laptop, atau PC, dan lanjut di perangkat lain tepat di tempat berhenti.
+Pasang sebagai aplikasi dari menu browser (Instal aplikasi).
+  1. Tambahkan file game milik Anda (.gba .gb .gbc, juga di dalam .zip): tombol "+ Tambah", atau salin ke
+     data\games\ROM. Game yang sudah ada di folder lain: tulis foldernya di GAMES_ROOT (homesuite.env).
+  2. Tekan gamenya. Pertama kali di tiap perangkat gamenya diunduh dulu (16 MB: kira-kira 2 menit di 1 Mbps),
+     setelah itu langsung terbuka.
+Game berjalan di perangkatnya sendiri, jadi tidak ada jeda karena jaringan. Yang dikirim ke PC hanya simpanannya
+(puluhan KB): setiap kali Anda menyimpan di dalam game, dan setiap kali Anda keluar atau berpindah aplikasi.
+Tanpa sambungan tetap bisa main; simpanannya menyusul ke PC begitu tersambung lagi. Kalau dua perangkat sama-sama
+maju tanpa sambungan, Anda ditanya mau lanjut dari yang mana. Yang tidak dipilih tetap ada di menu gamenya:
+"Simpanan lama" (20 terakhir).
+Keyboard: panah, X = A, Z = B, A = L, S = R, Enter = Start, Backspace = Select, Spasi = percepat, Esc = menu.
+Gamepad langsung dikenali. Semua tombol bisa diganti di menu; di HP ukuran tombol layar juga.
+Menu ⋮ pada tiap game: simpan di perangkat untuk main tanpa sambungan, unduh atau masukkan .sav (dari emulator lain),
+mulai dari nol, ganti nama, hapus. Di menu saat bermain: tiga tempat simpan cepat, suara, hemat baterai, layar penuh.
+Semuanya ada di data\games di PC dan ikut backup. Nama filenya sama dengan mGBA untuk PC (.sav, .ss0 sampai .ss3).
 
 CARI
 Mesin pencari degoog menggabungkan hasil dari beberapa mesin pencari tanpa pelacakan.

@@ -6,6 +6,7 @@ mod apps;
 mod backup;
 mod calls;
 mod email;
+mod games;
 mod line;
 mod media;
 mod moving;
@@ -532,6 +533,29 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     } else {
         ports.insert("player".into(), 0.into());
     }
+    // ---- games: played on the device, kept on this PC
+    if cfg.on("GAME_ENABLE") && root.join("apps/game").is_dir() {
+        let more = cfg
+            .str("GAMES_ROOT", "")
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect();
+        site!(
+            "game",
+            "Game",
+            any(lan, p("GAME_PORT", 9407)),
+            Some(tls_cfg.clone()),
+            sites::game(
+                root.join("apps/game"),
+                games::Games::new(data.join("games"), more)
+            ),
+            "https"
+        );
+    } else {
+        ports.insert("game".into(), 0.into());
+    }
     // ---- TubeHaus and its neighbours (plain http, on the ports they always had)
     if let Some(spec) = apps::tubehaus(&env, tube_port) {
         let s = Service::new(spec);
@@ -771,6 +795,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                     "apps/office",
                     "apps/portal",
                     "apps/player",
+                    "apps/game",
                     "tubehaus/web",
                 ],
             )
