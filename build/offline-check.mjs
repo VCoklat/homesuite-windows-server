@@ -1,6 +1,6 @@
 // Release check: do the apps that promise to work offline really open with the server off?
-//   bun scripts/offline-check.mjs prepare <chrome> <profile folder>   while HomeSuite runs: a device's first visit
-//   bun scripts/offline-check.mjs check   <chrome> <profile folder>   after it was stopped: every app must open
+//   bun build/offline-check.mjs prepare <chrome> <profile folder>   while HomeSuite runs: a device's first visit
+//   bun build/offline-check.mjs check   <chrome> <profile folder>   after it was stopped: every app must open
 // The same Chrome profile both times, closed in between, like a device on which the apps are installed.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';

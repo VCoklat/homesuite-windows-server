@@ -30,7 +30,7 @@ Supaya ringan:
 - Hemat data di HP: pesan chat dan halaman semua app dikirim terkompres, file yang tidak berubah tidak dikirim
   ulang, dan TubeHaus di HP mulai dengan penghemat data (paling tinggi 480p).
 - Halaman awal, Office, PDF, dan Pemutar tetap terbuka saat server mati, juga bila PC-nya tidak menjawab sama
-  sekali ([`web/pwa/silent.js`](web/pwa/silent.js)); tiap rilis diuji begitu di Chrome (`scripts/offline-check.mjs`).
+  sekali ([`web/pwa/silent.js`](web/pwa/silent.js)); tiap rilis diuji begitu di Chrome (`build/offline-check.mjs`).
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
 - Portabel: setiap app mendapat HOME/AppData/TEMP sendiri di `data\home\<app>`, tidak ada yang ditulis ke C:\Users.
 

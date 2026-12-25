@@ -516,7 +516,7 @@ jobs:
           # a device's first visit to the apps that work offline; they are opened again below, with HomeSuite off
           $chrome = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
           $device = Join-Path $env:RUNNER_TEMP "offline-device"
-          & "$root/bin/bun.exe" scripts/offline-check.mjs prepare $chrome $device
+          & "$root/bin/bun.exe" build/offline-check.mjs prepare $chrome $device
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::the apps were not kept for offline use"; $ok = $false }
           # a backup while running: the apps pause, then answer again
           $b = Invoke-RestMethod -Method Post http://127.0.0.1:9400/backup
@@ -546,7 +546,7 @@ jobs:
             $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
             Write-Host "::error::still running after the launcher was killed: $($left.Name -join ', ')"; $ok = $false
           } else { Write-Host "killing the launcher stopped every app too" }
-          & "$root/bin/bun.exe" scripts/offline-check.mjs check $chrome $device
+          & "$root/bin/bun.exe" build/offline-check.mjs check $chrome $device
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::not every app opens with the server off"; $ok = $false }
           Get-Content "$root/data/logs/homesuite.log" -Tail 60
           if (-not $ok) { exit 1 }
