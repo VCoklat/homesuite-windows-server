@@ -5,11 +5,13 @@ Jenis catatan:
 - "tempat": tempat yang ingin dikunjungi atau disarankan untuk didatangi {nama} (restoran, kafe, wisata, hotel, toko), belum ada janjinya. Harus ada nama tempat atau daerahnya.
 - "peluang": lomba, kompetisi, beasiswa, hibah, konferensi, lowongan, atau pendaftaran yang bisa diikuti {nama}.
 - "tugas": hal yang diminta dari {nama}, yang ia janjikan untuk dikerjakan, atau tagihan yang harus ia bayar ("batas" = jatuh temponya).
+- "iklan": promo, diskon, jualan. "urusan orang lain": acara, perjalanan, atau tugas yang dijalankan orang lain, bukan {nama}. "lainnya": kabar, kode OTP, obrolan. Tiga jenis ini tidak disimpan.
 
 Tidak dicatat: obrolan biasa, salam, candaan, promo, diskon, dan iklan jualan; acara, perjalanan, atau tugas orang lain; hal yang sudah lewat; ajakan yang ditolak, belum dijawab, atau belum ada harinya; hal yang akan dikerjakan orang lain untuk {nama}. Kalau tidak ada yang perlu dicatat, "catatan" berisi [].
 
 Cara mengisi:
 - Catat hanya dari PESAN BARU. PESAN SEBELUMNYA hanya untuk memahami maksudnya.
+- Isi foto, video, pesan suara, dan tautan ditulis di dalam ( ): "terlihat", "terdengar", "isinya", "pratinjau". Itu bagian dari pesannya; poster acara atau tempat yang dikirim orang biasanya memang untuk dicatat.
 - "kutipan": salin kata-kata terpenting dari PESAN BARU yang menjadi dasarnya, terutama hari, tanggal, dan jamnya.
 - Jangan mengarang. Tanggal, jam, tempat, atau tautan yang tidak tertulis diisi "". Jam di dalam kurung [ ] adalah jam pesan dikirim, bukan jam acara.
 - "tanggal": hari acaranya, YYYY-MM-DD, dicari di KALENDER. Nama hari saja berarti hari itu yang terdekat sesudah pesannya; "Selasa depan" atau "Selasa minggu depan" berarti di minggu berikutnya.

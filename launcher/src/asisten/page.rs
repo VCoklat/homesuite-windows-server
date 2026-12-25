@@ -145,7 +145,7 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells},
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty()})).collect::<Vec<_>>(),
             })
@@ -162,7 +162,8 @@ impl Asisten {
         json!({
             "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
             "state": self.engine.state(), "doing": self.choosing.lock().unwrap().clone(),
-            "folder": self.engine.folder(),
+            "folder": self.engine.folder(), "battery": crate::util::on_battery(),
+            "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::EARS[0].name, "state": self.ears.state()},
         })
     }
 
@@ -314,6 +315,9 @@ impl Asisten {
                     if let Some(b) = v["tells"].as_bool() {
                         o.tells = b;
                     }
+                    if let Some(b) = v["opens"].as_bool() {
+                        o.opens = b;
+                    }
                 });
                 self.save();
                 Ok(json!({}))
@@ -325,7 +329,19 @@ impl Asisten {
                         let me = self.clone();
                         tokio::spawn(async move { me.find_model().await });
                     }
-                    "berhenti" => self.engine.stop_fetching(),
+                    "berhenti" => {
+                        self.engine.stop_fetching();
+                        self.ears.stop_fetching();
+                    }
+                    "dengar" => {
+                        let me = self.clone();
+                        tokio::spawn(async move { me.find_ears().await });
+                    }
+                    "tuli" => {
+                        let e = self.ears.clone();
+                        let id = super::engine::EARS[0].id;
+                        let _ = tokio::task::spawn_blocking(move || e.forget(id)).await;
+                    }
                     "pakai" => {
                         let me = self.clone();
                         tokio::spawn(async move { me.use_model(id).await });

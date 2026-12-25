@@ -20,6 +20,8 @@ pub struct Line {
     pub who: String,
     pub text: String,
     pub event: String,
+    /// a picture, voice message, video or document that was not opened yet
+    pub file: Option<super::talk::File>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -54,6 +56,29 @@ pub struct Found {
     pub item: Item,
     /// which of the new messages say it
     pub lines: Vec<usize>,
+}
+
+/// A code to sign in or to pay with: nobody's business, and nothing to note. Such a message is not read at all.
+pub fn a_code(text: &str) -> bool {
+    let t = text.to_lowercase();
+    let word = |w: &str| t.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+    t.chars().filter(|c| c.is_ascii_digit()).count() >= 4
+        && (word("otp")
+            || [
+                "kode verifikasi",
+                "kode rahasia",
+                "kode keamanan",
+                "kode masuk",
+                "kode login",
+                "verification code",
+                "security code",
+                "jangan berikan kode",
+                "jangan bagikan kode",
+                "don't share this code",
+                "do not share this code",
+            ]
+            .iter()
+            .any(|w| t.contains(w)))
 }
 
 /// Is there anything in it at all? Most of a chat is "wkwk" and "ok", and the model need not be woken for that.
@@ -154,7 +179,7 @@ pub fn worth(new: &[Line], kind: &str) -> bool {
         "siang",
         "bulan",
     ];
-    new.iter().any(|l| {
+    new.iter().filter(|l| !a_code(&l.text)).any(|l| {
         let t = l.text.to_lowercase();
         // the partner's photos and videos are looked at, and any text with a number or a word like these
         kind == "pasangan" && (t.starts_with("[foto") || t.starts_with("[video"))
@@ -367,6 +392,34 @@ fn called_off(s: &str) -> bool {
     .any(|w| t.contains(w))
 }
 
+/// The day and the time that were said, if it was just one, whatever a model made of them.
+pub fn by_the_words(i: &mut Item, said: &str, written: i64) {
+    if let [d] = dates::days_in(said, written)[..] {
+        let d = date_of(d);
+        match i.kind {
+            Kind::Plan => i.date = d,
+            Kind::Task => i.due = d,
+            Kind::Chance if !i.due.is_empty() => i.due = d,
+            Kind::Chance if !i.date.is_empty() => i.date = d,
+            _ => {}
+        }
+    }
+    if let ([m], Kind::Plan) = (&dates::times_in(said)[..], i.kind) {
+        if !same_clock(&i.time, *m, said) {
+            i.time = At { day: 0, min: *m }.clock();
+        }
+    }
+}
+
+/// "jam 7" alone is as often in the evening: then the model decides, and only the minutes are certain
+fn same_clock(t: &str, m: i64, said: &str) -> bool {
+    let sure = m >= 720 || {
+        let l = said.to_lowercase();
+        l.contains("pagi") || l.contains("subuh")
+    };
+    dates::minutes(t).is_some_and(|t| t == m || !sure && t % 720 == m % 720)
+}
+
 /// the model's answer, checked against what was written
 pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
     let today = At::ms(b.now).day;
@@ -421,6 +474,19 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             .collect::<Vec<_>>()
             .join("\n");
         let written = At::ms(b.new[lines[0]].at).day;
+        // somebody else was asked by name, in a group
+        let asked = said.to_lowercase();
+        let whom = s("siapa").to_lowercase();
+        if b.group
+            && kind == Kind::Task
+            && !whom.is_empty()
+            && whom != b.owner.to_lowercase()
+            && lines.iter().all(|i| b.new[*i].who.to_lowercase() != whom)
+            && asked.contains(&whom)
+            && !asked.contains(&b.owner.to_lowercase())
+        {
+            continue;
+        }
         let id = s("id");
         // one that was noted from this chat; if there is just one, it is meant even without its id
         let old = b
@@ -506,14 +572,8 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             named
         };
         if let [m] = named[..] {
-            let m = At { day: 0, min: m }.clock();
-            // "jam 7" alone is as often in the evening: the model decides, the minutes are kept
-            let h = |t: &str| t.get(..2).and_then(|h| h.parse::<i64>().ok()).unwrap_or(0);
-            let plain = item.time.len() == 5
-                && item.time[3..] == m[3..]
-                && h(&item.time) % 12 == h(&m) % 12;
-            if kind == Kind::Plan && !plain {
-                item.time = m;
+            if kind == Kind::Plan && !same_clock(&item.time, m, &said) {
+                item.time = At { day: 0, min: m }.clock();
             }
         } else if named.is_empty() && b.new.iter().any(|l| At::ms(l.at).clock() == item.time) {
             item.time.clear();
@@ -591,4 +651,81 @@ pub fn link_in(s: &str) -> Option<String> {
     s.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '(' | ')'))
         .find(|w| w.starts_with("https://") || w.starts_with("http://"))
         .map(|w| w.trim_end_matches(['.', ',', ';', '!']).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(who: &str, text: &str) -> Line {
+        Line {
+            at: (dates::day_of("2026-12-25").unwrap() * 1440 + 9 * 60) * 60_000,
+            who: who.into(),
+            text: text.into(),
+            ..Line::default()
+        }
+    }
+
+    #[test]
+    fn codes_are_left_alone() {
+        assert!(a_code(
+            "Kode OTP Anda 482913, berlaku 5 menit. JANGAN BERIKAN kode ini"
+        ));
+        assert!(a_code("<#> 1234 is your verification code"));
+        assert!(!a_code("kode booking 7XK2PQ, Senin 28 Des 2026") && !a_code("otp itu apa sih"));
+        assert!(!worth(
+            &[line("Bank", "Kode OTP Anda 482913, besok jam 10")],
+            ""
+        ));
+    }
+
+    #[test]
+    fn the_words_count_more_than_the_model() {
+        let day = dates::day_of("2026-12-25").unwrap();
+        for (said, time, want) in [
+            (
+                "tgl 29 jam 4 sore ketemu notaris",
+                "15:40",
+                "2026-12-29 16:00",
+            ),
+            ("besok jam 7 makan malam", "19:00", "2026-12-26 19:00"),
+            ("besok jam 7 malam", "07:00", "2026-12-26 19:00"),
+            ("besok jam 7 pagi", "19:00", "2026-12-26 07:00"),
+            ("senin atau selasa", "10:00", "2026-12-31 10:00"),
+        ] {
+            let mut i = Item {
+                kind: Kind::Plan,
+                date: "2026-12-31".into(),
+                time: time.into(),
+                ..Item::default()
+            };
+            by_the_words(&mut i, said, day);
+            assert_eq!(format!("{} {}", i.date, i.time), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn what_is_asked_of_others() {
+        let b = Batch {
+            owner: "Dedy".into(),
+            group: true,
+            now: line("", "").at,
+            new: vec![line(
+                "Pak RT",
+                "Mohon Pak Hendra siapkan tenda untuk Sabtu ya",
+            )],
+            ..Batch::default()
+        };
+        let one = |who: &str, kind: &str| {
+            answer(&b, &json!({"catatan": [{"kutipan": "siapkan tenda untuk Sabtu", "aksi": "baru", "jenis": kind, "judul": "Siapkan tenda", "batas": "2026-12-26", "siapa": who}]})).0.len()
+        };
+        assert_eq!(
+            (
+                one("Pak Hendra", "tugas"),
+                one("Pak RT", "tugas"),
+                one("", "urusan orang lain")
+            ),
+            (0, 1, 0)
+        );
+    }
 }

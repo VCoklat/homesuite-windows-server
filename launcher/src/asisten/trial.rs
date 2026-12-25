@@ -2,12 +2,13 @@
 //! and checks that are used every day, so that a model is chosen for what it does here.
 use std::sync::atomic::AtomicBool;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::dates::At;
 use super::lists::{Item, Kind};
 use super::llm::{self, Mind};
 use super::read::{self, Batch, Line, What};
+use super::talk;
 use crate::util::local_offset;
 
 fn ms(s: &str) -> i64 {
@@ -30,7 +31,7 @@ fn lines(v: &Value, day: &str) -> Vec<Line> {
                 }),
                 who: l[1].as_str().unwrap_or("").into(),
                 text: l[2].as_str().unwrap_or("").into(),
-                event: String::new(),
+                ..Line::default()
             }
         })
         .collect()
@@ -146,6 +147,182 @@ fn judge(want: &Value, got: &[read::Found], known: &[Item]) -> Vec<String> {
     wrong
 }
 
+/// Questions to the assistant: does it reach for the right tool, and what does it make of what that brings? In the
+/// words and by the rules of every day (talk.rs), only the tools answer from the file.
+fn questions(mind: &Mind, file: &str) -> i32 {
+    let Some(v) = std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        eprintln!("{file} cannot be read");
+        return 2;
+    };
+    let tools: Vec<Value> = serde_json::from_str(super::tools::TOOLS).unwrap_or_default();
+    let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let now = At::read(&text("sekarang")).unwrap_or(At::now());
+    let rules = talk::rules_of(
+        &text("nama"),
+        now.day,
+        Some((text("ingatan"), text("dekat"))),
+        false,
+    );
+    let front = format!("[{} {}] ", super::dates::short(now.day), now.clock());
+    let is = |re: &Value, t: &str| {
+        re.as_str()
+            .map(|r| regex_lite::Regex::new(r).unwrap().is_match(t))
+    };
+    let stop = AtomicBool::new(false);
+    let (mut right, mut all) = (0, 0);
+    for q in v["tanya"].as_array().into_iter().flatten() {
+        let ask = q["q"].as_str().unwrap_or("");
+        let t = std::time::Instant::now();
+        let mut first = ask.to_string();
+        if talk::needs_the_web(ask) {
+            first.push_str(talk::LOOK_IT_UP);
+        }
+        let mut msgs = vec![
+            json!({"role": "system", "content": rules}),
+            json!({"role": "user", "content": format!("{front}{first}")}),
+        ];
+        let mut calls: Vec<String> = vec![];
+        let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, false, false);
+        for round in 0..6 {
+            let mut b = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": false}, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
+            if round < 5 {
+                b["tools"] = json!(tools);
+            }
+            let mut s = match llm::ask(mind, b, &stop, &mut |_| {}) {
+                Ok(s) => s,
+                Err(e) => {
+                    out = format!("GAGAL: {e}");
+                    break;
+                }
+            };
+            speed = s.speed;
+            talk::settle(&mut s, &tools);
+            if s.calls.is_empty() {
+                if !did && !told && talk::claims(&s.text) {
+                    told = true;
+                    calls.push("(disuruh mengecek)".into());
+                    msgs.push(json!({"role": "assistant", "content": s.text}));
+                    msgs.push(json!({"role": "user", "content": talk::NOT_DONE}));
+                    continue;
+                }
+                out = s.text;
+                break;
+            }
+            let l: Vec<Value> = s
+                .calls
+                .iter()
+                .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
+                .collect();
+            msgs.push(json!({"role": "assistant", "content": s.text, "tool_calls": l}));
+            for c in &s.calls {
+                calls.push(format!("{}{}", c.name, c.args));
+                did |= !talk::LOOKS.contains(&c.name.as_str());
+                let got = match &q["hasil"][&c.name] {
+                    Value::String(t) => t.clone(),
+                    _ if c.name == "hitung" => {
+                        super::tools::count(c.args["rumus"].as_str().unwrap_or(""))
+                            .map_or_else(|e| format!("Gagal: {e}"), super::tools::number)
+                    }
+                    _ if talk::LOOKS.contains(&c.name.as_str()) => "Tidak ada yang cocok.".into(),
+                    _ => "Berhasil.".into(),
+                };
+                msgs.push(
+                    json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
+                );
+            }
+        }
+        let used = calls.join(" | ");
+        let ok = is(&q["alat"], &used).unwrap_or(true)
+            && !is(&q["bukan"], &used).unwrap_or(false)
+            && is(&q["harus"], &out).unwrap_or(true)
+            && !is(&q["jangan"], &out).unwrap_or(false);
+        all += 1;
+        right += i32::from(ok);
+        println!(
+            "\n### {} {ask}  ({:.0} s, {speed:.1} token/detik)\n   [{used}]\n{out}",
+            if ok { "ok " } else { "BAD" },
+            t.elapsed().as_secs_f64()
+        );
+    }
+    println!("\nNILAI TANYA {right}/{all}");
+    i32::from(right == 0)
+}
+
+/// Voice: `<folder with .wav files and teks.tsv>`: how many words are heard wrong, and how much faster than spoken?
+fn hearing(root: &str, dir: &str, clips: &str) -> i32 {
+    let e = super::engine::Engine::new(
+        super::engine::EARS,
+        std::path::absolute(root)
+            .unwrap_or(root.into())
+            .join("bin/llama/llama-server"),
+        std::path::absolute(dir).unwrap_or(dir.into()),
+        std::path::PathBuf::from(dir).join("telinga.log"),
+        9429,
+    );
+    let plain = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let tsv = std::fs::read_to_string(format!("{clips}/teks.tsv")).unwrap_or_default();
+    for lang in ["id", ""] {
+        let (mut wrong, mut words, mut spoken, mut took, mut n) = (0, 0, 0.0, 0.0, 0);
+        for l in tsv.lines() {
+            let Some((f, want)) = l.split_once('\t') else {
+                continue;
+            };
+            let Ok(b) = std::fs::read(format!("{clips}/{f}")) else {
+                continue;
+            };
+            let t = std::time::Instant::now();
+            match e.hear(super::engine::EARS[0].id, &b, lang) {
+                Ok(got) => {
+                    if n > 0 {
+                        // (the first one also loads the model)
+                        took += t.elapsed().as_secs_f64();
+                        spoken += b.len() as f64 / 32_000.0;
+                    }
+                    let (a, b) = (plain(want), plain(&got));
+                    // words to change, leave out or put in
+                    let mut d: Vec<usize> = (0..=b.len()).collect();
+                    for (i, x) in a.iter().enumerate() {
+                        let mut prev = std::mem::replace(&mut d[0], i + 1);
+                        for (j, y) in b.iter().enumerate() {
+                            let now = (prev + usize::from(x != y)).min(d[j] + 1).min(d[j + 1] + 1);
+                            prev = std::mem::replace(&mut d[j + 1], now);
+                        }
+                    }
+                    wrong += d[b.len()];
+                    words += a.len();
+                    n += 1;
+                    if d[b.len()] > 0 && n < 14 {
+                        println!("  {}/{} {want}\n       > {got}", d[b.len()], a.len());
+                    }
+                }
+                Err(why) => {
+                    println!("{f}: {why}");
+                    if n == 0 {
+                        return 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "NILAI DENGAR bahasa \"{lang}\": {n} rekaman, {:.1}% kata salah, {:.1}x lebih cepat dari ucapan; {:?}",
+            100.0 * wrong as f64 / f64::max(words as f64, 1.0),
+            spoken / f64::max(took, 0.001),
+            e.state()
+        );
+    }
+    e.stop();
+    0
+}
+
 /// `mesin <HomeSuite folder> <folder with a .gguf>`: does the engine start here, with the very options it is always
 /// started with, and how fast is it?
 fn engine(root: &str, dir: &str) -> i32 {
@@ -154,6 +331,7 @@ fn engine(root: &str, dir: &str) -> i32 {
     let dir = std::path::absolute(&dir).unwrap_or(dir);
     let root = std::path::absolute(root).unwrap_or(root.into());
     let e = super::engine::Engine::new(
+        super::engine::PACKS,
         root.join(format!("bin/llama/llama-server{exe}")),
         dir.clone(),
         dir.join("mesin.log"),
@@ -183,6 +361,11 @@ pub fn main(args: &[String]) -> i32 {
             return engine(root, dir);
         }
     }
+    if let [what, root, dir, clips] = args {
+        if what == "dengar" {
+            return hearing(root, dir, clips);
+        }
+    }
     let (Some(url), Some(file)) = (args.first(), args.get(1)) else {
         eprintln!("--asisten-uji <address, such as http://127.0.0.1:8080/v1> <cases.json>");
         return 2;
@@ -193,6 +376,9 @@ pub fn main(args: &[String]) -> i32 {
         model: std::env::var("ASISTEN_MODEL").unwrap_or_default(),
         local: std::env::var("ASISTEN_KEY").is_err(),
     };
+    if args.get(2).is_some_and(|a| a == "--tanya") {
+        return questions(&mind, file);
+    }
     let cases: Value = match std::fs::read(file)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
@@ -210,7 +396,7 @@ pub fn main(args: &[String]) -> i32 {
         let b = batch(c);
         let name = c["nama"].as_str().unwrap_or("?");
         all += 1;
-        let woken = read::worth(&b.new, &b.kind);
+        let woken = b.order || read::worth(&b.new, &b.kind);
         let want_none = c["harap"].as_array().map_or(true, |a| a.is_empty());
         if !woken {
             // the model is not asked at all

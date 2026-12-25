@@ -579,6 +579,8 @@ fn asisten(e: &Env, asdir: &Path, server_name: &str, hport: u16) -> Option<(Spec
     for (p, what) in [
         (port, "ASISTEN_INTERNAL_PORT"),
         (engine, "ASISTEN_ENGINE_PORT"),
+        // the next one is for hearing voice messages
+        (engine + 1, "ASISTEN_ENGINE_PORT"),
     ] {
         if port_busy(p) {
             say!(

@@ -24,6 +24,8 @@ pub enum Order {
     Remind(Box<Item>),
     /// "catat ...": what is to be noted, in the person's words
     Note(String),
+    /// "mockupnya udah selesai": what is done
+    Done(String),
     /// what is in the lists: which kind, from and to which day, and how it is called
     List(Option<Kind>, Option<(i64, i64)>, String),
 }
@@ -60,10 +62,18 @@ pub fn read(text: &str, now: At) -> Option<Order> {
     }
     match low {
         "bantuan" | "help" => return Some(Order::Help),
-        "siapkan" | "siapkan ai" | "siapkan modelnya" | "siapkan model" | "unduh model"
-        | "unduh modelnya" | "ya siapkan" | "ya, siapkan" | "iya siapkan" => {
-            return Some(Order::Setup)
-        }
+        "siapkan"
+        | "siapkan ai"
+        | "siapkan modelnya"
+        | "siapkan model"
+        | "unduh model"
+        | "unduh modelnya"
+        | "ya siapkan"
+        | "ya, siapkan"
+        | "iya siapkan"
+        | "siapkan suara"
+        | "siapkan pendengaran"
+        | "siapkan pesan suara" => return Some(Order::Setup),
         "mulai baru" | "chat baru" | "obrolan baru" | "mulai obrolan baru" => {
             return Some(Order::New)
         }
@@ -92,6 +102,19 @@ pub fn read(text: &str, now: At) -> Option<Order> {
     }
     if let Some(m) = remember(t) {
         return Some(Order::Remember(m));
+    }
+    static DONE: OnceLock<Regex> = OnceLock::new();
+    if let Some(c) = re(
+        &DONE,
+        r"^(?:tugas\s+|soal\s+)?(.{3,60}?)\s+(?:udah|sudah|dah|telah)\s+(?:selesai|beres|kelar|rampung|dibayar|dikirim|dikerjakan|dikerjain)(?:\s+(?:ya|kok|nih|semua))*$|^(?:sudah|udah)\s+(?:selesai|beres|kelar|bayar|kirim)\s+(.{3,60})$",
+    )
+    .captures(low)
+    {
+        if !t.trim_end().ends_with('?') {
+            return Some(Order::Done(
+                c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).into(),
+            ));
+        }
     }
     static NOTE: OnceLock<Regex> = OnceLock::new();
     if let Some(c) = re(
@@ -630,5 +653,23 @@ mod tests {
         assert_eq!(r("jadwal kereta ke bandung besok"), None);
         assert_eq!(word_for_note("Hapus."), Some("hapus"));
         assert_eq!(word_for_note("hapus yang kedua"), None);
+    }
+
+    #[test]
+    fn what_is_done() {
+        let now = At::read("2026-12-25 09:10").unwrap();
+        for (s, want) in [
+            ("tugas mockup udah selesai", Some("mockup")),
+            ("listrik sudah dibayar ya", Some("listrik")),
+            ("udah kirim invoice bu Ratna", Some("invoice bu ratna")),
+            ("rapatnya udah selesai?", None),
+            ("mockup selesai kapan", None),
+        ] {
+            let got = match read(s, now) {
+                Some(Order::Done(d)) => Some(d),
+                _ => None,
+            };
+            assert_eq!(got.as_deref(), want, "{s}");
+        }
     }
 }

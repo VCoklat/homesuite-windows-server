@@ -441,6 +441,159 @@ pub fn times_in(text: &str) -> Vec<i64> {
     got
 }
 
+/// 0 to 9 in words
+fn unit(w: &str) -> Option<i64> {
+    let l = [
+        "nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan",
+    ];
+    l.iter().position(|u| *u == w).map(|n| n as i64)
+}
+
+/// the number that begins at a word, and how many words it takes: "dua puluh lima" is 25
+fn number_at(w: &[String]) -> Option<(i64, usize)> {
+    let at = |n: usize| w.get(n).map_or("", |s| s.as_str());
+    let (mut n, mut used) = match at(0) {
+        "sepuluh" => return Some((10, 1)),
+        "sebelas" => return Some((11, 1)),
+        "seratus" => (100, 1),
+        u => {
+            let u = unit(u)?;
+            match at(1) {
+                "belas" if u > 1 => return Some((10 + u, 2)),
+                "ratus" if u > 1 => (u * 100, 2),
+                "puluh" if u > 1 => {
+                    return Some(match unit(at(2)).filter(|x| *x > 0) {
+                        // "dua puluh satu", but not "dua puluh dua belas"
+                        Some(x) if !matches!(at(3), "belas" | "puluh" | "ratus") => (u * 10 + x, 3),
+                        _ => (u * 10, 2),
+                    });
+                }
+                _ => return Some((u, 1)),
+            }
+        }
+    };
+    if let Some((m, k)) = w.get(used..).and_then(number_at).filter(|(m, _)| *m < 100) {
+        n += m;
+        used += k;
+    }
+    Some((n, used))
+}
+
+/// Numbers that were spoken, as people write them: "jam tujuh tiga puluh" is "jam 7.30", "dua puluh menit lagi" is
+/// "20 menit lagi". Only where a number is meant: "salah satu" stays.
+pub fn digits(text: &str) -> String {
+    let parts: Vec<&str> = text.split(' ').collect();
+    // the word itself, and what stands around it ("tujuh," or "(tujuh")
+    let core = |p: &str| {
+        p.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let words: Vec<String> = parts.iter().map(|p| core(p)).collect();
+    let end = |p: &str| -> String {
+        p.chars()
+            .rev()
+            .take_while(|c| !c.is_alphanumeric())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    };
+    let begin = |p: &str| -> String { p.chars().take_while(|c| !c.is_alphanumeric()).collect() };
+    // a number does not go on behind a comma
+    let whole = |from: usize, n: usize| (from..from + n - 1).all(|i| end(parts[i]).is_empty());
+    let clock = ["jam", "pukul", "setengah", "lewat", "kurang"];
+    let before = ["tanggal", "tgl", "nomor", "no", "sebanyak", "umur", "usia"];
+    let after = [
+        "menit",
+        "jam",
+        "hari",
+        "minggu",
+        "bulan",
+        "tahun",
+        "orang",
+        "ribu",
+        "juta",
+        "miliar",
+        "persen",
+        "kali",
+        "kilo",
+        "kg",
+        "kilometer",
+        "km",
+        "meter",
+        "rupiah",
+        "malam",
+        "porsi",
+        "lembar",
+        "halaman",
+        "kamar",
+        "buah",
+        "tiket",
+        "januari",
+        "februari",
+        "maret",
+        "april",
+        "mei",
+        "juni",
+        "juli",
+        "agustus",
+        "september",
+        "oktober",
+        "november",
+        "desember",
+    ];
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < parts.len() {
+        let prev = if i > 0 { words[i - 1].as_str() } else { "" };
+        if words[i] == "seperempat" && matches!(prev, "lewat" | "kurang") {
+            out.push(format!("15{}", end(parts[i])));
+            i += 1;
+            continue;
+        }
+        let Some((n, mut used)) = number_at(&words[i..]).filter(|(_, k)| whole(i, *k)) else {
+            out.push(parts[i].into());
+            i += 1;
+            continue;
+        };
+        let next = words.get(i + used).map_or("", |s| s.as_str());
+        let of_clock = clock.contains(&prev)
+            // "dua jam setengah" is a length
+            && !(prev == "setengah" && !(i > 1 && matches!(words[i - 2].as_str(), "jam" | "pukul")));
+        let meant = of_clock
+            || before.contains(&prev)
+            || after.contains(&next) && prev != "salah"
+            || used > 1
+            || n >= 10;
+        if !meant {
+            out.push(parts[i].into());
+            i += 1;
+            continue;
+        }
+        let mut t = n.to_string();
+        if matches!(prev, "jam" | "pukul") && n <= 24 && end(parts[i + used - 1]).is_empty() {
+            // the minutes, spoken right behind the hour
+            if let Some((m, k)) = number_at(&words[i + used..])
+                .filter(|(m, k)| (5..60).contains(m) && whole(i + used, *k))
+            {
+                if words.get(i + used + k).map_or(true, |w| {
+                    !matches!(w.as_str(), "menit" | "orang" | "ribu" | "juta")
+                }) {
+                    t = format!("{n}.{m:02}");
+                    used += k;
+                }
+            }
+        }
+        out.push(format!(
+            "{}{t}{}",
+            begin(parts[i]),
+            end(parts[i + used - 1])
+        ));
+        i += used;
+    }
+    out.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -523,6 +676,48 @@ mod tests {
             ("perjalanan 2 jam 30 menit", ""),
         ] {
             assert_eq!(at(s), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn numbers_that_were_spoken() {
+        for (s, want) in [
+            (
+                "Ingatkan besok jam tujuh pagi bayar listrik.",
+                "Ingatkan besok jam 7 pagi bayar listrik.",
+            ),
+            ("jam tujuh tiga puluh ya", "jam 7.30 ya"),
+            ("Jam dua belas siang", "Jam 12 siang"),
+            ("jam dua lima belas", "jam 2.15"),
+            ("jam dua puluh satu tiga puluh.", "jam 21.30."),
+            ("jam setengah delapan malam", "jam setengah 8 malam"),
+            ("jam delapan kurang seperempat", "jam 8 kurang 15"),
+            (
+                "dua puluh menit lagi angkat jemuran",
+                "20 menit lagi angkat jemuran",
+            ),
+            ("tanggal dua puluh sembilan Desember", "tanggal 29 Desember"),
+            ("tiga Januari, jam sepuluh", "3 Januari, jam 10"),
+            ("harganya tiga ratus lima puluh ribu", "harganya 350 ribu"),
+            ("salah satu teman", "salah satu teman"),
+            ("salah satu hari", "salah satu hari"),
+            ("satu, dua, tiga", "satu, dua, tiga"),
+            (
+                "kita berdua aja, jam tujuh, lima orang",
+                "kita berdua aja, jam 7, 5 orang",
+            ),
+            ("seratus dua puluh lima ribu", "125 ribu"),
+            (
+                "empat ratus delapan puluh tujuh ribu lima ratus",
+                "487 ribu 500",
+            ),
+            (
+                "rapat jam 10 dengan dua klien",
+                "rapat jam 10 dengan dua klien",
+            ),
+            ("jam delapan lima orang datang", "jam 8 5 orang datang"),
+        ] {
+            assert_eq!(digits(s), want, "{s}");
         }
     }
 }

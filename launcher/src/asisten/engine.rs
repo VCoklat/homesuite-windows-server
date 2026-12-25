@@ -28,7 +28,7 @@ pub struct Pack {
 }
 
 /// the most capable first (build/asisten: what they do with chats like the ones here)
-pub const PACKS: &[Pack] = &[
+pub static PACKS: &[Pack] = &[
     Pack {
         id: "bonsai-9b",
         name: "Bonsai 2 9B",
@@ -39,6 +39,17 @@ pub const PACKS: &[Pack] = &[
         ],
     },
 ];
+
+/// what hears voice messages: small enough for the processor alone, so that the graphics card stays free for the other
+pub static EARS: &[Pack] = &[Pack {
+    id: "pendengaran",
+    name: "Qwen3-ASR 0.6B",
+    about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
+    files: &[
+        ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf", 0, ""),
+        ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 0, ""),
+    ],
+}];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Phase {
@@ -72,9 +83,14 @@ pub struct State {
     pub device: String,
     /// how long a talk may be, in tokens
     pub ctx: usize,
+    /// can it see and hear?
+    pub eyes: bool,
+    pub ears: bool,
 }
 
 pub struct Engine {
+    /// what it can run besides the person's own files
+    packs: &'static [Pack],
     exe: PathBuf,
     dir: PathBuf,
     log: PathBuf,
@@ -92,13 +108,20 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(exe: PathBuf, dir: PathBuf, log: PathBuf, port: u16) -> Arc<Engine> {
+    pub fn new(
+        packs: &'static [Pack],
+        exe: PathBuf,
+        dir: PathBuf,
+        log: PathBuf,
+        port: u16,
+    ) -> Arc<Engine> {
         let _ = fs::create_dir_all(&dir);
         let speeds = fs::read(dir.join("kecepatan.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         Arc::new(Engine {
+            packs,
             exe,
             dir,
             log,
@@ -145,7 +168,7 @@ impl Engine {
 
     /// is this model on the disk?
     pub fn has(&self, id: &str) -> bool {
-        match PACKS.iter().find(|p| p.id == id) {
+        match self.packs.iter().find(|p| p.id == id) {
             Some(p) => Engine::files_of(p)
                 .iter()
                 .all(|f| self.dir.join(&f.0).is_file()),
@@ -160,6 +183,7 @@ impl Engine {
     pub fn own(&self) -> Vec<String> {
         let ours: Vec<PathBuf> = PACKS
             .iter()
+            .chain(EARS)
             .flat_map(|p| Engine::files_of(p).into_iter().map(|f| f.0))
             .collect();
         let mut l: Vec<String> = fs::read_dir(&self.dir)
@@ -182,7 +206,8 @@ impl Engine {
     /// everything that can be chosen, for the page
     pub fn choices(&self) -> Vec<Value> {
         let st = self.state();
-        let mut l: Vec<Value> = PACKS
+        let mut l: Vec<Value> = self
+            .packs
             .iter()
             .map(|p| {
                 json!({"id": p.id, "name": p.name, "about": p.about, "here": self.has(p.id),
@@ -198,7 +223,7 @@ impl Engine {
     }
 
     pub fn name_of(&self, id: &str) -> String {
-        PACKS.iter().find(|p| p.id == id).map_or_else(
+        self.packs.iter().find(|p| p.id == id).map_or_else(
             || {
                 id.trim_start_matches("file:")
                     .trim_end_matches(".gguf")
@@ -251,7 +276,7 @@ impl Engine {
         if !self.has(model) {
             return Err("modelnya belum diunduh".into());
         }
-        let name = match PACKS.iter().find(|p| p.id == model) {
+        let name = match self.packs.iter().find(|p| p.id == model) {
             Some(p) => Engine::files_of(p)
                 .into_iter()
                 .map(|f| f.0.to_string_lossy().into_owned())
@@ -296,14 +321,20 @@ impl Engine {
             .arg(self.dir.join(main))
             .args(["--host", "127.0.0.1", "--port", &self.port.to_string()])
             .args(["--api-key", &self.key])
-            // room for a long talk and a document; one at a time
-            .args(["-c", "16384", "-np", "1", "--jinja", "--no-ui"])
-            // as much on the graphics card as fits, leaving a little for the screen
-            .args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
-            .args(["--cache-ram", "1024"])
-            // a quarter of an hour unused: its memory goes back
-            .args(["--sleep-idle-seconds", "900"])
-            .current_dir(self.exe.parent().unwrap_or(Path::new(".")))
+            .args(["-np", "1", "--jinja", "--no-ui"]);
+        if std::ptr::eq(self.packs, EARS) {
+            c.args(["-c", "4096", "--device", "none", "--no-mmproj-offload"])
+                .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
+        } else {
+            // room for a long talk and a document
+            c.args(["-c", "16384"])
+                // as much on the graphics card as fits, leaving a little for the screen
+                .args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
+                .args(["--cache-ram", "1024"])
+                // a quarter of an hour unused: its memory goes back
+                .args(["--sleep-idle-seconds", "900"]);
+        }
+        c.current_dir(self.exe.parent().unwrap_or(Path::new(".")))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
@@ -340,14 +371,16 @@ impl Engine {
             }
         }
         let device = self.device();
-        let ctx = agent
+        let props = agent
             .get(&format!("http://127.0.0.1:{}/props", self.port))
             .set("authorization", &format!("Bearer {}", self.key))
             .call()
             .ok()
             .and_then(|r| r.into_string().ok())
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64())
+            .unwrap_or(Value::Null);
+        let ctx = props["default_generation_settings"]["n_ctx"]
+            .as_u64()
             .unwrap_or(8192) as usize;
         println!(
             "{model} runs after {:.0} s on {device}",
@@ -357,6 +390,8 @@ impl Engine {
             s.phase = Phase::Ready;
             s.device = device;
             s.ctx = ctx;
+            s.eyes = props["modalities"]["vision"] == true;
+            s.ears = props["modalities"]["audio"] == true;
         });
         Ok(())
     }
@@ -528,7 +563,8 @@ impl Engine {
 
     /// brings a model onto this PC. Blocks, for minutes.
     pub fn fetch(&self, id: &str) -> Result<(), String> {
-        let p = PACKS
+        let p = self
+            .packs
             .iter()
             .find(|p| p.id == id)
             .ok_or("model ini tidak dikenal")?;
@@ -597,7 +633,7 @@ impl Engine {
                 s.model.clear();
             });
         }
-        let files: Vec<PathBuf> = match PACKS.iter().find(|p| p.id == id) {
+        let files: Vec<PathBuf> = match self.packs.iter().find(|p| p.id == id) {
             Some(p) => Engine::files_of(p).into_iter().map(|f| f.0).collect(),
             None => return, // a file of the person's own stays where they put it
         };
@@ -637,11 +673,69 @@ impl Engine {
         Ok(r.speed)
     }
 
+    /// the first of its models that is on the disk
+    pub fn first_here(&self) -> Option<String> {
+        self.packs
+            .iter()
+            .find(|p| self.there() && self.has(p.id))
+            .map(|p| p.id.to_string())
+    }
+
+    /// The words in a sound (WAV, up to two minutes). `lang`: "id", or nothing if it is to find out. Blocks.
+    pub fn hear(&self, model: &str, wav: &[u8], lang: &str) -> Result<String, String> {
+        let mind = self.ready(model)?;
+        let mark = format!("hs{}", random_token(16));
+        let mut b: Vec<u8> = vec![];
+        for (k, v) in [
+            ("model", mind.model.as_str()),
+            ("response_format", "json"),
+            ("language", lang),
+        ] {
+            if v.is_empty() {
+                continue;
+            }
+            b.extend(
+                format!("--{mark}\r\ncontent-disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")
+                    .as_bytes(),
+            );
+        }
+        b.extend(format!("--{mark}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\ncontent-type: audio/wav\r\n\r\n").as_bytes());
+        b.extend_from_slice(wav);
+        b.extend(format!("\r\n--{mark}--\r\n").as_bytes());
+        let r = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(600))
+            .try_proxy_from_env(false)
+            .build()
+            .post(&format!("{}/audio/transcriptions", mind.url))
+            .set("authorization", &format!("Bearer {}", mind.key))
+            .set(
+                "content-type",
+                &format!("multipart/form-data; boundary={mark}"),
+            )
+            .send_bytes(&b);
+        let t = match r {
+            Ok(r) => r.into_string().map_err(|e| e.to_string())?,
+            Err(ureq::Error::Status(c, r)) => {
+                return Err(format!(
+                    "{c} {}",
+                    r.into_string()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect::<String>()
+                ))
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+        Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+    }
+
     /// Finds the model for this PC: the first in the list that is fast enough, else the fastest that was tried.
     /// `on` hears what happens. Blocks.
     pub fn choose(&self, on: &dyn Fn(String)) -> Result<String, String> {
         let mut best: Option<(String, f64)> = None;
-        for p in PACKS {
+        for p in self.packs {
             let known = self.state().speeds.get(p.id).copied();
             let speed = match known {
                 Some(s) if self.has(p.id) || s < FAST => s,

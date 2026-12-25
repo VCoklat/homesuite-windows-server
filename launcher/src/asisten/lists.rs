@@ -290,6 +290,8 @@ pub struct Settings {
     pub before: i64,
     /// tells about what it noted
     pub tells: bool,
+    /// opens pictures, voice messages, videos and documents in the chats it reads
+    pub opens: bool,
     /// the model on this PC, and a file of one's own
     pub model: String,
     pub online: Vec<Online>,
@@ -305,6 +307,7 @@ impl Default for Settings {
             morning: "06:30".into(),
             before: 60,
             tells: true,
+            opens: true,
             model: String::new(),
             online: vec![],
         }

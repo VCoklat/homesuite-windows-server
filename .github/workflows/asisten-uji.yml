@@ -40,6 +40,47 @@ jobs:
           path: launcher/target/release/HomeSuite-Server
           retention-days: 1
 
+  # how well does it hear, on the processor alone? With recordings of read sentences (FLEURS, Google, CC BY 4.0)
+  dengar:
+    needs: siapkan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: launcher
+      - name: Engine, model, recordings
+        env:
+          ENGINE: ${{ needs.siapkan.outputs.engine }}
+        run: |
+          grep -m1 "model name" /proc/cpuinfo; nproc; sudo apt-get install -y -qq ffmpeg >/dev/null
+          mkdir -p bin/llama model klip
+          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
+          cp -a "$(dirname "$(find . -name llama-server -type f | head -1)")"/. bin/llama/
+          for f in $(grep -o 'https://huggingface.co/ggml-org/Qwen3-ASR[^"]*' launcher/src/asisten/engine.rs); do
+            echo "$f"; curl -sSI "$f" | grep -iE "^x-linked-(size|etag)" || true
+            curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"
+          done
+          for l in id_id en_us; do
+            curl -sSfL "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/dev.tsv" -o $l.tsv
+            mkdir $l; curl -sSfL "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/audio/dev.tar.gz" | tar xz -C $l --strip-components=1
+            n=40; [ $l = en_us ] && n=6
+            python3 - $l $n <<'PY' >> klip/teks.tsv
+          import subprocess, sys
+          l, n, seen = sys.argv[1], int(sys.argv[2]), set()
+          for r in open(f"{l}.tsv", encoding="utf-8"):
+              c = r.rstrip("\n").split("\t")
+              if len(seen) >= n or c[0] in seen: continue
+              seen.add(c[0])
+              subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{l}/{c[1]}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", f"klip/{l}-{c[1]}"], check=True)
+              print(f"{l}-{c[1]}\t{c[2]}")
+          PY
+          done
+          wc -l klip/teks.tsv; du -sh klip
+      - name: Hearing
+        run: chmod +x HomeSuite-Server; ./HomeSuite-Server --asisten-uji dengar . model klip; tail -15 klip/../model/telinga.log
+
   uji:
     needs: siapkan
     runs-on: ubuntu-latest
@@ -79,9 +120,12 @@ jobs:
         run: |
           chmod +x HomeSuite-Server; python3 build/asisten/kasus.py > kasus.json
           ./HomeSuite-Server --asisten-uji http://127.0.0.1:8080/v1 kasus.json --semua || true
-      - name: Questions, tools, a picture
+      - name: Questions, tools
         if: always()
-        run: python3 build/asisten/tanya.py http://127.0.0.1:8080/v1 || true
+        run: python3 build/asisten/tanya.py > tanya.json; ./HomeSuite-Server --asisten-uji http://127.0.0.1:8080/v1 tanya.json --tanya || true
+      - name: A picture
+        if: always()
+        run: python3 build/asisten/tanya.py poster http://127.0.0.1:8080/v1 || true
       - name: What the engine said
         if: always()
         run: tail -40 server.log

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::dates::{self, At};
 use super::lists::{Item, Kind, Memory};
+use super::read::by_the_words;
 use super::{docs, link, Asisten, OWN};
 use crate::email::matrix::{enc, As};
 
@@ -54,12 +55,19 @@ pub fn doing(name: &str, a: &Value) -> String {
 }
 
 impl Asisten {
-    pub(super) async fn tool(self: &Arc<Self>, room: &str, name: &str, a: &Value) -> String {
+    /// `asked`: what the person wrote; the days and times in it count more than what a model makes of them
+    pub(super) async fn tool(
+        self: &Arc<Self>,
+        room: &str,
+        name: &str,
+        a: &Value,
+        asked: &str,
+    ) -> String {
         let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
         let r = match name {
             "lihat_catatan" => Ok(self.look(&s("jenis"), &s("dari"), &s("sampai"), &s("kata"))),
-            "catat" => self.write_down(a),
-            "ubah_catatan" => self.change(a),
+            "catat" => self.write_down(a, asked),
+            "ubah_catatan" => self.change(a, asked),
             "ingat" => match s("hal") {
                 h if h.is_empty() => Err("tidak ada yang diingat".into()),
                 h => Ok(match self.remember(&h, "obrolan") {
@@ -163,7 +171,7 @@ impl Asisten {
         })
     }
 
-    fn write_down(&self, a: &Value) -> Result<String, String> {
+    fn write_down(&self, a: &Value, asked: &str) -> Result<String, String> {
         let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
         let kind = Kind::read(&s("jenis")).ok_or("jenisnya tidak dikenal")?;
         let day = |k: &str| -> Result<String, String> {
@@ -179,7 +187,7 @@ impl Asisten {
         if !time.is_empty() && dates::minutes(&time).is_none() {
             return Err(format!("jam {time} bukan HH:MM"));
         }
-        let i = Item {
+        let mut i = Item {
             kind,
             title: s("judul"),
             date: day("tanggal")?,
@@ -194,6 +202,11 @@ impl Asisten {
         };
         if i.title.is_empty() {
             return Err("judulnya kosong".into());
+        }
+        by_the_words(&mut i, asked, At::now().day);
+        // an address that nobody wrote
+        if !asked.contains(i.link.trim_end_matches('/')) && i.link.contains("example") {
+            i.link.clear();
         }
         if kind == Kind::Plan && i.date.is_empty() {
             return Err("jadwal perlu tanggal; tanyakan dulu".into());
@@ -215,7 +228,7 @@ impl Asisten {
         Ok(format!("Tersimpan: {line}"))
     }
 
-    fn change(&self, a: &Value) -> Result<String, String> {
+    fn change(&self, a: &Value, asked: &str) -> Result<String, String> {
         let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
         let id = s("id").trim_matches(['[', ']']).to_string();
         for k in ["tanggal", "batas"] {
@@ -252,6 +265,9 @@ impl Asisten {
             }
             if let Some(m) = dates::minutes(&s("jam")) {
                 i.time = At { day: 0, min: m }.clock();
+            }
+            if !s("tanggal").is_empty() || !s("jam").is_empty() || !s("batas").is_empty() {
+                by_the_words(i, asked, At::now().day);
             }
             if was != (i.date.clone(), i.time.clone(), i.due.clone()) {
                 i.reminded.clear();
@@ -592,7 +608,7 @@ impl Asisten {
     }
 
     // ------------------------------------------------------------------------------------------- files
-    async fn make_file(
+    pub(super) async fn make_file(
         &self,
         room: &str,
         kind: &str,
@@ -668,6 +684,28 @@ fn host_of(url: &str) -> Option<(String, u16)> {
         Some((h, p)) => Some((h.into(), p.parse().ok()?)),
         None => Some((host.into(), port)),
     }
+}
+
+/// where a short address leads, without opening the page
+pub fn leads_to(url: &str) -> Option<String> {
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .try_proxy_from_env(true)
+        .timeout(Duration::from_secs(12))
+        .build();
+    let mut url = url.to_string();
+    for _ in 0..4 {
+        let (host, port) = host_of(&url)?;
+        if std::env::var_os("HTTPS_PROXY").is_none() && !open_to_all(&host, port) {
+            return None;
+        }
+        let r = agent.get(&url).call().ok()?;
+        match r.header("location") {
+            Some(to) if (300..400).contains(&r.status()) => url = join(&url, to),
+            _ => break,
+        }
+    }
+    Some(url)
 }
 
 fn open_page(url: &str) -> Result<String, String> {

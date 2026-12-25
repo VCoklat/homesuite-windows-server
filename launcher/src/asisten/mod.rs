@@ -13,6 +13,7 @@ mod llm;
 mod orders;
 pub mod page;
 mod read;
+mod senses;
 mod talk;
 mod tools;
 mod trial;
@@ -76,6 +77,8 @@ pub struct Asisten {
     file: PathBuf,
     d: Mutex<Data>,
     engine: Arc<Engine>,
+    /// the small one that hears
+    ears: Arc<Engine>,
     search: u16,
     ffmpeg: PathBuf,
     rooms: Mutex<HashMap<String, Room>>,
@@ -84,6 +87,8 @@ pub struct Asisten {
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// pictures and documents that were opened lately
     opened: Mutex<HashMap<String, String>>,
+    /// how many files of each chat were opened on this day
+    today: Mutex<(i64, HashMap<String, u32>)>,
     /// events the chat server handed over already
     seen: Mutex<VecDeque<String>>,
     /// the model is being looked for: what is happening
@@ -151,7 +156,15 @@ async fn serve(
         hs_token,
         d: Mutex::new(Data::load(&file)),
         file,
+        ears: Engine::new(
+            engine::EARS,
+            root.join(format!("bin/llama/llama-server{exe}")),
+            dir.join("model"),
+            data.join("logs/asisten-telinga.log"),
+            model + 1,
+        ),
         engine: Engine::new(
+            engine::PACKS,
             root.join(format!("bin/llama/llama-server{exe}")),
             dir.join("model"),
             data.join("logs/asisten-mesin.log"),
@@ -163,6 +176,7 @@ async fn serve(
         answers: Default::default(),
         turns: Default::default(),
         opened: Default::default(),
+        today: Default::default(),
         seen: Default::default(),
         choosing: Default::default(),
         changed: Notify::new(),
@@ -515,6 +529,41 @@ impl Asisten {
         }
     }
 
+    /// brings what hears voice messages onto this PC
+    pub(self) async fn find_ears(self: Arc<Self>) {
+        if !self.ears.there() || self.can_hear() {
+            return;
+        }
+        if self
+            .choosing
+            .lock()
+            .unwrap()
+            .replace("Mengunduh pendengaran untuk pesan suara…".into())
+            .is_some()
+        {
+            return;
+        }
+        let e = self.ears.clone();
+        let r = tokio::task::spawn_blocking(move || e.fetch(engine::EARS[0].id))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        *self.choosing.lock().unwrap() = None;
+        let Some(home) = self.home().await else {
+            return;
+        };
+        let t = match r {
+            Ok(()) => {
+                "🎤 Pesan suara sekarang bisa saya dengar. Tekan tombol mikrofon, lalu bicara."
+                    .into()
+            }
+            Err(e) => {
+                println!("no ears: {e}");
+                format!("Pendengaran untuk pesan suara belum terpasang: {e}. Coba lagi dengan membalas *siapkan*.")
+            }
+        };
+        self.say(&home, &t, json!({"text": false})).await;
+    }
+
     /// the model on this PC that is in use
     fn model(&self) -> Option<String> {
         self.with(|d| Some(d.settings.model.clone()).filter(|m| !m.is_empty()))
@@ -640,7 +689,10 @@ impl Asisten {
                     continue;
                 }
                 let who = e["sender"].as_str().unwrap_or("");
-                if let Some(l) = self.line(e, who, owner, &room.people) {
+                if let Some(l) = self
+                    .line(e, who, owner, &room.people)
+                    .filter(|l| !read::a_code(&l.text))
+                {
                     // an edit takes the place of what it changes
                     let of = &e["content"]["m.relates_to"];
                     if of["rel_type"] == "m.replace" {
@@ -715,7 +767,24 @@ impl Asisten {
         } else {
             c
         };
-        let text = text_of(c)?;
+        let mut text = text_of(c)?;
+        // what the sender's app showed of a link
+        for p in c["com.beeper.linkpreviews"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(2)
+        {
+            let s = |k: &str| p[k].as_str().unwrap_or("").trim().to_string();
+            let about = [s("og:title"), s("og:description")]
+                .into_iter()
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join(". ");
+            if !about.is_empty() {
+                text.push_str(&format!("\n(pratinjau: {})", docs::cut(&about, 600)));
+            }
+        }
         Some(Line {
             at: e["origin_server_ts"].as_i64().unwrap_or(0),
             who: if who == owner {
@@ -734,6 +803,7 @@ impl Asisten {
             },
             text,
             event: e["event_id"].as_str().unwrap_or("").into(),
+            file: talk::file_in(c),
         })
     }
 
@@ -785,6 +855,10 @@ impl Asisten {
                 continue;
             }
             let Some(model) = self.model() else { continue };
+            // what can wait waits until the laptop is plugged in again
+            if crate::util::on_battery() {
+                continue;
+            }
             let Some((id, b)) = self.next() else { continue };
             self.note(&model, &id, b).await;
         }
@@ -829,7 +903,13 @@ impl Asisten {
                     }
                 }
             };
-            if !may || !read::worth(&new, &c.kind) {
+            // what is in a picture or behind a link is known only when it was opened
+            let opens = self.with(|d| d.settings.opens);
+            let closed = opens
+                && new
+                    .iter()
+                    .any(|l| l.file.is_some() || read::link_in(&l.text).is_some());
+            if !may || !closed && !read::worth(&new, &c.kind) {
                 if may {
                     keep(r, &new);
                 }
@@ -858,9 +938,25 @@ impl Asisten {
     }
 
     /// reads some messages of a chat with the model, and notes what is in them
-    async fn note(self: &Arc<Self>, model: &str, id: &str, b: Batch) {
+    async fn note(self: &Arc<Self>, model: &str, id: &str, mut b: Batch) {
+        self.engine.reading.store(false, Ordering::SeqCst);
+        if self.with(|d| d.settings.opens) {
+            if !self.open_files(model, id, &mut b).await {
+                return self.later(id, b, "stopped");
+            }
+            // what was found in them is known from now on
+            if let Some(r) = self.rooms.lock().unwrap().get_mut(id) {
+                for l in &b.new {
+                    if let Some(o) = r.before.iter_mut().find(|o| o.event == l.event) {
+                        *o = l.clone();
+                    }
+                }
+            }
+            if !read::worth(&b.new, &b.kind) {
+                return;
+            }
+        }
         let (e, words, m) = (self.engine.clone(), read::ask(&b), model.to_string());
-        e.reading.store(false, Ordering::SeqCst);
         let r = tokio::task::spawn_blocking(move || {
             let mind = e.ready(&m)?;
             llm::fill(&mind, words, "catatan", read::FORM, 1500, &e.reading)
@@ -870,22 +966,7 @@ impl Asisten {
         let v = match r {
             Ok((v, _)) => v,
             Err(why) => {
-                // somebody asked something meanwhile: later once more
-                let mut rooms = self.rooms.lock().unwrap();
-                if let Some(r) = rooms.get_mut(id) {
-                    r.tries += 1;
-                    if r.tries < 4 || why == "stopped" {
-                        for _ in 0..b.new.len() {
-                            r.before.pop_back();
-                        }
-                        r.fresh.splice(0..0, b.new);
-                        r.first.get_or_insert_with(Instant::now);
-                        return;
-                    }
-                    r.tries = 0;
-                }
-                println!("a chat could not be read: {why}");
-                return;
+                return self.later(id, b, &why);
             }
         };
         if let Some(r) = self.rooms.lock().unwrap().get_mut(id) {
@@ -952,6 +1033,24 @@ impl Asisten {
         if !done.is_empty() {
             self.tell(done).await;
         }
+    }
+
+    /// messages that could not be read: once more after a while, or given up after some tries
+    fn later(&self, id: &str, b: Batch, why: &str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        if let Some(r) = rooms.get_mut(id) {
+            r.tries += u8::from(why != "stopped");
+            if r.tries < 4 {
+                for l in &b.new {
+                    r.before.retain(|o| o.event != l.event);
+                }
+                r.fresh.splice(0..0, b.new);
+                r.first.get_or_insert_with(Instant::now);
+                return;
+            }
+            r.tries = 0;
+        }
+        println!("a chat could not be read: {why}");
     }
 
     /// says what was noted, without a sound

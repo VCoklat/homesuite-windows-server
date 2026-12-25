@@ -146,8 +146,8 @@ function draw(quiet) {
   const chip = $('#chip'), m = D?.model;
   chip.hidden = !D?.owner;
   if (m) {
-    const use = m.choices.find((c) => c.id === m.use);
-    chip.textContent = m.doing ? (m.state.phase === 'mengunduh' && m.state.size ? `Mengunduh AI ${Math.floor(m.state.got / m.state.size * 100)}%` : m.doing)
+    const use = m.choices.find((c) => c.id === m.use), load = [m.state, m.ears.state].find((s) => s.phase === 'mengunduh' && s.size);
+    chip.textContent = m.doing ? (load ? `Mengunduh AI ${Math.floor(load.got / load.size * 100)}%` : m.doing)
       : use ? `${use.name}${use.speed ? ` · ${Math.round(use.speed)} token/dtk` : ''}` : 'AI belum siap';
     chip.onclick = () => { location.hash = 'model'; };
   }
@@ -273,7 +273,7 @@ function edit(i) {
     const date = (name, title) => field(title, h('input', { type: 'date', name, value: v[name] ?? '' })), time = (name, title) => field(title, h('input', { type: 'time', name, value: v[name] ?? '' }));
     const l = [field('Judul', text('title', v.title, { required: true, maxlength: 200 }))];
     if (kind === 'jadwal') {
-      l.push(h('div', { class: 'two' }, date('date', 'Tanggal'), time('time', 'Jam'), date('until_date', 'Sampai tanggal (boleh kosong)'), time('until_time', 'Sampai jam')),
+      l.push(h('div', { class: 'two' }, date('date', 'Tanggal'), time('time', 'Jam'), date('until_date', 'Sampai tanggal'), time('until_time', 'Sampai jam')),
         h('div', { class: 'two' },
           field('Ingatkan', h('select', { name: 'exact' }, h('option', { value: '', selected: !v.exact }, `Sebelumnya (${beforeWords()})`), h('option', { value: '1', selected: !!v.exact }, 'Tepat di jam itu'))),
           field('Berulang', h('select', { name: 'every' }, [['', 'Tidak'], ['hari', 'Tiap hari'], ['minggu', 'Tiap minggu'], ['bulan', 'Tiap bulan']].map(([a, b]) => h('option', { value: a, selected: (v.every ?? '') === a }, b))))));
@@ -343,7 +343,6 @@ function chatsView() {
   const out = [h('p', { class: 'big' }, 'Chat yang dibaca'), h('p', { class: 'sub' }, 'Dari chat yang dibaca, asisten mencatat jadwal, tempat, lomba, dan tugas. Dibaca oleh AI di PC ini saja, tidak pernah oleh AI online. Pengirimnya tidak diberi tahu apa pun.'),
     h('div', { class: 'card pick' }, way('', 'Tidak ada', 'Asisten hanya menjawab kalau Anda menulis kepadanya.'), way('pilihan', 'Yang saya pilih', 'Nyalakan satu per satu di bawah.'), way('semua', 'Semua chat', 'Kecuali yang Anda matikan di bawah.'))];
   if (!s.reads) return out;
-  const l = D.chats.filter((c) => c.name.toLowerCase().includes(find.toLowerCase()));
   out.push(h('p', {}, h('input', { type: 'search', placeholder: 'Cari chat', 'aria-label': 'Cari chat', value: find, oninput: (e) => { find = e.target.value; main.lastChild.replaceWith(chatCard()); } })));
   function chatCard() {
     const l = D.chats.filter((c) => c.name.toLowerCase().includes(find.toLowerCase()));
@@ -356,7 +355,6 @@ function chatsView() {
       reads(c) && h('select', { 'aria-label': `Jenis chat ${c.name}`, disabled: !!off, onchange: (e) => kindOf(c, e.target.value) }, [['', 'Biasa'], ['pasangan', 'Pasangan'], ['kerja', c.kind === 'kerja' && c.client ? `Kerja: ${c.client}` : 'Kerja']].map(([v, n]) => h('option', { value: v, selected: c.kind === v }, n))),
       toggle(`Baca ${c.name}`, reads(c), (on) => send('chat', { id: c.id, read: on })))));
   }
-  void l;
   out.push(h('p', { class: 'note' }, h('b', {}, 'Pasangan'), ': tempat yang ia kirim masuk ke wishlist kencan. ', h('b', {}, 'Kerja'), ': dirangkum tiap hari per klien.'), chatCard());
   return out;
 }
@@ -379,9 +377,10 @@ function settingsView() {
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Nama panggilan Anda')), h('input', { type: 'text', 'aria-label': 'Nama panggilan', value: s.name, placeholder: 'Nama', maxlength: 40, disabled: !!off, onchange: (e) => send('atur', { name: e.target.value }, 'Disimpan') })),
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ringkasan pagi'), h('small', {}, 'Hanya dikirim kalau ada isinya.')), s.morning && h('input', { type: 'time', 'aria-label': 'Jam ringkasan pagi', value: s.morning, disabled: !!off, onchange: (e) => e.target.value && send('atur', { morning: e.target.value }, 'Disimpan') }), toggle('Ringkasan pagi', s.morning, (on) => send('atur', { morning: on ? '06:30' : '' }))),
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ingatkan sebelum jadwal'), h('small', {}, 'Selain malam sebelumnya, pukul 19.00.')), h('select', { 'aria-label': 'Ingatkan sebelum jadwal', disabled: !!off, onchange: (e) => send('atur', { before: +e.target.value }, 'Disimpan') }, [[0, 'Tidak'], [15, '15 menit'], [30, '30 menit'], [60, '1 jam'], [120, '2 jam'], [180, '3 jam']].map(([v, n]) => h('option', { value: String(v), selected: s.before === v }, n)))),
-    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Beri tahu yang dicatat'), h('small', {}, 'Pesan kecil tanpa bunyi di obrolan asisten; balas "hapus" kalau salah.')), toggle('Beri tahu yang dicatat', s.tells, (on) => send('atur', { tells: on }))))];
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Beri tahu yang dicatat'), h('small', {}, 'Pesan kecil tanpa bunyi di obrolan asisten; balas "hapus" kalau salah.')), toggle('Beri tahu yang dicatat', s.tells, (on) => send('atur', { tells: on }))),
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Buka foto, suara, dan video'), h('small', {}, 'Di chat yang dibaca: poster acara, pesan suara, reels. Kalau mati, hanya tulisannya yang dibaca.')), toggle('Buka foto, suara, dan video', s.opens, (on) => send('atur', { opens: on }))))];
   // the model on this PC
-  const st = m.state, busy = !!m.doing;
+  const busy = !!m.doing, hearing = busy && m.ears.state.phase === 'mengunduh', st = hearing ? m.ears.state : m.state;
   out.push(h('h2', { id: 'model' }, 'AI di laptop ini'));
   const rows = [];
   if (!m.there) rows.push(h('p', {}, 'Mesin AI (bin\\llama) tidak ada di folder HomeSuite. Jalankan Update.cmd sekali lagi. Tanpa itu pengingat, jadwal, dan ingatan tetap jalan, dan AI online tetap bisa dipakai.'));
@@ -399,7 +398,11 @@ function settingsView() {
       c.here && !c.own && c.id !== m.use && h('button', { class: 'btn bad', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'hapus', id: c.id }, 'Dihapus dari laptop') }, 'Hapus'),
       c.id === m.use ? h('span', { class: 'note' }, 'dipakai') : h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'pakai', id: c.id }) }, c.here ? 'Pakai' : 'Unduh')));
   }
-  out.push(h('div', { class: 'card' }, rows), m.there && h('p', { class: 'note' }, 'Model lain (file .gguf, juga yang tanpa sensor): taruh filenya di ', h('code', {}, m.folder), ', lalu buka lagi halaman ini. File mmproj dengan awal nama yang sama membuatnya bisa melihat gambar.'));
+  if (m.there) {
+    rows.push(h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Pendengaran'), h('small', {}, m.ears.there ? `Pesan suara dan suara di video menjadi tulisan, oleh ${m.ears.name} di laptop ini.` : m.ears.own ? 'Model yang dipakai bisa mendengar sendiri.' : `Belum dipasang. Pesan suara dan suara di video menjadi tulisan, di laptop ini (${m.ears.name}, sekitar 1 GB, sekali saja).`)),
+      m.ears.there ? h('button', { class: 'btn bad', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'tuli' }, 'Dihapus dari laptop') }, 'Hapus') : !m.ears.own && h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'dengar' }) }, 'Unduh')));
+  }
+  out.push(h('div', { class: 'card' }, rows), m.battery && h('p', { class: 'note' }, 'Laptop sedang memakai baterai: chat dibaca nanti, waktu dicas. Pertanyaan tetap dijawab.'), m.there && h('p', { class: 'note' }, 'Model lain (file .gguf, juga yang tanpa sensor): taruh filenya di ', h('code', {}, m.folder), ', lalu buka lagi halaman ini. File mmproj dengan awal nama yang sama membuatnya bisa melihat gambar.'));
   // services on the internet
   out.push(h('h2', {}, 'AI online (kalau perlu)'), h('div', { class: 'card' },
     h('p', { class: 'note' }, 'Dipakai hanya di obrolan yang Anda alihkan dengan /online, dan jawabannya selalu ditandai ☁. Membaca chat tidak pernah lewat AI online.'),

@@ -1,8 +1,7 @@
 # the engine (a release of llama.cpp), and the models to try: a name, then the addresses of its files
 mesin b13712
-sealion-e4b https://huggingface.co/aisingapore/Nemotron-SEA-LION-v5-E4B-GGUF/resolve/main/Nemotron-SEA-LION-v5-E4B-Q4_K_M.gguf
-sealion-e2b https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/main/Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/main/mmproj-Gemma-SEA-LION-v5-E2B-F16.gguf
-sealion-9b https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B-GGUF/resolve/main/Qwen-SEA-LION-v5-9B-Q4_K_M.gguf https://huggingface.co/aisingapore/Qwen-SEA-LION-v5-9B-GGUF/resolve/main/mmproj-Qwen-SEA-LION-v5-9B-F16.gguf
 gemma4-e4b https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B-it-mmproj.gguf
 qwen3.5-4b https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf
 bonsai-9b https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf
+gemma4-e2b https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/gemma-4-E2B_q4_0-it.gguf https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/main/gemma-4-E2B-it-mmproj.gguf
+qwen4-35b https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf

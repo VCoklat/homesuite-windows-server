@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use hyper::Method;
 use regex_lite::Regex;
 use serde_json::{json, Value};
@@ -31,6 +30,8 @@ pub struct File {
     pub name: String,
     /// "gambar", "file", "suara", "video"
     pub kind: &'static str,
+    /// bytes, as the sender's app says
+    pub size: u64,
 }
 
 /// something that was said in a talk
@@ -42,7 +43,7 @@ pub struct Turn {
     pub files: Vec<File>,
 }
 
-fn file_in(c: &Value) -> Option<File> {
+pub fn file_in(c: &Value) -> Option<File> {
     let kind = match c["msgtype"].as_str()? {
         "m.image" => "gambar",
         "m.file" => "file",
@@ -58,13 +59,21 @@ fn file_in(c: &Value) -> Option<File> {
             .unwrap_or("")
             .into(),
         kind,
+        size: c["info"]["size"].as_u64().unwrap_or(0),
     })
+}
+
+/// spoken into the microphone, and not a recording that was sent as a file
+fn is_voice(c: &Value) -> bool {
+    c["msgtype"] == "m.audio" && c.get("org.matrix.msc3245.voice").is_some()
 }
 
 /// The talk so far, out of a chat's events (the newest first): the oldest first, and never the same one twice in a row,
 /// which some models do not take.
 pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> String) -> Vec<Turn> {
     let mut edits: HashMap<&str, &Value> = HashMap::new();
+    // what was heard in a voice message stands in the assistant's note under it
+    let mut heard: HashMap<&str, &str> = HashMap::new();
     let mut l: Vec<Turn> = vec![];
     for e in events {
         if e["type"] != "m.room.message" {
@@ -89,6 +98,9 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
             if own["new"] == true {
                 break;
             }
+            if let (Some(id), Some(w)) = (own["heard"].as_str(), own["words"].as_str()) {
+                heard.insert(id, w);
+            }
             let text = match &own["text"] {
                 Value::String(t) => t.clone(),
                 Value::Bool(false) => continue,
@@ -103,13 +115,22 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
             }
             continue;
         }
-        let Some(text) = text_of(c) else { continue };
+        let Some(mut text) = text_of(c) else { continue };
+        let mut file = file_in(c);
+        if let Some(w) = heard.get(e["event_id"].as_str().unwrap_or("")) {
+            text = if is_voice(c) {
+                w.to_string()
+            } else {
+                format!("[rekaman suara: {w}]")
+            };
+            file = None;
+        }
         let now = At::ms(e["origin_server_ts"].as_i64().unwrap_or(0));
         // what was an order is done, and not part of the talk
         if who == owner
             && !matches!(
                 orders::read(&text, now),
-                None | Some(Order::Note(_) | Order::List(..))
+                None | Some(Order::Note(_) | Order::Done(_) | Order::List(..))
             )
         {
             continue;
@@ -122,7 +143,7 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
             } else {
                 format!("{when} {}: {text}", name(who))
             },
-            files: file_in(c).into_iter().collect(),
+            files: file.into_iter().collect(),
         });
     }
     l.reverse();
@@ -220,8 +241,14 @@ pub fn call_in(text: &str, tools: &[Value]) -> Option<Call> {
     }
     static FN: OnceLock<Regex> = OnceLock::new();
     static ARG: OnceLock<Regex> = OnceLock::new();
+    // hitung(rumus="2*3"), call:cari_web{kata:<|"|>harga emas<|"|>}, also behind a sentence
     let c = FN
-        .get_or_init(|| Regex::new(r"(?s)^(?:print\()?([A-Za-z_]{4,20})\s*\((.*)\)\s*;?$").unwrap())
+        .get_or_init(|| {
+            Regex::new(
+                r"(?s)(?:^|\n)\s*(?:print\(|call:)?([A-Za-z_]{4,20})\s*[({](.*)[)}]\s*;?[\s`]*$",
+            )
+            .unwrap()
+        })
         .captures(t)?;
     let (name, params) = known(&c[1])?;
     let inside = c[2].trim();
@@ -229,18 +256,14 @@ pub fn call_in(text: &str, tools: &[Value]) -> Option<Call> {
     for a in ARG
         .get_or_init(|| {
             Regex::new(
-                r#"(?s)([a-z_]+)\s*[=:]\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,()"']+))"#,
+                r#"(?s)"?([a-z_]+)"?\s*[=:]\s*(?:<\|"\|>(.*?)<\|"\|>|"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,()"'<]+))"#,
             )
             .unwrap()
         })
         .captures_iter(inside)
     {
         if params["properties"][&a[1]].is_object() {
-            let v = a
-                .get(2)
-                .or(a.get(3))
-                .or(a.get(4))
-                .map_or("", |v| v.as_str());
+            let v = (2..6).find_map(|i| a.get(i)).map_or("", |v| v.as_str());
             args.insert(
                 a[1].into(),
                 json!(v.trim().replace("\\n", "\n").replace("\\\"", "\"")),
@@ -270,8 +293,85 @@ fn may_be_call(text: &str) -> bool {
         .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
         .collect();
     let rest = &t[word.len()..];
-    word.contains('_') && (rest.is_empty() || rest.starts_with('('))
-        || word.eq_ignore_ascii_case("hitung") && rest.starts_with('(')
+    word.contains('_') && (rest.is_empty() || rest.starts_with(['(', '{']))
+        || ["hitung", "catat", "ingat", "lupakan"].contains(&word.to_lowercase().as_str())
+            && rest.starts_with(['(', '{'])
+        || t.starts_with("call:")
+}
+
+/// What a model says, ready to be shown: without the time in front that it copies from the person's messages; and a call
+/// that it wrote as text is a call.
+pub fn settle(said: &mut Said, tools: &[Value]) {
+    if said.calls.is_empty() {
+        if let Some(c) = call_in(&said.text, tools) {
+            said.text.clear();
+            said.calls.push(c);
+        }
+    }
+    said.text = without_times(&said.text);
+}
+
+fn without_times(t: &str) -> String {
+    static AT: OnceLock<Regex> = OnceLock::new();
+    AT.get_or_init(|| {
+        Regex::new(r"(?m)^\[(?:[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} |\d{4}-\d\d-\d\d )?\d{1,2}[:.]\d\d\][ :]*")
+            .unwrap()
+    })
+    .replace_all(t, "")
+    .trim()
+    .to_string()
+}
+
+/// Is this about something that changes, so that no model knows it by itself? Small ones answer from what they learned
+/// long ago all the same; they are told.
+pub fn needs_the_web(text: &str) -> bool {
+    static YES: OnceLock<Regex> = OnceLock::new();
+    static NO: OnceLock<Regex> = OnceLock::new();
+    let t = text.to_lowercase();
+    // what stands in his own chats and notes is not on the internet
+    let own = NO.get_or_init(|| {
+        Regex::new(r"\b(?:lomba|beasiswa|tugas|wishlist|bilang|chat|pesan|pesannya|wa|whatsapp|email|imel|kata pak|kata bu|catatan|jadwalku|rapat|file|dokumen|lampiran|terjemahkan|tuliskan|buatkan|bikinin|buatin)\b|^\W*\[(?:foto|video|file|rekaman)").unwrap()
+    });
+    let yes = YES.get_or_init(|| {
+        Regex::new(r"\b(?:harga|harganya|kurs|cuaca|cuacanya|berita|skor|klasemen|gempa|macet|terbaru|terkini)\b|\bsiapa\b.*\b(?:presiden|wapres|menteri|gubernur|wali ?kota|bupati|ceo|direktur|rektor|ketua|juara|pemenang|kapolri|panglima)\b|\b(?:presiden|menteri|gubernur|ceo|juara)\b.*\bsiapa\b|\b(?:jam buka|buka jam|kapan rilis|kapan tayang|versi berapa|cari di (?:internet|web|google)|googling|carikan|cariin)\b|\brekomendasi (?:tempat|resto|restoran|kafe|cafe|hotel|kuliner)\b").unwrap()
+    });
+    yes.is_match(&t) && !own.is_match(&t)
+}
+
+/// said behind the person's words
+fn add(msg: Option<&mut Value>, more: &str) {
+    let Some(m) = msg else { return };
+    let at = if m["content"].is_array() {
+        &mut m["content"][0]["text"]
+    } else {
+        &mut m["content"]
+    };
+    if let Some(t) = at.as_str() {
+        *at = json!(format!("{t}{more}"));
+    }
+}
+
+/// tools that change nothing
+pub const LOOKS: &[&str] = &[
+    "lihat_catatan",
+    "cari_chat",
+    "baca_chat",
+    "cari_web",
+    "buka_halaman",
+    "hitung",
+];
+
+pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
+pub const LOOK_IT_UP: &str =
+    "\n[Petunjuk: jawabannya bisa berubah, jadi panggil cari_web dulu, jangan jawab dari ingatan.]";
+
+/// Does it say that it did something? If no tool was called, that is not true.
+pub fn claims(text: &str) -> bool {
+    static DID: OnceLock<Regex> = OnceLock::new();
+    DID.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:sudah|udah|telah|oke,?|baik,?|siap,?)\s+(?:saya\s+|aku\s+|ku\s*)?(?:di|ter|men?|ku)?(?:catat|ingat|simpan|hapus|ubah|pindah|tandai|jadwal|jadwalkan|perbarui|perbaharui|buatkan|kirimkan)\w*\b|\b(?:tugas|jadwal|catatan)\b[^.?!\n]{0,60}\b(?:sudah|udah)\s+(?:saya\s+|aku\s+)?(?:selesai|di\w+)\b").unwrap()
+    })
+    .is_match(text)
 }
 
 /// a message that grows
@@ -352,6 +452,36 @@ impl Draft<'_> {
     }
 }
 
+/// What the model is told before the talk: the same all day long, so that it is read once (the time stands in front of
+/// each message instead). `known`: what it remembers, and what is near; nothing where it may not know that.
+pub fn rules_of(me: &str, today: i64, known: Option<(String, String)>, secret: bool) -> String {
+    let or = |s: String| {
+        if s.is_empty() {
+            "(belum ada)\n".into()
+        } else {
+            s
+        }
+    };
+    let special = match (&known, secret) {
+        (None, _) => NOT_KNOWN,
+        (_, true) => SECRET,
+        _ => "",
+    };
+    let rules = RULES
+        .replace("{rahasia}\n", special)
+        .replace("{kalender}\n", &dates::calendar(today));
+    let rules = match known {
+        Some((memory, near)) => rules
+            .replace("{ingatan}\n", &or(memory))
+            .replace("{dekat}\n", &or(near)),
+        None => {
+            let i = rules.find("YANG KAMU INGAT TENTANG").unwrap_or(rules.len());
+            rules[..i].to_string()
+        }
+    };
+    rules.replace("{nama}", me)
+}
+
 impl Asisten {
     /// a message of the person in a chat that the assistant is in
     pub(super) async fn hear(self: Arc<Self>, room: String, e: Value) {
@@ -362,7 +492,7 @@ impl Asisten {
             return;
         }
         let id = e["event_id"].as_str().unwrap_or("").to_string();
-        let Some(text) = text_of(c) else { return };
+        let Some(mut text) = text_of(c) else { return };
         let bot = self.bot();
         let to = c["m.relates_to"]["m.in_reply_to"]["event_id"]
             .as_str()
@@ -400,6 +530,17 @@ impl Asisten {
             .mx
             .call(As::Ours(&bot), Method::POST, &path, Some(json!({})))
             .await;
+        let mut said = c["msgtype"] == "m.text";
+        if let Some(f) = file_in(c).filter(|f| f.kind == "suara") {
+            match self.listen(&room, &id, &f).await {
+                Some(t) if is_voice(c) => {
+                    text = t;
+                    said = true;
+                }
+                Some(_) => {}
+                None => return,
+            }
+        }
         if let (Some(m), Some(word)) = (&mine, orders::word_for_note(&text)) {
             let ids: Vec<String> = m["content"][OWN]["items"]
                 .as_array()
@@ -413,7 +554,7 @@ impl Asisten {
                 return;
             }
         }
-        if c["msgtype"] == "m.text" {
+        if said {
             if let Some(o) = orders::read(&text, At::now()) {
                 if self.obey(&room, group, o).await {
                     return;
@@ -421,6 +562,43 @@ impl Asisten {
             }
         }
         self.talk(&room, group, &id, &text).await;
+    }
+
+    /// The words of a voice message or a recording. They are shown under it, so that one sees what was understood.
+    async fn listen(self: &Arc<Self>, room: &str, id: &str, f: &File) -> Option<String> {
+        let quiet = json!({"text": false});
+        let typing = self.typing(room);
+        let r = self.heard(f, super::senses::HEARD_HERE).await;
+        drop(typing);
+        let t = match r {
+            Ok(t) if !t.is_empty() => t,
+            Ok(_) => {
+                self.say(room, "Tidak ada kata-kata yang terdengar di situ.", quiet)
+                    .await;
+                return None;
+            }
+            Err(e) => {
+                let e = if self.can_hear() {
+                    format!("Pesan suaranya tidak bisa saya dengar: {e}.")
+                } else {
+                    "Pesan suara belum bisa saya dengar. Balas *siapkan* untuk memasang pendengarannya (sekitar 1 GB, sekali saja), atau tulis dulu pesannya.".into()
+                };
+                self.say(room, &e, quiet).await;
+                return None;
+            }
+        };
+        let own = json!({"text": false, "heard": id, "words": docs::cut(&t, 12_000)});
+        let shown = docs::cut(&t, 6000).replace(['*', '`', '_'], "");
+        self.put(room, "m.notice", &format!("🎤 {shown}"), own)
+            .await;
+        // a recording of a meeting: all of it, to keep
+        if t.chars().count() > 6000 {
+            let name = format!("Transkrip {}", crate::util::date_of(At::now().day));
+            if let Err(e) = self.make_file(room, "word", &name, &t).await {
+                println!("the transcript could not be sent: {e}");
+            }
+        }
+        Some(t)
     }
 
     /// crosses things off that were noted
@@ -474,20 +652,31 @@ impl Asisten {
                 }
             }
             Order::Setup => {
-                if self.model().is_some() {
+                if self.model().is_some() && self.can_hear() {
                     return false;
                 }
                 if !self.engine.there() {
                     self.say(room, "Mesin AI-nya (bin\\llama) belum ada di folder HomeSuite. Jalankan Update.cmd sekali lagi.", quiet).await;
                     return true;
                 }
+                let have = self.model().is_some();
                 let t = format!(
-                    "Baik. Saya unduh modelnya, lalu saya ukur kecepatannya di laptop ini. Saya beri tahu kalau sudah siap. Kemajuannya terlihat di [halaman Asisten]({}/#model).",
+                    "Baik. {} Saya beri tahu kalau sudah siap. Kemajuannya terlihat di [halaman Asisten]({}/#model).",
+                    if have {
+                        "Saya pasang pendengaran untuk pesan suara."
+                    } else {
+                        "Saya unduh modelnya, lalu saya ukur kecepatannya di laptop ini. Sesudah itu pendengaran untuk pesan suara."
+                    },
                     page::HERE
                 );
                 self.say(room, &t, quiet).await;
                 let me = self.clone();
-                tokio::spawn(async move { me.find_model().await });
+                tokio::spawn(async move {
+                    if !have {
+                        me.clone().find_model().await;
+                    }
+                    me.find_ears().await;
+                });
             }
             Order::Help => {
                 let t = format!(
@@ -496,7 +685,8 @@ impl Asisten {
                      - *jadwal minggu ini*, *besok ada apa*, *tugas*, *wishlist*, *lomba*\n\
                      - *ingat ya, aku tidak suka kopi asam*\n\
                      - *Pak Andi bilang apa soal harga?*, *rangkum chat Ko Max minggu ini*\n\
-                     - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto dan dokumen lalu tanya isinya\n\n\
+                     - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto, video, dan dokumen lalu tanya isinya\n\
+                     - semuanya bisa juga diucapkan: tekan tombol mikrofon\n\n\
                      Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
                      **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /baru (mulai obrolan baru), stop.\n\n\
                      Semua catatan, ingatan, dan pengaturan ada di [halaman Asisten]({}/).",
@@ -635,6 +825,31 @@ impl Asisten {
                 self.say(room, &t, quiet).await;
             }
             Order::Note(text) => return self.note_down(room, &text).await,
+            Order::Done(what) => {
+                // just one that is meant: otherwise the model looks into it
+                let ids = self.with(|d| {
+                    let mut l: Vec<(f64, String)> = d
+                        .items
+                        .iter()
+                        .filter(|i| i.open())
+                        .map(|i| {
+                            let all = format!("{} {}", i.title, i.client);
+                            (read::alike(&what, &all), i.id.clone())
+                        })
+                        .filter(|x| x.0 >= 0.6)
+                        .collect();
+                    l.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    match l[..] {
+                        [_] => Some(l[0].1.clone()),
+                        [ref a, ref b, ..] if a.0 > b.0 => Some(a.1.clone()),
+                        _ => None,
+                    }
+                });
+                let Some(id) = ids else { return false };
+                let t = self.mark(&[id.clone()], "selesai");
+                self.say(room, &t, json!({"text": false, "items": [id]}))
+                    .await;
+            }
         }
         true
     }
@@ -711,7 +926,7 @@ impl Asisten {
                 at: now,
                 who: "Saya".into(),
                 text: text.into(),
-                event: String::new(),
+                ..Line::default()
             }],
             ..Batch::default()
         };
@@ -841,7 +1056,7 @@ impl Asisten {
             next: Instant::now(),
             gap: 1.2,
         };
-        let r = self.think(room, group, &stop, &mut draft).await;
+        let r = self.think(room, group, text, &stop, &mut draft).await;
         self.answers.lock().unwrap().remove(room);
         match r {
             Ok((text, by)) => {
@@ -934,10 +1149,7 @@ impl Asisten {
         Ok((m, None))
     }
 
-    /// what the model is told before the talk. The same all day long, so that it is read once: the time stands in front
-    /// of each message instead
     fn rules(&self, knows: bool, secret: bool) -> String {
-        let me = self.person();
         let today = At::now().day;
         let (memory, near) = self.with(|d| {
             let memory: String = d
@@ -955,38 +1167,19 @@ impl Asisten {
                 .collect();
             (memory, near)
         });
-        let or = |s: String| {
-            if s.is_empty() {
-                "(belum ada)\n".into()
-            } else {
-                s
-            }
-        };
-        let special = if !knows {
-            NOT_KNOWN
-        } else if secret {
-            SECRET
-        } else {
-            ""
-        };
-        let rules = RULES
-            .replace("{rahasia}\n", special)
-            .replace("{kalender}\n", &dates::calendar(today));
-        let rules = if knows {
-            rules
-                .replace("{ingatan}\n", &or(memory))
-                .replace("{dekat}\n", &or(near))
-        } else {
-            let i = rules.find("YANG KAMU INGAT").unwrap_or(rules.len());
-            rules[..i].to_string()
-        };
-        rules.replace("{nama}", &me)
+        rules_of(
+            &self.person(),
+            today,
+            knows.then_some((memory, near)),
+            secret,
+        )
     }
 
     async fn think(
         self: &Arc<Self>,
         room: &str,
         group: bool,
+        asked: &str,
         stop: &Arc<AtomicBool>,
         draft: &mut Draft<'_>,
     ) -> Result<(String, String), String> {
@@ -1014,6 +1207,12 @@ impl Asisten {
         if msgs.len() < 2 {
             return Err("pesannya kosong".into());
         }
+        let offered = |n: &str| tools.iter().any(|t| t["function"]["name"] == n);
+        if mind.local && needs_the_web(asked) && offered("cari_web") {
+            add(msgs.last_mut(), LOOK_IT_UP);
+        }
+        // was anything written down, changed or made? And was it told already that it was not?
+        let (mut did, mut told) = (false, !mind.local || !offered("catat"));
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
         let mut last = Said::default();
@@ -1031,13 +1230,14 @@ impl Asisten {
                 body["tools"] = json!(tools);
             }
             let mut said = self.stream(&mind, body, stop, draft).await?;
+            settle(&mut said, &tools);
             if said.calls.is_empty() {
-                if let Some(c) = call_in(&said.text, &tools) {
-                    said.text.clear();
-                    said.calls.push(c);
+                if !did && !told && claims(&said.text) {
+                    told = true;
+                    msgs.push(json!({"role": "assistant", "content": said.text}));
+                    msgs.push(json!({"role": "user", "content": NOT_DONE}));
+                    continue;
                 }
-            }
-            if said.calls.is_empty() {
                 last = said;
                 break;
             }
@@ -1054,14 +1254,12 @@ impl Asisten {
                     draft.show(&format!("*{}*", what.replace('*', ""))).await;
                 }
                 // a model may name one that is not offered here
-                let may = tools
-                    .iter()
-                    .any(|t| t["function"]["name"] == c.name.as_str());
-                let got = if may {
-                    self.tool(room, &c.name, &c.args).await
+                let got = if offered(&c.name) {
+                    self.tool(room, &c.name, &c.args, asked).await
                 } else {
                     "Gagal: alat ini tidak bisa dipakai di obrolan ini".into()
                 };
+                did |= !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal");
                 if stop.load(Ordering::SeqCst) {
                     return Err("stopped".into());
                 }
@@ -1123,7 +1321,7 @@ impl Asisten {
             tokio::select! {
                 r = &mut run => return r.unwrap_or_else(|e| Err(e.to_string())),
                 _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                    let now = text.lock().unwrap().trim().to_string();
+                    let now = without_times(&text.lock().unwrap());
                     // a short answer comes in one piece
                     if begun.elapsed() > Duration::from_millis(900) && now.chars().count() > 12 && !may_be_call(&now) {
                         draft.show(&format!("{now} …")).await;
@@ -1205,13 +1403,38 @@ impl Asisten {
             // files of long ago are no longer looked at
             for f in t.files.iter().rev().filter(|_| n - i <= 6) {
                 match f.kind {
-                    "gambar" if pictures < 2 => match self.picture(f).await {
-                        Ok(p) => {
-                            parts.push(json!({"type": "image_url", "image_url": {"url": p}}));
-                            pictures += 1;
+                    "suara" => match self.heard(f, super::senses::HEARD_HERE).await {
+                        Ok(t) => text = text.replacen("[pesan suara]", &t, 1),
+                        Err(e) => {
+                            text.push_str(&format!("\n[pesan suaranya tidak bisa didengar: {e}]"))
                         }
-                        Err(e) => text.push_str(&format!("\n[gambarnya tidak bisa dibuka: {e}]")),
                     },
+                    "gambar" | "video" if pictures < 2 => {
+                        if f.kind == "video" {
+                            text.push_str("\n[gambar yang menyertai pesan ini: empat potongan video itu, berurutan]");
+                            if let Ok(t) = self.heard(f, 600).await {
+                                text.push_str(&format!(
+                                    "\n[terdengar di videonya: {}]",
+                                    docs::cut(&t, 4000)
+                                ));
+                            }
+                        }
+                        if local && !self.engine.state().eyes {
+                            text.push_str(
+                                "\n[gambarnya tidak bisa dilihat: model ini hanya membaca tulisan]",
+                            );
+                            continue;
+                        }
+                        match self.picture(f).await {
+                            Ok(p) => {
+                                parts.push(json!({"type": "image_url", "image_url": {"url": p}}));
+                                pictures += 1;
+                            }
+                            Err(e) => {
+                                text.push_str(&format!("\n[gambarnya tidak bisa dibuka: {e}]"))
+                            }
+                        }
+                    }
                     "file" => {
                         let most = if local { most * 3 / 2 } else { 60_000 };
                         match self.document(f, most.min(60_000)).await {
@@ -1223,8 +1446,6 @@ impl Asisten {
                             )),
                         }
                     }
-                    "suara" => text.push_str("\n[isi pesan suaranya belum bisa didengar]"),
-                    "video" => text.push_str("\n[isi videonya belum bisa dilihat]"),
                     _ => {}
                 }
             }
@@ -1237,73 +1458,6 @@ impl Asisten {
         }
         out.reverse();
         Ok(out)
-    }
-
-    /// a picture small enough for a model, as an address that holds it
-    async fn picture(&self, f: &File) -> Result<String, String> {
-        if let Some(p) = self.opened.lock().unwrap().get(&f.mxc) {
-            return Ok(p.clone());
-        }
-        let b = self.mx.file(&self.bot(), &f.mxc).await?;
-        let (ffmpeg, dir) = (
-            self.ffmpeg.clone(),
-            self.file
-                .parent()
-                .map(|p| p.to_path_buf())
-                .unwrap_or_default(),
-        );
-        let small =
-            tokio::task::spawn_blocking(move || {
-                // from a file: some kinds are read back and forth
-                let tmp = dir.join(format!("gambar-{}.tmp", crate::util::random_token(6)));
-                std::fs::write(&tmp, &b).map_err(|e| e.to_string())?;
-                let out = crate::util::hidden_command(&ffmpeg)
-                .args(["-v", "error", "-i"])
-                .arg(&tmp)
-                .args([
-                    "-frames:v", "1", "-vf",
-                    "scale=w='min(1120,iw)':h='min(1120,ih)':force_original_aspect_ratio=decrease",
-                    "-q:v", "4", "-f", "mjpeg", "pipe:1",
-                ])
-                .stdin(std::process::Stdio::null())
-                .output();
-                let _ = std::fs::remove_file(&tmp);
-                let out = out.map_err(|e| format!("ffmpeg: {e}"))?;
-                if out.stdout.is_empty() {
-                    return Err("bukan gambar yang dikenal".to_string());
-                }
-                Ok(out.stdout)
-            })
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()))?;
-        let p = format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(small)
-        );
-        self.keep_opened(&f.mxc, &p);
-        Ok(p)
-    }
-
-    /// the words in a document
-    async fn document(&self, f: &File, most: usize) -> Result<String, String> {
-        if let Some(p) = self.opened.lock().unwrap().get(&f.mxc) {
-            return Ok(docs::cut(p, most));
-        }
-        let b = self.mx.file(&self.bot(), &f.mxc).await?;
-        let name = f.name.clone();
-        let t = tokio::task::spawn_blocking(move || docs::read(&name, &b, 60_000))
-            .await
-            .unwrap_or_else(|_| Err("filenya rusak".into()))?;
-        self.keep_opened(&f.mxc, &t);
-        Ok(docs::cut(&t, most))
-    }
-
-    fn keep_opened(&self, mxc: &str, what: &str) {
-        let mut o = self.opened.lock().unwrap();
-        if o.len() >= 12 {
-            o.clear();
-        }
-        o.insert(mxc.into(), what.into());
     }
 
     /// did the person say something about themself that is worth keeping? Looked at after the answer, on this PC
@@ -1548,6 +1702,29 @@ mod tests {
     }
 
     #[test]
+    fn what_was_spoken_is_part_of_the_talk() {
+        let (bot, me) = ("@asisten:x", "@dedy:x");
+        let voice = |id: &str| json!({"type": "m.room.message", "event_id": id, "sender": me, "origin_server_ts": 1, "content": {"msgtype": "m.audio", "body": "suara.ogg", "url": "mxc://x/a", "org.matrix.msc3245.voice": {}}});
+        let note = |id: &str, words: &str| {
+            let mut n = say("$n", bot, "🎤");
+            n["content"][OWN] = json!({"text": false, "heard": id, "words": words});
+            n
+        };
+        let l = [
+            note("$3", "ingatkan jam 9 malam tidur"),
+            voice("$3"),
+            voice("$2"),
+            note("$1", "besok ada rapat apa saja"),
+            voice("$1"),
+        ];
+        let t = turns(&l, bot, me, &|u| u.into());
+        assert_eq!(t.len(), 1);
+        // the order is not part of it, and what was not heard yet still has its sound
+        assert!(t[0].text.contains("] besok ada rapat apa saja\n["), "{t:?}");
+        assert!(t[0].text.ends_with("] [pesan suara]") && t[0].files.len() == 1);
+    }
+
+    #[test]
     fn a_talk_out_of_events() {
         let (bot, me) = ("@asisten:x", "@dedy:x");
         let mut grown = say("$g", bot, "Be …");
@@ -1614,6 +1791,94 @@ mod tests {
                 && !may_be_call("Cari di sini")
                 && !may_be_call("Hitung-hitungannya")
         );
+    }
+
+    #[test]
+    fn calls_as_gemma_writes_them() {
+        let tools: Vec<Value> = serde_json::from_str(TOOLS).unwrap();
+        let c = |s: &str| call_in(s, &tools).map(|c| (c.name, c.args));
+        for (s, name, args) in [
+            ("cari_web{kata:<|\"|>rekomendasi menu seafood, Jakarta<|\"|>}", "cari_web", json!({"kata": "rekomendasi menu seafood, Jakarta"})),
+            ("[Jum 25 Des 09:10] Pak Andi bilang apa?\ncari_chat{chat:<|\"|>Pak Andi<|\"|>,kata:<|\"|>harga<|\"|>}", "cari_chat", json!({"chat": "Pak Andi", "kata": "harga"})),
+            ("hitung( (487500 - 200000) / 2 )", "hitung", json!({"rumus": "(487500 - 200000) / 2"})),
+            ("Cari_web(\"lomba bulan Maret\")", "cari_web", json!({"kata": "lomba bulan Maret"})),
+            ("call:cari_web{\"kata\": \"kurs dolar\"}", "cari_web", json!({"kata": "kurs dolar"})),
+        ] {
+            assert_eq!(c(s), Some((name.to_string(), args)), "{s}");
+        }
+        for s in [
+            "Harga (termasuk pajak) 45 juta",
+            "Saya sudah cek (di chat).",
+            "Coba `lihat_catatan` untuk melihatnya.",
+        ] {
+            assert_eq!(c(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn answers_without_the_time_in_front() {
+        for (s, want) in [
+            (
+                "[Jum 25 Des 09:10] Tugasnya sudah selesai.",
+                "Tugasnya sudah selesai.",
+            ),
+            ("[2026-12-25 09:10] Halo", "Halo"),
+            ("[09:10] Oke\n\n[Jum 25 Des 09:10] Lagi", "Oke\n\nLagi"),
+            (
+                "[Penerima] isi sendiri\n[ ] tugas",
+                "[Penerima] isi sendiri\n[ ] tugas",
+            ),
+        ] {
+            assert_eq!(without_times(s), want);
+        }
+    }
+
+    #[test]
+    fn what_has_to_be_looked_up() {
+        for s in [
+            "siapa presiden Indonesia sekarang?",
+            "harga emas antam hari ini berapa?",
+            "cuaca Bandung besok gimana?",
+            "kurs dolar",
+            "HP Samsung terbaru apa?",
+            "ada rekomendasi restoran seafood di Bandung?",
+        ] {
+            assert!(needs_the_web(s), "{s}");
+        }
+        for s in [
+            "Pak Andi bilang apa soal harga?",
+            "apa bedanya RAM dan VRAM?",
+            "senin aku ada apa?",
+            "tuliskan pesan ke Bu Ratna soal harga baru",
+            "siapa nama pasanganku?",
+            "[foto] harganya berapa ini",
+            "ada saran menu?",
+            "lomba apa yang masih buka bulan Maret?",
+        ] {
+            assert!(!needs_the_web(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn what_was_not_done() {
+        for s in [
+            "Tugas \"Revisi mockup booking\" sudah selesai.",
+            "Oke, saya catat: ketemu notaris.",
+            "Sudah diingat.",
+            "Baik, jadwalnya sudah saya pindahkan ke Rabu.",
+            "Sudah saya simpan.",
+        ] {
+            assert!(claims(s), "{s}");
+        }
+        for s in [
+            "Senin kamu ada rapat dengan Pak Andi jam 10.",
+            "Harga emas hari ini Rp2.514.000.",
+            "Sudah makan belum?",
+            "Pak Andi bilang harga segitu masih berat.",
+            "Mau saya catat?",
+        ] {
+            assert!(!claims(s), "{s}");
+        }
     }
 
     #[test]

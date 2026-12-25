@@ -55,6 +55,39 @@ macro_rules! say {
     ($tag:expr, $($a:tt)*) => { $crate::util::say($tag, &format!($($a)*)) };
 }
 
+/// does this PC run on its battery now?
+pub fn on_battery() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        let mut s = std::mem::zeroed();
+        // 0: not plugged in, 1: plugged in, 255: not known
+        return windows_sys::Win32::System::Power::GetSystemPowerStatus(&mut s) != 0
+            && s.ACLineStatus == 0;
+    }
+    #[cfg(unix)]
+    {
+        let read = |p: PathBuf, f: &str| {
+            fs::read_to_string(p.join(f)).map_or(String::new(), |s| s.trim().to_string())
+        };
+        let mut without = false;
+        for d in fs::read_dir("/sys/class/power_supply")
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            match read(d.path(), "type").as_str() {
+                "Mains" | "USB" if read(d.path(), "online") == "1" => return false,
+                // of a mouse or a pen it says "Device"
+                "Battery" if read(d.path(), "scope") != "Device" => {
+                    without |= read(d.path(), "status") == "Discharging"
+                }
+                _ => {}
+            }
+        }
+        without
+    }
+}
+
 /// local time on Windows, UTC elsewhere: "2026-12-05 08:01:02"
 pub fn timestamp() -> String {
     #[cfg(windows)]
