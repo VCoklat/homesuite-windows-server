@@ -54,6 +54,8 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "chat" && two == "homeserver" && three.starts_with("archive"))
         || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
+        // the assistant's model: gigabytes, and fetched again when it is needed
+        || (top == "asisten" && two == "model")
         || (top == "code" && matches!(two, "cli" | "cli-data"))
         // the Android emulator of a 0.4 test build: gigabytes
         || top == "android"
@@ -717,12 +719,16 @@ impl Snapshot {
             copy_file(env, &self.part.join(ENV)).map_err(|e| format!("{ENV}: {e}"))?;
         }
         if self.moving {
-            let mail = self.part.join(MAIL);
-            if let Some(b) = fs::read(&mail)
-                .ok()
-                .and_then(|b| crate::email::state::movable(&b))
-            {
-                fs::write(&mail, b).map_err(|e| format!("{MAIL}: {e}"))?;
+            for name in LOCKED {
+                let file = self.part.join(name);
+                if let Some(b) = fs::read(&file)
+                    .ok()
+                    .and_then(|b| crate::email::state::movable(&b))
+                {
+                    // a copy of its own: this one may be the live file itself (a hard link)
+                    let _ = fs::remove_file(&file);
+                    fs::write(&file, b).map_err(|e| format!("{name}: {e}"))?;
+                }
             }
         }
         let size = list(&self.part, |_| false)
@@ -741,7 +747,8 @@ impl Snapshot {
 
 /// in a backup, beside the apps' folders
 const ENV: &str = "homesuite.env";
-const MAIL: &str = "chat/email/email.json";
+/// files with passwords and keys that only this PC can read
+const LOCKED: [&str; 2] = ["chat/email/email.json", "asisten/asisten.json"];
 
 /// writes HomeSuite-backup-<date>_<time>.zip into `dest`, keeping the newest `keep`
 pub fn write_zip(
@@ -843,7 +850,7 @@ fn walk(
                 })
                 .compression_level(if packed { None } else { Some(1) })
                 .large_file(len >= 0xffff_0000);
-            let mail = (moving && rel == MAIL)
+            let mail = (moving && LOCKED.contains(&rel.as_str()))
                 .then(|| {
                     fs::read(&p)
                         .ok()

@@ -1,0 +1,23 @@
+{
+  "name": "Asisten (HomeSuite)",
+  "short_name": "Asisten",
+  "description": "Jadwal, tugas, tempat, lomba, dan ingatan yang dicatat asisten Anda, di PC Anda sendiri.",
+  "id": "/hs-asisten/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111b21",
+  "theme_color": "#008069",
+  "categories": ["productivity"],
+  "icons": [
+    { "src": "hs/asisten-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "hs/asisten-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "hs/asisten-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "hs/asisten.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Hari ini", "url": "./#hari" },
+    { "name": "Jadwal", "url": "./#jadwal" },
+    { "name": "Tugas", "url": "./#tugas" }
+  ]
+}

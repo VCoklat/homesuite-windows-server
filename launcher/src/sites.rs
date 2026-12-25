@@ -235,12 +235,15 @@ pub fn chat(
     matrix: Arc<Service>,
     client: Option<Arc<Service>>,
     email: Option<Arc<Service>>,
+    // the assistant, the word that opens its page, and where the page is
+    asisten: Option<(Arc<Service>, String, PathBuf)>,
     calls_port: Option<u16>,
 ) -> Handler {
     h(move |mut req, ctx| {
         let matrix = matrix.clone();
         let client = client.clone();
         let email = email.clone();
+        let asisten = asisten.clone();
         async move {
             let path = req.uri().path().to_string();
             let host = host_of(&req);
@@ -256,6 +259,35 @@ pub fn chat(
             } else if let Some(e) = email.filter(|_| path.starts_with("/hs-email/")) {
                 // where an email account is connected, and mails as they were sent
                 return proxy_to(&e, req, &ctx, "https").await;
+            } else if path == "/hs-asisten" {
+                redirect(StatusCode::PERMANENT_REDIRECT, "/hs-asisten/")
+            } else if let Some(rest) = path.strip_prefix("/hs-asisten/") {
+                let f = asisten.and_then(|(_, _, dir)| {
+                    resolve(&dir, &format!("/{rest}"))
+                        .map(|f| if is_dir(&f) { f.join("index.html") } else { f })
+                        .filter(|f| is_file(f))
+                });
+                match f {
+                    Some(f) => {
+                        let mut r = file(&req, &f).await;
+                        set(&mut r, "cache-control", "no-cache");
+                        r
+                    }
+                    None => text(StatusCode::NOT_FOUND, "not found"),
+                }
+            } else if path.starts_with("/_gomuks/asisten/") {
+                // the assistant's page asks (src/asisten/page.rs): only for the one who is signed in to the chat here
+                let (Some((a, door, _)), Some(c)) = (asisten, client) else {
+                    return text(StatusCode::NOT_FOUND, "the assistant is off");
+                };
+                if !same_origin(&req) || !signed_in(&req, &ctx, c.spec.port).await {
+                    return text(StatusCode::UNAUTHORIZED, "sign in first");
+                }
+                req.headers_mut().remove("x-hs-door");
+                if let Ok(v) = HeaderValue::from_str(&door) {
+                    req.headers_mut().insert("x-hs-door", v);
+                }
+                return proxy_to(&a, req, &ctx, "https").await;
             } else if path == "/hs-register" {
                 // a new Chat account (with the registration token); gomuks only signs in
                 let mut r = html(StatusCode::OK, include_str!("../../web/chat/register.html"));

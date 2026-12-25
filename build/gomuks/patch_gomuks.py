@@ -22,6 +22,8 @@ import os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 MAIL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="#5f6368"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm320-280L160-640v400h640v-400L480-440Zm0-80 320-200H160l320 200ZM160-640v-80 480-400Z"/></svg>\n'
+ASISTEN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 0 24 24" width="24px" fill="#5f6368"><path d="M10 3c1 5.2 3.1 7.3 8.3 8.3C13.1 12.3 11 14.4 10 19.600 9 14.4 6.900 12.3 1.700 11.3 6.900 10.3 9 8.200 10 3zm8.500 10.700c.5 2.3 1.4 3.3 3.800 3.800-2.4.5-3.3 1.4-3.800 3.800-.5-2.4-1.4-3.3-3.800-3.800 2.4-.5 3.3-1.500 3.800-3.800z"/></svg>\n'
+NOTES_SVG = '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="#5f6368"><path d="m438-240 226-226-58-58-169 169-84-84-57 57 142 142ZM200-80q-33 0-56.5-23.5T120-160v-560q0-33 23.5-56.5T200-800h40v-80h80v80h320v-80h80v80h40q33 0 56.5 23.5T840-720v560q0 33-23.5 56.5T760-80H200Zm0-80h560v-400H200v400Zm0-480h560v-80H200v80Zm0 0v-80 80Z"/></svg>\n'
 STAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="#5f6368"><path d="m354-287 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Z"/></svg>\n'
 ARCHIVE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="#5f6368"><path d="m480-240 160-160-56-56-64 64v-168h-80v168l-64-64-56 56 160 160ZM200-640v440h560v-440H200Zm0 520q-33 0-56.5-23.5T120-200v-499q0-14 4.5-27t13.5-24l50-61q11-14 27.5-21.5T250-840h460q18 0 34.5 7.5T772-811l50 61q9 11 13.5 24t4.5 27v499q0 33-23.5 56.5T760-120H200Zm16-600h528l-34-40H250l-34 40Zm264 300Z"/></svg>\n'
 
@@ -176,6 +178,10 @@ FIXES = {
          "\t\tawait this.rpc.logout()\n\t\tthis.clearState()\n\t\tawait Promise.all([warm.forget(), this.store.deleteCache()])\n\t\tlocalStorage.clear()\n"),
     ],
     "web/src/api/statestore/room.ts": [
+        # what the bot of a chat offers comes before gomuks' own commands
+        ("\t\t\tthis.#allCommandsCache = StandardCommands.map(cmd => {\n",
+         "\t\t\tthis.#allCommandsCache = roomCommands.concat(StandardCommands.map(cmd => {\n"),
+        ("\t\t\t}).concat(FakeCommands, roomCommands)\n", "\t\t\t}), FakeCommands)\n"),
         ("import StandardCommands from \"../types/stdcommands.json\"\n",
          "import StandardCommands from \"../types/stdcommands.json\"\nimport type { KeptChat } from \"../warm.ts\"\n"),
         ("export interface AutocompleteMemberEntry {\n",
@@ -464,9 +470,11 @@ FIXES = {
     ],
     "web/src/ui/roomview/RoomViewHeader.tsx": [
         ("import MainScreenContext from \"../MainScreenContext.ts\"\n",
-         "import CallButton from \"../CallButton.tsx\"\nimport MainScreenContext from \"../MainScreenContext.ts\"\n"),
+         "import { AssistantButton } from \"../Assistant.tsx\"\nimport CallButton from \"../CallButton.tsx\"\n"
+         "import MainScreenContext from \"../MainScreenContext.ts\"\n"),
         ("\t\t<div className=\"right-buttons big-screen\">{makeButtons()}</div>\n",
-         "\t\t<CallButton room={room}/>\n\t\t<div className=\"right-buttons big-screen\">{makeButtons()}</div>\n"),
+         "\t\t<CallButton room={room}/>\n\t\t<AssistantButton room={room}/>\n"
+         "\t\t<div className=\"right-buttons big-screen\">{makeButtons()}</div>\n"),
         ("\t\t\t<button\n\t\t\t\tdata-target-panel=\"widgets\"\n",
          "\t\t\t<button\n\t\t\t\tclassName=\"hs-expert\"\n\t\t\t\tdata-target-panel=\"widgets\"\n"),
         ("\t\t\t<button title=\"Open devtools\" ", "\t\t\t<button className=\"hs-expert\" title=\"Open devtools\" "),
@@ -538,6 +546,11 @@ FIXES = {
         ("\t\t\t&& roomCtx.store.preferences.display_read_receipts\n\t\t\t&& viewType === \"timeline\"\n",
          "\t\t\t&& roomCtx.store.preferences.display_read_receipts\n\t\t\t&& viewType === \"timeline\"\n"
          "\t\t\t&& (evt.sender === client.userID || !roomCtx.store.isDirect)\n"),
+        # the assistant's answers grow while they are written: that is no edit worth telling of
+        ("{(viewType !== \"edit-history\" && editEventTS) ? <div\n",
+         "{(viewType !== \"edit-history\" && editEventTS && !isAssistant(evt.sender)) ? <div\n"),
+        ("import ClientContext from \"../ClientContext.ts\"\n",
+         "import { isAssistant } from \"../Assistant.tsx\"\nimport ClientContext from \"../ClientContext.ts\"\n"),
     ],
     "web/src/ui/timeline/TimelineView.tsx": [
         ("{renderTimelineList(\"timeline\", timeline, room.preferences)}",
@@ -602,7 +615,12 @@ FIXES = {
          "\t\t<TagButton room={room} tag=\"u.starred\" taggedElem={<><UnfavoriteIcon /> Hapus bintang</>} untaggedElem={<><FavoriteIcon /> Bintangi</>} />\n"
          "\t\t<TagButton room={room} tag=\"u.archived\" taggedElem={<><ArchiveIcon /> Keluarkan dari arsip</>} untaggedElem={<><ArchiveIcon /> Arsipkan</>} />"),
         ("\tconst showFavorite = client.store.preferences.pin_favorites\n", ""),
-        ("RoomMenu.height = 7 * 40", "RoomMenu.height = 9 * 40"),
+        ("RoomMenu.height = 7 * 40", "RoomMenu.height = 10 * 40"),
+        ("\treturn <div className=\"context-menu room-list-menu\" style={style} ref={ref}>\n",
+         "\treturn <div className=\"context-menu room-list-menu\" style={style} ref={ref}>\n"
+         "\t\t<AskAssistant room={room} close={closeModal}/>\n"),
+        ("import ClientContext from \"../ClientContext.ts\"\n",
+         "import { AskAssistant } from \"../Assistant.tsx\"\nimport ClientContext from \"../ClientContext.ts\"\n"),
         ("\t\t{muted ? \"Unmute\" : \"Mute\"}", "\t\t{muted ? \"Bunyikan\" : \"Bisukan\"}"),
         ("\t\tMark {read ? \"unread\" : \"read\"}", "\t\t{read ? \"Tandai belum dibaca\" : \"Tandai sudah dibaca\"}"),
     ],
@@ -670,7 +688,8 @@ WORDS = {
     ],
     "web/src/ui/timeline/content/RedactedBody.tsx": [("<div>Message deleted {", "<div>Pesan dihapus {")],
     "web/src/ui/timeline/content/MediaMessageBody.tsx": [("|| \"Show media\"", "|| \"Tampilkan\"")],
-    "web/src/ui/composer/TypingNotifications.tsx": [("{typing.length} users are typing", "{typing.length} orang sedang mengetik")],
+    "web/src/ui/composer/TypingNotifications.tsx": [("{typing.length} users are typing", "{typing.length} orang sedang mengetik"),
+        ("{humanJoin(memberNames)} {typing.length === 1 ? \"is\" : \"are\"} typing", "{humanJoin(memberNames)} sedang mengetik")],
     "web/src/ui/menu/usePrimaryItems.tsx": [
         ("names && \"Resend\"", "names && \"Kirim ulang\""), ("title=\"Resend message\"", "title=\"Kirim ulang\""),
         ("names && \"Undo\"", "names && \"Batalkan\""), ("title=\"Undo send\"", "title=\"Batalkan\""),
@@ -754,7 +773,7 @@ def main(src):
     shutil.copyfile(os.path.join(ours, "homesuite.css"), os.path.join(src, "web", "src", "homesuite.css"))
     shutil.copytree(os.path.join(ours, "src"), os.path.join(src, "web", "src"), dirs_exist_ok=True)
     shutil.copytree(os.path.join(ours, "web"), os.path.join(src, "web"), dirs_exist_ok=True)
-    for name, svg in (("archive", ARCHIVE_SVG), ("mail", MAIL_SVG), ("star", STAR_SVG)):
+    for name, svg in (("archive", ARCHIVE_SVG), ("mail", MAIL_SVG), ("star", STAR_SVG), ("asisten", ASISTEN_SVG), ("notes", NOTES_SVG)):
         icon = os.path.join(src, "web", "src", "icons", f"{name}.svg")
         if not os.path.exists(icon):
             with open(icon, "w", encoding="utf-8") as f:

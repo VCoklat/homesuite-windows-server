@@ -19,6 +19,8 @@ PARTS = [
     ("pdf", [r"apps/pdf"]),
     ("player", [r"apps/player"]),
     ("game", [r"apps/game"]),
+    ("asisten", [r"apps/asisten"]),
+    ("ai", [r"bin/llama"]),
     ("search", [r"apps/search"]),
     ("bun", [r"bin/bun(\.exe)?"]),
     ("tubehaus", [r"tubehaus", r"redirect"]),
@@ -36,7 +38,7 @@ PARTS = [
 ]
 # Parts that came after 0.8.1. An update adds nothing that a folder never had (the Lite package has no manga reader on
 # purpose), so each of these brings a file along that every folder has: for the update it is there already.
-LATER = {"game": "Hotspot.cmd"}
+LATER = {"game": "Hotspot.cmd", "asisten": "Hotspot.cmd", "ai": "Hotspot.cmd"}
 SKIP = re.compile(r"^(data|backups|homesuite\.env|components\.json|\.update)$|\.gz$|/\.precompressed$")
 
 

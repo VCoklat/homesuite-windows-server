@@ -764,3 +764,37 @@ div.hs-call {
 	}
 }
 
+
+/* the assistant: the way to its notes, and under each answer in small print where it was made */
+#root div.room-header > a.hs-notes-button {
+	flex: none;
+	width: 2.75rem;
+	height: 2.75rem;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-color);
+
+	&:hover, &:focus-visible {
+		background-color: var(--button-hover-color);
+	}
+
+	> svg {
+		width: 1.5rem;
+		height: 1.5rem;
+		fill: currentColor;
+	}
+}
+
+div.html-body sub {
+	vertical-align: baseline;
+	font-size: .75rem;
+	line-height: 1;
+}
+
+div.hs-new-chat > button.account > span.mark > svg {
+	width: 1.375rem;
+	height: 1.375rem;
+	fill: #fff;
+}

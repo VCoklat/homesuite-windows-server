@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Asisten</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="hs/asisten.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="hs/asisten-180.png">
+<meta name="theme-color" content="#008069" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#202c33" media="(prefers-color-scheme:dark)">
+<link rel="stylesheet" href="style.css?__VERSION__">
+</head>
+<body>
+<header>
+  <a class="back" href="/" aria-label="Kembali ke Chat"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></a>
+  <h1>Asisten</h1>
+  <button id="chip" type="button" hidden></button>
+</header>
+<nav id="nav" aria-label="Bagian"></nav>
+<main id="main" tabindex="-1"><p class="empty">Memuat…</p></main>
+<button id="add" type="button" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Tambah</span></button>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="app.js?__VERSION__"></script>
+</body>
+</html>

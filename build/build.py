@@ -422,10 +422,68 @@ def part_game(out, v, record):
     record["mgba-wasm"] = mv
 
 
+# what llama-server needs of llama.cpp's packages; of the processor's variants all but those for servers (it picks one)
+ENGINE = re.compile(r"^(?!llama(\.exe)?$)(lib)?(llama-server(-impl)?|llama-common|llama|mtmd|ggml|ggml-base|ggml-vulkan|omp|"
+                    r"ggml-cpu-(x64|sse42|sandybridge|ivybridge|piledriver|haswell|skylakex|icelake|alderlake|zen4))"
+                    r"(\.exe|\.dll|\.so(\.\d+)*)?$|^LICENSE")
+
+
+def part_asisten(out, v, args, record):
+    """the assistant's page, and llama.cpp, which runs its model (launcher/src/asisten; the model itself is fetched on
+    the PC, by the choice of the one who uses it)"""
+    dest = os.path.join(out, "apps", "asisten")
+    copytree(os.path.join(REPO, "web", "asisten"), dest)
+    icons(os.path.join(dest, "hs"), "asisten")
+    h = hashlib.sha256()
+    for f in sorted(os.listdir(dest)):
+        if os.path.isfile(os.path.join(dest, f)):
+            h.update(open(os.path.join(dest, f), "rb").read())
+    for f in ("index.html", "sw.js"):
+        p = os.path.join(dest, f)
+        s = open(p, encoding="utf-8").read()
+        if "__VERSION__" not in s:
+            sys.exit(f"{p}: has no place for its version")
+        with open(p, "w", encoding="utf-8", newline="\n") as o:
+            o.write(s.replace("__VERSION__", h.hexdigest()[:12]))
+    tag, win = v["LLAMACPP"], args.platform == "windows"
+    name = f"llama-{tag}-bin-" + ("win-vulkan-x64.zip" if win else "ubuntu-vulkan-x64.tar.gz")
+    blob = fetch(f"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}")
+    to = os.path.join(out, "bin", "llama")
+    os.makedirs(to)
+    if win:
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            for n in z.namelist():
+                if ENGINE.match(n):
+                    with z.open(n) as src, open(os.path.join(to, n), "wb") as o:
+                        shutil.copyfileobj(src, o)
+        # Microsoft's C++ runtime beside it: a slim Windows may not have it
+        for f in args.vcredist or []:
+            shutil.copyfile(f, os.path.join(to, os.path.basename(f).lower()))
+    else:
+        with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+            files = {os.path.basename(m.name): m for m in t.getmembers() if not m.isdir()}
+            for n, m in files.items():
+                # libllama.so.1 > libllama.so.1.2.0: one file, under the name the programs ask for
+                if not ENGINE.match(n) or n.startswith("lib") and n.endswith(".so") and m.issym():
+                    continue
+                real = m
+                while real.issym():
+                    real = files[os.path.basename(real.linkname)]
+                if not m.issym() and any(x.issym() and os.path.basename(x.linkname) == n for x in files.values()):
+                    continue
+                with open(os.path.join(to, n), "wb") as o:
+                    o.write(t.extractfile(real).read())
+                chmod_x(os.path.join(to, n))
+    server = os.path.join(to, "llama-server" + (".exe" if win else ""))
+    if not os.path.isfile(server):
+        sys.exit(f"{name}: no llama-server in it")
+    record["llama.cpp"] = tag
+
+
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
-    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "game", "tube", "reddit", "rss", "files", "manga")
+    icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "game", "asisten", "tube", "reddit", "rss", "files", "manga")
     files = {}
     for base, _, fs in os.walk(dest):
         for f in fs:
@@ -853,6 +911,7 @@ def main():
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")
     ap.add_argument("--ytdlp-spec", default="yt-dlp[default]", help="pip requirement for yt-dlp")
+    ap.add_argument("--vcredist", action="append", help="msvcp140.dll and the like, for llama.cpp on Windows; repeatable")
     ap.add_argument("--no-pdf", action="store_true")
     ap.add_argument("--no-tubehaus", action="store_true")
     ap.add_argument("--no-manga", action="store_true", help="leave Suwayomi out (about 100 MB)")
@@ -882,6 +941,8 @@ def main():
     part_player(out)
     print("game", flush=True)
     part_game(out, v, record)
+    print("asisten", flush=True)
+    part_asisten(out, v, args, record)
     print("ffmpeg", flush=True)
     part_ffmpeg(out, record, args)
     if not args.no_tubehaus:

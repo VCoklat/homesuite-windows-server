@@ -51,6 +51,7 @@
 
   <div class="apps" id="apps">
     <a class="app" data-app="chat" data-svc="matrix"><img src="/icons/chat.svg" alt=""><div><b>Chat</b><span>WhatsApp di server sendiri</span><i></i></div></a>
+    <a class="app" data-app="asisten" data-svc="asisten" data-path="/hs-asisten/"><img src="/icons/asisten.svg" alt=""><div><b>Asisten</b><span>Jadwal, pengingat, dan AI di PC ini</span><i></i></div></a>
     <a class="app" data-app="office" data-offline><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span><i></i></div></a>
     <a class="app" data-app="pdf" data-offline><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span><i></i></div></a>
     <a class="app" data-app="player" data-offline><img src="/icons/player.svg" alt=""><div><b>Pemutar</b><span>Video, musik dan YouTube</span><i></i></div></a>
@@ -132,7 +133,7 @@
     document.querySelectorAll('.app').forEach(a => {
       const port = p[a.dataset.app];
       if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
-      a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + '/';
+      a.href = (a.hasAttribute('data-http') ? 'http://' : 'https://') + location.hostname + ':' + port + (a.dataset.path || '/');
     });
     document.querySelectorAll('[data-chat-path]').forEach(a => { if (p.chat) a.href = 'https://' + location.hostname + ':' + p.chat + a.dataset.chatPath; });
     const hs = document.getElementById('hsinstall');

@@ -215,7 +215,7 @@ jobs:
         working-directory: launcher
         shell: pwsh
         run: |
-          cargo test --locked -- email sites pack calls line pictures web backup moving games
+          cargo test --locked -- email sites pack calls line pictures web backup moving games asisten
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
@@ -377,7 +377,11 @@ jobs:
         env:
           HOMESUITE_VERSION: ${{ needs.web.outputs.version }}
         run: |
-          python build/build.py --platform windows --jdk "$env:JAVA_HOME" `
+          # Microsoft's C++ runtime, for llama.cpp on a Windows that lacks it
+          $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Write-Host "C++ runtime: $($crt.FullName)"
+          $need = "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { "--vcredist=" + (Join-Path $crt.FullName $_) }
+          python build/build.py --platform windows --jdk "$env:JAVA_HOME" @need `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
@@ -400,7 +404,10 @@ jobs:
           & "$r/bin/git/cmd/git.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          # the assistant's engine, started as the launcher starts it, with a tiny model
+          New-Item -ItemType Directory mungil | Out-Null
+          Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile mungil/stories260K.gguf
+          & "$r/HomeSuite-Server.exe" --asisten-uji mesin $r mungil; if ($LASTEXITCODE -ne 0) { Get-Content mungil/mesin.log -Tail 40; $ok = $false }
           foreach ($ps in Get-ChildItem "$r/*.ps1") {
             $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$null, [ref]$errs)
             if ($errs) { Write-Host "::error::$($ps.Name): $($errs[0].Message)"; $ok = $false }
@@ -763,6 +770,8 @@ jobs:
             --redlib-exe redlib-src/target/release/redlib --yarr-exe yarr-src/yarr --gomuks-exe gomuks-src/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
           dist/HomeSuite-Server/suwayomi/jre/bin/java -version
+          mkdir mungil && curl -sSfL --retry 5 -o mungil/stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
+          dist/HomeSuite-Server/HomeSuite-Server --asisten-uji mesin dist/HomeSuite-Server mungil || { tail -40 mungil/mesin.log; exit 1; }
           tar -C dist -czf dist/HomeSuite-Server-linux-x64.tar.gz HomeSuite-Server
           ls -l dist/*.tar.gz
 
@@ -776,4 +785,8 @@ jobs:
         if: needs.web.outputs.publish == 'true'
         run: |
           tag="${{ needs.web.outputs.release_tag }}"
-          gh release upload "$tag" dist/HomeSuite-Server-linux-x64.tar.gz --clobber
+          # a release that has it already stays as it is: this may be newer source of the same version
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx HomeSuite-Server-linux-x64.tar.gz; then
+            echo "$tag has its Linux package; bump RELEASE_VERSION for a new one"; exit 0
+          fi
+          gh release upload "$tag" dist/HomeSuite-Server-linux-x64.tar.gz

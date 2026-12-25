@@ -7,12 +7,12 @@
 //! off, and nothing comes twice. Files and the original look stay on the mail server until opened.
 mod imap;
 mod mail;
-mod matrix;
+pub mod matrix;
 mod net;
 mod pages;
 mod smtp;
 pub mod state;
-mod text;
+pub mod text;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -165,6 +165,16 @@ pub fn main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// a page's words, line by line
+pub fn plain_text(html: &str, most: usize) -> String {
+    text::from_html(html, most, true)
+        .lines
+        .iter()
+        .map(|l| l.plain.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// a value in one of the chat server's registration files

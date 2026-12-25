@@ -93,6 +93,10 @@ fn main() -> ExitCode {
             return ExitCode::from(proc::ctrl_c(pid.parse().unwrap_or(0)) as u8);
         }
     }
+    // the assistant, too
+    if own.first().is_some_and(|a| a == "--asisten") {
+        return ExitCode::from(asisten::main(&own[1..]) as u8);
+    }
     if own.first().is_some_and(|a| a == "--asisten-uji") {
         return ExitCode::from(asisten::trial(&own[1..]) as u8);
     }
@@ -443,6 +447,14 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             let mut svcs: Vec<Arc<Service>> = chat.specs.into_iter().map(Service::new).collect();
             let matrix = svcs[0].clone();
             let email = svcs.iter().find(|s| s.spec.name == "email").cloned();
+            let asisten = svcs
+                .iter()
+                .find(|s| s.spec.name == "asisten")
+                .map(|s| (s.clone(), chat.door.clone(), root.join("apps/asisten")));
+            // its page is on the chat's address: the sign-in is the same
+            if asisten.is_some() {
+                ports.insert("asisten".into(), p("CHAT_PORT", 9401).into());
+            }
             services.append(&mut svcs);
             let client = apps::gomuks(&env).map(Service::new);
             if let Some(c) = &client {
@@ -453,7 +465,10 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                light(sites::chat(matrix, client, email, chat.calls), None),
+                light(
+                    sites::chat(matrix, client, email, asisten, chat.calls),
+                    None
+                ),
                 "https",
                 chat.calls.map(|port| port + 1)
             );
@@ -805,6 +820,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                     "apps/portal",
                     "apps/player",
                     "apps/game",
+                    "apps/asisten",
                     "tubehaus/web",
                 ],
             )

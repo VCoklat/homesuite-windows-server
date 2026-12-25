@@ -88,6 +88,8 @@ pub struct Chat {
     pub server_name: String,
     /// where WhatsApp calls are made: this TCP port on this PC, and the page's sound by UDP
     pub calls: Option<u16>,
+    /// the word that lets the launcher (and nothing else on this PC) into the assistant's page; empty: there is none
+    pub door: String,
 }
 
 /// The chat server's database puts away every finished journal, up to a gigabyte of files of a few kilobytes: for
@@ -237,6 +239,13 @@ pub fn chat(e: &Env) -> Option<Chat> {
         ));
     }
 
+    let mut door = String::new();
+    if let Some((spec, word)) = asisten(e, &asdir, &server_name, hport) {
+        bridges.push(spec);
+        door = word;
+        bots.push(format!("@asisten:{server_name} (the assistant)"));
+    }
+
     let hs_cfg = cdir.join("tuwunel.toml");
     let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
     let _ = fs::write(
@@ -293,6 +302,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         hs_port: hport,
         server_name,
         calls: calls_port(cfg),
+        door,
     })
 }
 
@@ -556,6 +566,73 @@ fn email(e: &Env, cdir: &Path, asdir: &Path, server_name: &str, hport: u16) -> O
         prepare: None,
         stop: None,
     })
+}
+
+/// The assistant (src/asisten): this program again, with a model on this PC. Its page is let through by the launcher
+/// only, with a word that is new at every start
+fn asisten(e: &Env, asdir: &Path, server_name: &str, hport: u16) -> Option<(Spec, String)> {
+    if !e.cfg.on("ASISTEN_ENABLE") {
+        return None;
+    }
+    let port = e.cfg.port("ASISTEN_INTERNAL_PORT", 9416);
+    let engine = e.cfg.port("ASISTEN_ENGINE_PORT", 9427);
+    for (p, what) in [
+        (port, "ASISTEN_INTERNAL_PORT"),
+        (engine, "ASISTEN_ENGINE_PORT"),
+    ] {
+        if port_busy(p) {
+            say!(
+                "launcher",
+                "port {p} is already in use: the assistant skipped; set {what} in homesuite.env"
+            );
+            return None;
+        }
+    }
+    let program = std::env::current_exe().ok()?;
+    let reg = asdir.join("asisten.yaml");
+    let old = |k: &str| crate::email::token(&reg, k).unwrap_or_else(|| random_token(32));
+    let re = server_name.replace('.', "\\.");
+    let text = format!(
+        "id: asisten\nurl: http://127.0.0.1:{port}\nas_token: {}\nhs_token: {}\nsender_localpart: asisten\n\
+         rate_limited: false\nnamespaces:\n    users:\n        - regex: '^@asisten:{re}$'\n          exclusive: true\n",
+        old("as_token"),
+        old("hs_token")
+    );
+    if fs::read_to_string(&reg).ok().as_deref() != Some(text.as_str()) {
+        fs::write(&reg, text).ok()?;
+    }
+    if let Err(err) = puppet_token(asdir, server_name) {
+        say!(
+            "launcher",
+            "the assistant cannot read the chats: double puppeting not set up ({err})"
+        );
+    }
+    let door = random_token(32);
+    let dir = mkdir(&e.data.join("asisten"));
+    Some((
+        Spec {
+            name: "asisten".into(),
+            label: "Asisten".into(),
+            program,
+            args: vec![
+                "--asisten".into(),
+                e.root.into(),
+                e.data.into(),
+                port.to_string().into(),
+                hport.to_string().into(),
+                e.cfg.port("SEARCH_INTERNAL_PORT", 9414).to_string().into(),
+                engine.to_string().into(),
+            ],
+            env: vec![(crate::asisten::page::DOOR.into(), door.clone())],
+            cwd: dir,
+            port,
+            health: Some("/sehat".into()),
+            start_timeout: Duration::from_secs(60),
+            prepare: None,
+            stop: None,
+        },
+        door,
+    ))
 }
 
 /// the token with which a bridge acts as the person on this server (made once)

@@ -91,6 +91,12 @@ pub struct Item {
     /// the person wrote or changed it: a chat does not change it any more
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hand: bool,
+    /// to be reminded at that very time ("ingatkan jam 7 ..."), and not before it
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
+    /// "", "hari", "minggu", "bulan": it comes again
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub every: String,
     /// which reminders went out
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reminded: Vec<String>,
@@ -117,6 +123,7 @@ impl Item {
         add(", di ", &self.place);
         add(", dengan ", &self.who);
         add(", klien ", &self.client);
+        add(", berulang tiap ", &self.every);
         s
     }
 
@@ -135,6 +142,9 @@ impl Item {
                 }
             }
             s.push_str(&format!(" ({})", dates::away(d, today)));
+            if !self.every.is_empty() {
+                s.push_str(&format!(" · tiap {}", self.every));
+            }
         }
         if let Some(d) = dates::day_of(&self.due) {
             s.push_str(&format!(
@@ -159,6 +169,28 @@ impl Item {
             day: dates::day_of(&self.date)?,
             min: dates::minutes(&self.time).unwrap_or(0),
         })
+    }
+
+    /// what comes again moves to its next time once it is over, or once it was `told` about
+    fn again(&mut self, now: At, told: bool) {
+        if self.every.is_empty() {
+            return;
+        }
+        while let Some(s) = self.start() {
+            let done = told
+                && self.reminded.iter().any(|r| r == "tepat" || r == "jam")
+                && s.total() <= now.total();
+            if s.total() + 240 > now.total() && !done {
+                return;
+            }
+            let next = match self.every.as_str() {
+                "hari" => s.day + 1,
+                "minggu" => s.day + 7,
+                _ => dates::month_later(s.day),
+            };
+            self.date = crate::util::date_of(next);
+            self.reminded.clear();
+        }
     }
 
     /// the day that matters for it
@@ -301,6 +333,10 @@ pub struct Data {
     pub home: String,
     /// the last morning that was told about
     pub morning: String,
+    /// the assistant's own picture on the chat server
+    pub picture: String,
+    /// the chat to which its commands were offered
+    pub offered: String,
 }
 
 /// what became of something that was found
@@ -422,8 +458,19 @@ impl Data {
         let before = self.settings.before;
         let mut out = vec![];
         for i in self.items.iter_mut().filter(|i| i.open()) {
+            i.again(now, false);
             let mut due: Vec<(&str, i64, i64, String)> = vec![];
-            if i.kind == Kind::Plan {
+            if i.exact {
+                if let Some(s) = i.start() {
+                    // without a time: in the morning
+                    let at = if i.time.is_empty() {
+                        s.day * 1440 + 480
+                    } else {
+                        s.total()
+                    };
+                    due.push(("tepat", at, at + 240, String::new()));
+                }
+            } else if i.kind == Kind::Plan {
                 if let Some(s) = i.start() {
                     let evening = (s.day - 1) * 1440 + 19 * 60;
                     due.push(("malam", evening, evening + 240, "Besok".into()));
@@ -451,11 +498,12 @@ impl Data {
                     continue;
                 }
                 i.reminded.push(key.into());
-                // written down only just now: it is not news
-                if At::ms(i.made).total() < from - 30 {
+                // written down only just now: it is not news (but a reminder in ten minutes is)
+                if i.exact || At::ms(i.made).total() < from - 30 {
                     out.push((i.clone(), say));
                 }
             }
+            i.again(now, true);
         }
         out
     }
@@ -608,6 +656,42 @@ mod tests {
         // the PC was off when it was due
         assert_eq!(say("2026-12-30 22:00"), "");
         assert_eq!(say("2026-12-28 10:10"), "");
+    }
+
+    #[test]
+    fn at_the_very_time_and_again() {
+        let mut d = Data::default();
+        let at = |s: &str| At::read(s).unwrap();
+        for (t, date, time, every) in [
+            ("Bayar listrik", "2026-12-26", "07:00", ""),
+            ("Vitamin", "2026-12-25", "21:00", "hari"),
+            ("Kos", "2027-01-31", "08:00", "bulan"),
+        ] {
+            d.items.push(Item {
+                title: t.into(),
+                date: date.into(),
+                time: time.into(),
+                every: every.into(),
+                exact: true,
+                ..Item::default()
+            });
+        }
+        let mut say = |s: &str| {
+            d.reminders(at(s))
+                .into_iter()
+                .map(|(i, _)| i.title)
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        assert_eq!(say("2026-12-25 20:59"), "");
+        assert_eq!(say("2026-12-25 21:00"), "Vitamin");
+        assert_eq!(say("2026-12-25 21:01"), "");
+        assert_eq!(say("2026-12-26 07:00"), "Bayar listrik");
+        assert_eq!(say("2026-12-26 21:03"), "Vitamin");
+        // the PC was off for days: only today's
+        assert_eq!(say("2026-12-30 21:30"), "Vitamin");
+        assert_eq!(say("2027-01-31 08:00"), "Kos");
+        assert_eq!(d.items[2].date, "2027-02-28");
     }
 
     #[test]

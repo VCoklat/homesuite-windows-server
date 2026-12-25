@@ -89,6 +89,15 @@ pub fn from_civil(y: i64, m: u32, d: u32) -> Option<i64> {
     (civil(days) == (y, m, d)).then_some(days)
 }
 
+/// the same day a month later, or the last one of a shorter month
+pub fn month_later(day: i64) -> i64 {
+    let (y, m, d) = civil(day);
+    let (y, m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    (0..4)
+        .find_map(|less| from_civil(y, m, d.saturating_sub(less)))
+        .unwrap_or(day + 30)
+}
+
 /// "19:00", "7.30", "19" > minutes since midnight
 pub fn minutes(s: &str) -> Option<i64> {
     let (h, m) = s.trim().split_once([':', '.']).unwrap_or((s.trim(), "0"));
@@ -149,16 +158,16 @@ fn re(cell: &'static OnceLock<Regex>, s: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(s).unwrap())
 }
 
-const DAY_WORDS: &str = "senin|senen|selasa|rabu|kamis|jumat|jum'at|jum’at|sabtu|minggu|ahad";
+const DAY_WORDS: &str = "senin|senen|selasa|rabu|kamis|jumat|jum'at|jum’at|sabtu|minggu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
 
 fn day_word(w: &str) -> usize {
     match w {
-        "senin" | "senen" => 0,
-        "selasa" => 1,
-        "rabu" => 2,
-        "kamis" => 3,
-        "sabtu" => 5,
-        "minggu" | "ahad" => 6,
+        "senin" | "senen" | "monday" => 0,
+        "selasa" | "tuesday" => 1,
+        "rabu" | "wednesday" => 2,
+        "kamis" | "thursday" => 3,
+        "sabtu" | "saturday" => 5,
+        "minggu" | "ahad" | "sunday" => 6,
         _ => 4,
     }
 }
@@ -194,7 +203,27 @@ pub fn days_in(text: &str, written: i64) -> Vec<i64> {
     static DATED: OnceLock<Regex> = OnceLock::new();
     static NUMBERS: OnceLock<Regex> = OnceLock::new();
     static AFTER: OnceLock<Regex> = OnceLock::new();
-    let t = format!(" {} ", text.to_lowercase());
+    let mut t = format!(" {} ", text.to_lowercase());
+    // "sat jam 9", "fri malem": short English days, where a time follows
+    static SHORT: OnceLock<Regex> = OnceLock::new();
+    if let Some(c) = re(
+        &SHORT,
+        r"[^a-z](mon|tue|wed|thu|fri|sat|sun)[,.]?\s+(?:jam|jm|pukul|pkl|at|pagi|siang|sore|malam|malem|night|morning)",
+    )
+    .captures(&t)
+    {
+        let w = c.get(1).unwrap();
+        let long = match w.as_str() {
+            "mon" => "monday",
+            "tue" => "tuesday",
+            "wed" => "wednesday",
+            "thu" => "thursday",
+            "fri" => "friday",
+            "sat" => "saturday",
+            _ => "sunday",
+        };
+        t = format!("{}{long}{}", &t[..w.start()], &t[w.end()..]);
+    }
     let mut got: Vec<i64> = vec![];
     // 3 januari, tgl 3 jan 2027, 3-5 januari (the first), tanggal 3
     let months = "jan|feb|mar|apr|mei|may|jun|jul|agu|ags|aug|sep|okt|oct|nov|nop|des|dec";
@@ -461,6 +490,8 @@ mod tests {
             ("senin kemarin", ""),
             ("halo apa kabar", ""),
             ("Senin atau Rabu bisa?", "2026-12-28 2026-12-30"),
+            ("bro sat jam 9 gym yok", "2026-12-26"),
+            ("harga per sat 5000", ""),
         ] {
             assert_eq!(on(s), want, "{s}");
         }

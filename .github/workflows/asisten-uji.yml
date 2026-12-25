@@ -62,7 +62,10 @@ jobs:
           nproc; free -g | head -2; grep -m1 "model name" /proc/cpuinfo; df -h . | tail -1
           curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
           mkdir model
-          for f in $FILES; do curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"; done
+          for f in $FILES; do
+            echo "$f"; curl -sSI "$f" | grep -iE "^x-linked-(size|etag)" || true
+            curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"
+          done
           ls -la model
           sudo apt-get install -y -qq fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
       - name: Start it
@@ -71,7 +74,7 @@ jobs:
           main=$(ls model/*.gguf | grep -vi mmproj | head -1); eye=$(ls model/*.gguf | grep -i mmproj | head -1 || true)
           nohup "$bin" -m "$main" ${eye:+--mmproj "$eye"} --host 127.0.0.1 --port 8080 -c 16384 -np 1 -t 4 --jinja > server.log 2>&1 &
           for i in $(seq 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done
-          curl -s http://127.0.0.1:8080/health; grep -iE "error|warn|KV|n_ctx|chat template" server.log | head -20 || true
+          curl -s http://127.0.0.1:8080/health; grep -iE "error|warn|KV|n_ctx|buffer size|chat template" server.log | head -40 || true
       - name: Reading chats
         run: |
           chmod +x HomeSuite-Server; python3 build/asisten/kasus.py > kasus.json

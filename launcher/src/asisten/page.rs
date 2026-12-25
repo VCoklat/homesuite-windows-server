@@ -1,0 +1,533 @@
+//! What the assistant's page (web/asisten) asks for and changes, and the chat server's side. The launcher lets only the
+//! person who is signed in to the chat through to /_gomuks/asisten/ (sites.rs), and says so with a word that only it
+//! and this process know.
+use std::sync::Arc;
+
+use http_body_util::{BodyExt, Limited};
+use hyper::{header, Method, StatusCode};
+use serde_json::{json, Value};
+
+use super::dates::{self, At};
+use super::lists::{Item, Kind, Online};
+use super::llm::{self, Mind};
+use super::Asisten;
+use crate::util::{date_of, random_token};
+use crate::web::{json as answer_json, set, text, Ctx, Req, Resp};
+
+/// the page, in a message (the chat page puts its own address there)
+pub const HERE: &str = "https://homesuite.invalid/hs-asisten";
+/// the word of the launcher
+pub const DOOR: &str = "HS_ASISTEN_DOOR";
+
+pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
+    let path = req.uri().path().to_string();
+    if path == "/sehat" {
+        return text(StatusCode::OK, "ok");
+    }
+    if path.starts_with("/_matrix/") {
+        return matrix(me, req, &path).await;
+    }
+    let door = std::env::var(DOOR).unwrap_or_default();
+    let given = req.headers().get("x-hs-door").and_then(|v| v.to_str().ok());
+    let Some(what) = path.strip_prefix("/_gomuks/asisten/") else {
+        return text(StatusCode::NOT_FOUND, "not found");
+    };
+    if door.is_empty() || given != Some(door.as_str()) {
+        return text(StatusCode::FORBIDDEN, "only through HomeSuite");
+    }
+    let what = what.to_string();
+    let mut r = if req.method() == Method::GET {
+        match what.as_str() {
+            "semua" => answer_json(me.all().to_string()),
+            "model" => answer_json(me.model_state().to_string()),
+            "kalender.ics" => {
+                let id = req
+                    .uri()
+                    .query()
+                    .and_then(|q| q.strip_prefix("id="))
+                    .unwrap_or("")
+                    .to_string();
+                let mut r = text(StatusCode::OK, me.calendar_file(&id));
+                set(&mut r, "content-type", "text/calendar; charset=utf-8");
+                set(
+                    &mut r,
+                    "content-disposition",
+                    "attachment; filename=\"jadwal.ics\"",
+                );
+                r
+            }
+            _ => text(StatusCode::NOT_FOUND, "not found"),
+        }
+    } else if req.method() == Method::POST {
+        let Ok(b) = Limited::new(req.into_body(), 1 << 20).collect().await else {
+            return text(StatusCode::BAD_REQUEST, "too much");
+        };
+        let v: Value = serde_json::from_slice(&b.to_bytes()).unwrap_or(Value::Null);
+        match me.change_by_page(&what, v).await {
+            Ok(v) => answer_json(v.to_string()),
+            Err(e) => {
+                let mut r = answer_json(json!({"salah": e}).to_string());
+                *r.status_mut() = StatusCode::BAD_REQUEST;
+                r
+            }
+        }
+    } else {
+        text(StatusCode::METHOD_NOT_ALLOWED, "")
+    };
+    set(&mut r, "x-content-type-options", "nosniff");
+    r
+}
+
+/// events of the chat server
+async fn matrix(me: Arc<Asisten>, req: Req, path: &str) -> Resp {
+    let given = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    if given != Some(me.hs_token.as_str()) {
+        return text(StatusCode::FORBIDDEN, "{\"errcode\":\"M_FORBIDDEN\"}");
+    }
+    if path.starts_with("/_matrix/app/v1/transactions/") && req.method() == Method::PUT {
+        let Ok(b) = Limited::new(req.into_body(), 64 << 20).collect().await else {
+            return text(StatusCode::BAD_REQUEST, "{}");
+        };
+        if let Ok(v) = serde_json::from_slice(&b.to_bytes()) {
+            me.events(&v);
+        }
+        return answer_json("{}");
+    }
+    if path == "/_matrix/app/v1/ping" {
+        return answer_json("{}");
+    }
+    let mut r = answer_json("{\"errcode\":\"M_NOT_FOUND\"}");
+    *r.status_mut() = StatusCode::NOT_FOUND;
+    r
+}
+
+impl Asisten {
+    fn all(&self) -> Value {
+        let now = At::now();
+        let bot = self.bot();
+        let rooms: Vec<(String, &'static str, usize, i64)> = self
+            .rooms
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, r)| {
+                // the chats with bots (connecting WhatsApp, email) are no chats with people
+                !r.talk
+                    && !r.people.keys().any(|u| {
+                        u.split(':').next().is_some_and(|l| l.ends_with("bot"))
+                            && r.people.len() <= 2
+                    })
+                    && !r.people.contains_key(&bot)
+            })
+            .map(|(id, r)| (id.clone(), r.net, r.people.len(), r.last))
+            .collect();
+        let mut chats: Vec<Value> = rooms
+            .into_iter()
+            .map(|(id, net, n, last)| {
+                let c = self.with(|d| d.chat(&id));
+                json!({"id": id, "name": self.name_of(&id), "net": net, "group": n > 3 || net.is_empty() && n > 2, "last": last,
+                       "read": c.read, "kind": c.kind, "client": c.client})
+            })
+            .collect();
+        chats.sort_by_key(|c| std::cmp::Reverse(c["last"].as_i64().unwrap_or(0)));
+        let since = crate::email::now_ms() - 30 * 86_400_000;
+        self.with(|d| {
+            let s = &d.settings;
+            let items: Vec<&Item> = d
+                .items
+                .iter()
+                .filter(|i| i.open() || i.changed > since)
+                .collect();
+            let work: Vec<_> = d.work.iter().rev().take(200).collect();
+            json!({
+                "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells},
+                "items": items, "memory": d.memory, "work": work, "chats": chats,
+                "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty()})).collect::<Vec<_>>(),
+            })
+        })
+        .as_object_mut()
+        .map(|o| {
+            o.insert("model".into(), self.model_state());
+            Value::Object(o.clone())
+        })
+        .unwrap_or(Value::Null)
+    }
+
+    fn model_state(&self) -> Value {
+        json!({
+            "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
+            "state": self.engine.state(), "doing": self.choosing.lock().unwrap().clone(),
+            "folder": self.engine.folder(),
+        })
+    }
+
+    async fn change_by_page(self: &Arc<Self>, what: &str, v: Value) -> Result<Value, String> {
+        let s = |k: &str| -> String {
+            v[k].as_str()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(2000)
+                .collect()
+        };
+        let now = crate::email::now_ms();
+        match what {
+            "catatan" => {
+                let id = s("id");
+                if ["selesai", "batal", "hapus", "buka"].contains(&s("state").as_str())
+                    && v.get("title").is_none()
+                {
+                    self.with(|d| {
+                        let i = d.item(&id).ok_or("catatannya sudah tidak ada")?;
+                        i.state = if s("state") == "buka" {
+                            String::new()
+                        } else {
+                            s("state")
+                        };
+                        i.hand = true;
+                        i.changed = now;
+                        Ok::<_, String>(())
+                    })?;
+                    self.save();
+                    return Ok(json!({"id": id}));
+                }
+                let kind = Kind::read(&s("kind")).ok_or("pilih jenisnya")?;
+                if s("title").is_empty() {
+                    return Err("judulnya kosong".into());
+                }
+                for k in ["date", "until_date", "due"] {
+                    if !s(k).is_empty() && dates::day_of(&s(k)).is_none() {
+                        return Err(format!("tanggal {} tidak benar", s(k)));
+                    }
+                }
+                for k in ["time", "until_time"] {
+                    if !s(k).is_empty() && dates::minutes(&s(k)).is_none() {
+                        return Err(format!("jam {} tidak benar", s(k)));
+                    }
+                }
+                let id = self.with(|d| {
+                    let new = d.item(&id).is_none();
+                    let id = if new { d.new_id() } else { id.clone() };
+                    if new {
+                        d.items.push(Item {
+                            id: id.clone(),
+                            made: now,
+                            ..Item::default()
+                        });
+                    }
+                    let i = d.item(&id).unwrap();
+                    let was = (i.date.clone(), i.time.clone(), i.due.clone());
+                    i.kind = kind;
+                    i.title = s("title");
+                    i.date = s("date");
+                    i.time = s("time");
+                    i.until_date = s("until_date");
+                    i.until_time = s("until_time");
+                    i.due = s("due");
+                    i.place = s("place");
+                    i.who = s("who");
+                    i.link = s("link");
+                    i.note = s("note");
+                    i.client = s("client");
+                    i.exact = v["exact"] == true;
+                    i.every = s("every");
+                    i.hand = true;
+                    i.changed = now;
+                    if was != (i.date.clone(), i.time.clone(), i.due.clone()) {
+                        i.reminded.clear();
+                    }
+                    id
+                });
+                self.save();
+                Ok(json!({"id": id}))
+            }
+            "ingatan" => {
+                let (id, t) = (s("id"), s("text"));
+                if id.is_empty() {
+                    let id = self
+                        .remember(&t, "kamu")
+                        .ok_or("kosong, atau sudah diingat")?;
+                    return Ok(json!({"id": id}));
+                }
+                self.with(|d| {
+                    if t.is_empty() {
+                        d.memory.retain(|m| m.id != id);
+                    } else if let Some(m) = d.memory.iter_mut().find(|m| m.id == id) {
+                        m.text = t;
+                        m.at = now;
+                    }
+                });
+                self.save();
+                Ok(json!({"id": id}))
+            }
+            "chat" => {
+                let id = s("id");
+                if !id.starts_with('!') {
+                    return Err("chat tidak dikenal".into());
+                }
+                let name = self.name_of(&id);
+                self.with(|d| {
+                    let c = d.settings.chats.entry(id).or_default();
+                    c.name = name;
+                    if v.get("read").is_some() {
+                        c.read = v["read"].as_bool();
+                    }
+                    if v.get("kind").is_some() {
+                        c.kind = s("kind");
+                    }
+                    if v.get("client").is_some() {
+                        c.client = s("client");
+                    }
+                    // the first one that is chosen means: these are read
+                    if c.read == Some(true) && d.settings.reads.is_empty() {
+                        d.settings.reads = "pilihan".into();
+                    }
+                });
+                self.save();
+                Ok(json!({}))
+            }
+            "atur" => {
+                if v["morning"].as_str().is_some_and(|m| !m.is_empty())
+                    && dates::minutes(&s("morning")).is_none()
+                {
+                    return Err("jamnya tidak benar".into());
+                }
+                self.with(|d| {
+                    let o = &mut d.settings;
+                    if v["name"].is_string() {
+                        o.name = s("name");
+                    }
+                    if ["", "pilihan", "semua"].contains(&v["reads"].as_str().unwrap_or("-")) {
+                        o.reads = s("reads");
+                    }
+                    if v["morning"].is_string() {
+                        o.morning = s("morning");
+                    }
+                    if let Some(n) = v["before"].as_i64() {
+                        o.before = n.clamp(0, 1440);
+                    }
+                    if let Some(b) = v["tells"].as_bool() {
+                        o.tells = b;
+                    }
+                });
+                self.save();
+                Ok(json!({}))
+            }
+            "model" => {
+                let id = s("id");
+                match s("do").as_str() {
+                    "cari" => {
+                        let me = self.clone();
+                        tokio::spawn(async move { me.find_model().await });
+                    }
+                    "berhenti" => self.engine.stop_fetching(),
+                    "pakai" => {
+                        let me = self.clone();
+                        tokio::spawn(async move { me.use_model(id).await });
+                    }
+                    "hapus" => {
+                        self.with(|d| {
+                            if d.settings.model == id {
+                                d.settings.model.clear();
+                            }
+                        });
+                        self.save();
+                        let e = self.engine.clone();
+                        let _ = tokio::task::spawn_blocking(move || e.forget(&id)).await;
+                    }
+                    _ => return Err("tidak dikenal".into()),
+                }
+                Ok(json!({}))
+            }
+            "online" => {
+                let id = s("id");
+                if v["hapus"] == true {
+                    self.with(|d| {
+                        d.settings.online.retain(|o| o.id != id);
+                        for c in d.settings.chats.values_mut() {
+                            if c.mind == id {
+                                c.mind.clear();
+                            }
+                        }
+                    });
+                    self.save();
+                    return Ok(json!({}));
+                }
+                let url = s("url").trim_end_matches('/').to_string();
+                let url = url.trim_end_matches("/chat/completions").to_string();
+                if !url.starts_with("https://") && !url.starts_with("http://") {
+                    return Err("alamat layanannya harus diawali https://".into());
+                }
+                if s("model").is_empty() {
+                    return Err("nama modelnya kosong".into());
+                }
+                // the key is typed on the page, kept locked, and never shown again
+                let old = self.with(|d| d.settings.online.iter().find(|o| o.id == id).cloned());
+                let key = if s("key").is_empty() {
+                    // not sent on to another address than the one it was typed for
+                    old.as_ref()
+                        .filter(|o| o.url == url)
+                        .map(|o| o.key.clone())
+                        .unwrap_or_default()
+                } else {
+                    crate::email::state::lock(&s("key")).ok_or("kuncinya tidak bisa disimpan")?
+                };
+                let o = Online {
+                    id: if old.is_some() { id } else { random_token(6) },
+                    name: Some(s("name"))
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or(s("model")),
+                    url,
+                    model: s("model"),
+                    key,
+                    knows: v["knows"] == true,
+                };
+                let mind = Mind {
+                    url: o.url.clone(),
+                    key: if o.key.is_empty() {
+                        String::new()
+                    } else {
+                        crate::email::state::unlock(&o.key).unwrap_or_default()
+                    },
+                    model: o.model.clone(),
+                    local: false,
+                };
+                // is it right? Asked once, with nothing of the person in it
+                let r = tokio::task::spawn_blocking(move || {
+                    llm::ask(
+                        &mind,
+                        json!({"messages": [{"role": "user", "content": "Balas dengan satu kata: siap"}]}),
+                        &std::sync::atomic::AtomicBool::new(false),
+                        &mut |_| {},
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                if let Err(e) = r {
+                    return Err(format!("layanannya menjawab: {e}"));
+                }
+                let id = o.id.clone();
+                self.with(
+                    |d| match d.settings.online.iter_mut().find(|x| x.id == o.id) {
+                        Some(x) => *x = o,
+                        None => d.settings.online.push(o),
+                    },
+                );
+                self.save();
+                Ok(json!({"id": id}))
+            }
+            _ => Err("tidak dikenal".into()),
+        }
+    }
+
+    /// one that was picked on the page: fetched if need be, tried, and used however fast it is
+    async fn use_model(self: Arc<Self>, id: String) {
+        if self
+            .choosing
+            .lock()
+            .unwrap()
+            .replace(format!("Menyiapkan {}…", self.engine.name_of(&id)))
+            .is_some()
+        {
+            return;
+        }
+        let (me, m) = (self.clone(), id.clone());
+        let r = tokio::task::spawn_blocking(move || {
+            if !me.engine.has(&m) {
+                *me.choosing.lock().unwrap() =
+                    Some(format!("Mengunduh {}…", me.engine.name_of(&m)));
+                me.engine.fetch(&m)?;
+            }
+            *me.choosing.lock().unwrap() =
+                Some(format!("Mencoba {} di laptop ini…", me.engine.name_of(&m)));
+            me.engine.measure(&m)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        *self.choosing.lock().unwrap() = None;
+        match r {
+            Ok(_) => {
+                self.with(|d| d.settings.model = id);
+                self.save();
+            }
+            Err(e) => {
+                println!("{id}: {e}");
+                self.engine.failed(&e);
+            }
+        }
+    }
+
+    /// plans as other calendars read them: one, or all that come
+    fn calendar_file(&self, id: &str) -> String {
+        let today = At::now().day;
+        let esc = |s: &str| {
+            s.replace('\\', "\\\\")
+                .replace(';', "\\;")
+                .replace(',', "\\,")
+                .replace('\n', "\\n")
+        };
+        let mut out =
+            String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//HomeSuite//Asisten//ID\r\n");
+        self.with(|d| {
+            for i in d.items.iter().filter(|i| {
+                if id.is_empty() {
+                    i.open() && i.kind == Kind::Plan && i.day().is_some_and(|d| d >= today)
+                } else {
+                    i.id == id
+                }
+            }) {
+                let Some(day) = i.day() else { continue };
+                let stamp = |day: i64, min: i64| {
+                    // the time everywhere is the same moment: in UTC
+                    let t = day * 1440 + min - crate::util::local_offset();
+                    format!(
+                        "{}T{:02}{:02}00Z",
+                        date_of(t.div_euclid(1440)).replace('-', ""),
+                        t.rem_euclid(1440) / 60,
+                        t.rem_euclid(1440) % 60
+                    )
+                };
+                let (from, to) = match dates::minutes(&i.time) {
+                    Some(m) if i.kind == Kind::Plan => {
+                        let end = dates::minutes(&i.until_time).filter(|e| *e > m).unwrap_or(m + 60);
+                        (format!("DTSTART:{}", stamp(day, m)), format!("DTEND:{}", stamp(day, end)))
+                    }
+                    _ => {
+                        let end = dates::day_of(&i.until_date).unwrap_or(day) + 1;
+                        (
+                            format!("DTSTART;VALUE=DATE:{}", date_of(day).replace('-', "")),
+                            format!("DTEND;VALUE=DATE:{}", date_of(end).replace('-', "")),
+                        )
+                    }
+                };
+                out.push_str(&format!(
+                    "BEGIN:VEVENT\r\nUID:{}@homesuite\r\nDTSTAMP:{}\r\n{from}\r\n{to}\r\nSUMMARY:{}\r\n",
+                    i.id,
+                    stamp(today, 0),
+                    esc(&i.title)
+                ));
+                for (k, v) in [("LOCATION", &i.place), ("DESCRIPTION", &i.note), ("URL", &i.link)] {
+                    if !v.is_empty() {
+                        out.push_str(&format!("{k}:{}\r\n", esc(v)));
+                    }
+                }
+                let rule = match i.every.as_str() {
+                    "hari" => "DAILY",
+                    "minggu" => "WEEKLY",
+                    "bulan" => "MONTHLY",
+                    _ => "",
+                };
+                if !rule.is_empty() {
+                    out.push_str(&format!("RRULE:FREQ={rule}\r\n"));
+                }
+                out.push_str("END:VEVENT\r\n");
+            }
+        });
+        out + "END:VCALENDAR\r\n"
+    }
+}

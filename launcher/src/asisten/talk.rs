@@ -1,0 +1,1700 @@
+//! Talking with the person. Short orders are done at once (orders.rs); anything else goes to the model with what was
+//! said before. It answers, or reaches for a tool first, and the answer grows in the chat while it is written.
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use hyper::Method;
+use regex_lite::Regex;
+use serde_json::{json, Value};
+
+use super::dates::{self, At};
+use super::engine::Phase;
+use super::lists::{Change, Item, Kind, Online, Source};
+use super::llm::{self, Bit, Call, Mind, Said};
+use super::orders::{self, Order};
+use super::read::{self, Batch, Line};
+use super::tools::{doing, OUTSIDE, PRIVATE, TOOLS};
+use super::{docs, page, text_of, Asisten, OWN};
+use crate::email::matrix::{enc, As};
+
+const RULES: &str = include_str!("bicara.txt");
+const SECRET: &str = "- Obrolan ini rahasia: tidak ada internet, dan tidak ada yang diingat dari sini. Kalau butuh internet, katakan bahwa mode rahasia sedang menyala.\n";
+const NOT_KNOWN: &str = "- Di obrolan ini kamu tidak tahu apa-apa tentang jadwal, chat, atau ingatan tentang {nama}. Kalau ia menanyakannya, sarankan bertanya di obrolan yang memakai AI di laptopnya sendiri (ketik /lokal).\n";
+
+/// a file in a message
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct File {
+    pub mxc: String,
+    pub name: String,
+    /// "gambar", "file", "suara", "video"
+    pub kind: &'static str,
+}
+
+/// something that was said in a talk
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Turn {
+    /// by the assistant
+    pub mine: bool,
+    pub text: String,
+    pub files: Vec<File>,
+}
+
+fn file_in(c: &Value) -> Option<File> {
+    let kind = match c["msgtype"].as_str()? {
+        "m.image" => "gambar",
+        "m.file" => "file",
+        "m.audio" => "suara",
+        "m.video" => "video",
+        _ => return None,
+    };
+    Some(File {
+        mxc: c["url"].as_str()?.into(),
+        name: c["filename"]
+            .as_str()
+            .or(c["body"].as_str())
+            .unwrap_or("")
+            .into(),
+        kind,
+    })
+}
+
+/// The talk so far, out of a chat's events (the newest first): the oldest first, and never the same one twice in a row,
+/// which some models do not take.
+pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> String) -> Vec<Turn> {
+    let mut edits: HashMap<&str, &Value> = HashMap::new();
+    let mut l: Vec<Turn> = vec![];
+    for e in events {
+        if e["type"] != "m.room.message" {
+            continue;
+        }
+        let c = &e["content"];
+        let of = &c["m.relates_to"];
+        if of["rel_type"] == "m.replace" {
+            if let Some(id) = of["event_id"].as_str() {
+                // the newest change comes first
+                edits.entry(id).or_insert(&c["m.new_content"]);
+            }
+            continue;
+        }
+        let c = edits
+            .get(e["event_id"].as_str().unwrap_or(""))
+            .copied()
+            .unwrap_or(c);
+        let who = e["sender"].as_str().unwrap_or("");
+        if who == bot {
+            let own = &c[OWN];
+            if own["new"] == true {
+                break;
+            }
+            let text = match &own["text"] {
+                Value::String(t) => t.clone(),
+                Value::Bool(false) => continue,
+                _ => c["body"].as_str().unwrap_or("").to_string(),
+            };
+            if !text.trim().is_empty() {
+                l.push(Turn {
+                    mine: true,
+                    text,
+                    files: vec![],
+                });
+            }
+            continue;
+        }
+        let Some(text) = text_of(c) else { continue };
+        let now = At::ms(e["origin_server_ts"].as_i64().unwrap_or(0));
+        // what was an order is done, and not part of the talk
+        if who == owner
+            && !matches!(
+                orders::read(&text, now),
+                None | Some(Order::Note(_) | Order::List(..))
+            )
+        {
+            continue;
+        }
+        let when = format!("[{} {}]", dates::short(now.day), now.clock());
+        l.push(Turn {
+            mine: false,
+            text: if who == owner {
+                format!("{when} {text}")
+            } else {
+                format!("{when} {}: {text}", name(who))
+            },
+            files: file_in(c).into_iter().collect(),
+        });
+    }
+    l.reverse();
+    let mut out: Vec<Turn> = vec![];
+    for t in l {
+        match out.last_mut() {
+            Some(o) if o.mine == t.mine => {
+                o.text.push('\n');
+                o.text.push_str(&t.text);
+                o.files.extend(t.files);
+            }
+            None if t.mine => {}
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
+/// about how many tokens a text is, rather too many than too few
+fn tokens(v: &Value) -> usize {
+    match v {
+        Value::String(s) if s.starts_with("data:") => 800,
+        Value::String(s) => s.len() * 10 / 29 + 1,
+        Value::Array(l) => l.iter().map(tokens).sum::<usize>() + 4,
+        Value::Object(o) => o.values().map(tokens).sum::<usize>() + 4,
+        _ => 1,
+    }
+}
+
+/// makes a talk short enough: old results of tools first, then what was said long ago
+fn fit(msgs: &mut Vec<Value>, most: usize) {
+    let all = |m: &[Value]| m.iter().map(tokens).sum::<usize>();
+    let last = msgs.len().saturating_sub(1);
+    for i in 0..last {
+        if all(msgs) <= most {
+            return;
+        }
+        if msgs[i]["role"] == "tool" {
+            let t = docs::cut(msgs[i]["content"].as_str().unwrap_or(""), 600);
+            msgs[i]["content"] = json!(t);
+        }
+    }
+    while all(msgs) > most && msgs.len() > 3 {
+        // the first pair after the rules; what follows must begin with the person again
+        msgs.remove(1);
+        while msgs.len() > 2 && msgs[1]["role"] != "user" {
+            msgs.remove(1);
+        }
+    }
+    // one message too long by itself (a document): its middle goes
+    if all(msgs) > most {
+        let over = (all(msgs) - most) * 3;
+        if let Some(m) = msgs.last_mut() {
+            if let Some(t) = m["content"].as_str().map(str::to_string) {
+                m["content"] = json!(docs::cut(&t, t.len().saturating_sub(over).max(2000)));
+            }
+        }
+    }
+}
+
+/// a call that a model wrote as text: hitung(rumus="2*3"), {"name": "cari_web", "arguments": {...}}
+pub fn call_in(text: &str, tools: &[Value]) -> Option<Call> {
+    let t = text.trim().trim_matches('`').trim();
+    let t = t
+        .strip_prefix("json")
+        .or(t.strip_prefix("tool_code"))
+        .or(t.strip_prefix("python"))
+        .unwrap_or(t)
+        .trim();
+    let known = |n: &str| {
+        let n = n.to_lowercase();
+        tools
+            .iter()
+            .find(|t| t["function"]["name"].as_str() == Some(n.as_str()))
+            .map(|t| (n.clone(), &t["function"]["parameters"]))
+    };
+    if t.starts_with('{') {
+        let v = llm::object_in(t)?;
+        let v = if v["function"].is_object() {
+            v["function"].clone()
+        } else {
+            v
+        };
+        let (name, _) = known(v["name"].as_str()?)?;
+        let args = match &v["arguments"] {
+            Value::String(s) => serde_json::from_str(s).ok()?,
+            Value::Null => v["parameters"].clone(),
+            a => a.clone(),
+        };
+        return Some(Call {
+            id: "teks".into(),
+            name,
+            args,
+        });
+    }
+    static FN: OnceLock<Regex> = OnceLock::new();
+    static ARG: OnceLock<Regex> = OnceLock::new();
+    let c = FN
+        .get_or_init(|| Regex::new(r"(?s)^(?:print\()?([A-Za-z_]{4,20})\s*\((.*)\)\s*;?$").unwrap())
+        .captures(t)?;
+    let (name, params) = known(&c[1])?;
+    let inside = c[2].trim();
+    let mut args = serde_json::Map::new();
+    for a in ARG
+        .get_or_init(|| {
+            Regex::new(
+                r#"(?s)([a-z_]+)\s*[=:]\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,()"']+))"#,
+            )
+            .unwrap()
+        })
+        .captures_iter(inside)
+    {
+        if params["properties"][&a[1]].is_object() {
+            let v = a
+                .get(2)
+                .or(a.get(3))
+                .or(a.get(4))
+                .map_or("", |v| v.as_str());
+            args.insert(
+                a[1].into(),
+                json!(v.trim().replace("\\n", "\n").replace("\\\"", "\"")),
+            );
+        }
+    }
+    if args.is_empty() && !inside.is_empty() {
+        // only the words: they are what it needs most
+        let first = params["required"][0].as_str()?;
+        args.insert(first.into(), json!(inside.trim_matches(['"', '\'']).trim()));
+    }
+    Some(Call {
+        id: "teks".into(),
+        name,
+        args: Value::Object(args),
+    })
+}
+
+/// does this beginning look like such a call? Then it is not shown
+fn may_be_call(text: &str) -> bool {
+    let t = text.trim_start().trim_start_matches('`');
+    if t.starts_with("{\"") || t.starts_with("{ \"") || t == "{" {
+        return true;
+    }
+    let word: String = t
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
+        .collect();
+    let rest = &t[word.len()..];
+    word.contains('_') && (rest.is_empty() || rest.starts_with('('))
+        || word.eq_ignore_ascii_case("hitung") && rest.starts_with('(')
+}
+
+/// a message that grows
+struct Draft<'a> {
+    a: &'a Asisten,
+    room: &'a str,
+    /// what it answers, in a group
+    to: Option<String>,
+    id: Option<String>,
+    shown: String,
+    next: Instant,
+    gap: f32,
+}
+
+impl Draft<'_> {
+    fn content(&self, md: &str, own: Value) -> Value {
+        let mut c = json!({"msgtype": "m.text", "body": md, "format": "org.matrix.custom.html", "formatted_body": docs::html(md), OWN: own});
+        if let Some(by) = c[OWN]["by"].as_str().map(str::to_string) {
+            let small = format!(
+                "<p><sub><span data-mx-color=\"#8696a0\">{}</span></sub></p>",
+                crate::email::text::escape(&by)
+            );
+            let f = c["formatted_body"].as_str().unwrap_or("").to_string() + &small;
+            c["formatted_body"] = json!(f);
+        }
+        c
+    }
+
+    async fn put(&mut self, c: Value) {
+        let c = match &self.id {
+            None => {
+                let mut c = c;
+                if let Some(to) = &self.to {
+                    c["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to}});
+                }
+                c
+            }
+            Some(id) => {
+                json!({"msgtype": "m.text", "body": "…", "m.new_content": c, "m.relates_to": {"rel_type": "m.replace", "event_id": id}, OWN: {"text": false}})
+            }
+        };
+        let r = self
+            .a
+            .mx
+            .send(
+                &self.a.bot(),
+                self.room,
+                "m.room.message",
+                &crate::util::random_token(12),
+                c,
+                None,
+            )
+            .await;
+        match r {
+            Ok(id) => {
+                self.id.get_or_insert(id);
+            }
+            Err(e) => println!("an answer could not be written: {e}"),
+        }
+    }
+
+    /// a part of it, or what is being done; not more often than one can read
+    async fn show(&mut self, md: &str) {
+        if md.trim().is_empty() || md == self.shown || Instant::now() < self.next {
+            return;
+        }
+        self.shown = md.into();
+        let c = self.content(md, json!({"text": false}));
+        self.put(c).await;
+        self.next = Instant::now() + Duration::from_secs_f32(self.gap);
+        // the longer it gets, the more each change costs
+        self.gap = (self.gap * 1.25).min(6.0);
+    }
+
+    async fn finish(&mut self, md: &str, own: Value) {
+        let c = self.content(md, own);
+        self.put(c).await;
+    }
+}
+
+impl Asisten {
+    /// a message of the person in a chat that the assistant is in
+    pub(super) async fn hear(self: Arc<Self>, room: String, e: Value) {
+        let c = &e["content"];
+        let at = e["origin_server_ts"].as_i64().unwrap_or(0);
+        if c["m.relates_to"]["rel_type"] == "m.replace" || crate::email::now_ms() - at > 30 * 60_000
+        {
+            return;
+        }
+        let id = e["event_id"].as_str().unwrap_or("").to_string();
+        let Some(text) = text_of(c) else { return };
+        let bot = self.bot();
+        let to = c["m.relates_to"]["m.in_reply_to"]["event_id"]
+            .as_str()
+            .map(str::to_string);
+        // what it answers to, if that is the assistant's
+        let mine = match &to {
+            Some(to) => self
+                .mx
+                .event(&bot, &room, to)
+                .await
+                .ok()
+                .filter(|e| e["sender"] == bot.as_str()),
+            None => None,
+        };
+        let group = self.mx.members(As::Ours(&bot), &room).await.len() > 2;
+        if group {
+            let named = text
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == super::BOT)
+                || c["m.mentions"]["user_ids"]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|u| *u == bot.as_str()));
+            if !named && mine.is_none() {
+                return;
+            }
+        }
+        // seen: the person need not wonder
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/receipt/m.read/{}",
+            enc(&room),
+            enc(&id)
+        );
+        let _ = self
+            .mx
+            .call(As::Ours(&bot), Method::POST, &path, Some(json!({})))
+            .await;
+        if let (Some(m), Some(word)) = (&mine, orders::word_for_note(&text)) {
+            let ids: Vec<String> = m["content"][OWN]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.as_str().map(str::to_string))
+                .collect();
+            if !ids.is_empty() {
+                let say = self.mark(&ids, word);
+                self.say(&room, &say, json!({"text": false})).await;
+                return;
+            }
+        }
+        if c["msgtype"] == "m.text" {
+            if let Some(o) = orders::read(&text, At::now()) {
+                if self.obey(&room, group, o).await {
+                    return;
+                }
+            }
+        }
+        self.talk(&room, group, &id, &text).await;
+    }
+
+    /// crosses things off that were noted
+    fn mark(&self, ids: &[String], word: &str) -> String {
+        let mut names = vec![];
+        self.with(|d| {
+            for id in ids {
+                if let Some(m) = d.memory.iter().find(|m| m.id == *id) {
+                    names.push(m.text.clone());
+                    d.memory.retain(|m| m.id != *id);
+                    continue;
+                }
+                let Some(i) = d.items.iter_mut().find(|i| i.id == *id) else {
+                    continue;
+                };
+                names.push(i.title.clone());
+                if word == "hapus" {
+                    // kept as crossed off: the same message must not bring it back
+                    i.state = "hapus".into();
+                } else {
+                    i.state = word.into();
+                }
+                i.hand = true;
+                i.changed = crate::email::now_ms();
+            }
+        });
+        self.save();
+        if names.is_empty() {
+            return "Itu sudah tidak ada di catatan.".into();
+        }
+        let what = names.join(", ").replace('*', "");
+        match word {
+            "hapus" => format!("Dihapus: {what}."),
+            "batal" => format!("Dibatalkan: {what}."),
+            _ => format!("Selesai: {what}. 👍"),
+        }
+    }
+
+    /// true: done, nothing more to say
+    async fn obey(self: &Arc<Self>, room: &str, group: bool, o: Order) -> bool {
+        let quiet = json!({"text": false});
+        match o {
+            Order::Stop => {
+                let run = self.answers.lock().unwrap().get(room).cloned();
+                match run {
+                    Some(s) => s.store(true, Ordering::SeqCst),
+                    None => {
+                        self.say(room, "Tidak ada yang sedang berjalan.", quiet)
+                            .await;
+                    }
+                }
+            }
+            Order::Setup => {
+                if self.model().is_some() {
+                    return false;
+                }
+                if !self.engine.there() {
+                    self.say(room, "Mesin AI-nya (bin\\llama) belum ada di folder HomeSuite. Jalankan Update.cmd sekali lagi.", quiet).await;
+                    return true;
+                }
+                let t = format!(
+                    "Baik. Saya unduh modelnya, lalu saya ukur kecepatannya di laptop ini. Saya beri tahu kalau sudah siap. Kemajuannya terlihat di [halaman Asisten]({}/#model).",
+                    page::HERE
+                );
+                self.say(room, &t, quiet).await;
+                let me = self.clone();
+                tokio::spawn(async move { me.find_model().await });
+            }
+            Order::Help => {
+                let t = format!(
+                    "**Tulis saja seperti ke orang.** Contoh:\n\
+                     - *ingatkan besok jam 7 bayar listrik*, *ingatkan tiap Senin jam 8 rapat*, *ingatkan 20 menit lagi angkat jemuran*\n\
+                     - *jadwal minggu ini*, *besok ada apa*, *tugas*, *wishlist*, *lomba*\n\
+                     - *ingat ya, aku tidak suka kopi asam*\n\
+                     - *Pak Andi bilang apa soal harga?*, *rangkum chat Ko Max minggu ini*\n\
+                     - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto dan dokumen lalu tanya isinya\n\n\
+                     Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
+                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /baru (mulai obrolan baru), stop.\n\n\
+                     Semua catatan, ingatan, dan pengaturan ada di [halaman Asisten]({}/).",
+                    page::HERE
+                );
+                self.say(room, &t, quiet).await;
+            }
+            Order::New => {
+                self.say(
+                    room,
+                    "Obrolan baru. Yang sebelumnya tidak saya lihat lagi.",
+                    json!({"text": false, "new": true}),
+                )
+                .await;
+            }
+            Order::Secret(want) => {
+                let on = self.with(|d| {
+                    let c = d.settings.chats.entry(room.into()).or_default();
+                    c.secret = want.unwrap_or(!c.secret);
+                    c.secret
+                });
+                self.save();
+                let t = if on {
+                    "🔒 **Mode rahasia menyala** di obrolan ini: hanya memakai AI di laptop ini, tidak ke internet, dan tidak ada yang diingat dari sini. Matikan dengan /rahasia."
+                } else {
+                    "Mode rahasia mati. Obrolan rahasia tadi tidak saya lihat lagi."
+                };
+                self.say(room, t, json!({"text": false, "new": true})).await;
+            }
+            Order::Local => {
+                self.with(|d| {
+                    if let Some(c) = d.settings.chats.get_mut(room) {
+                        c.mind.clear();
+                    }
+                });
+                self.save();
+                let m = self.model().map(|m| self.engine.name_of(&m));
+                let t = match m {
+                    Some(m) => format!("Obrolan ini dijawab di laptop ini: **{m}**."),
+                    None => format!("Obrolan ini dijawab di laptop ini, tapi modelnya belum siap. Lihat [halaman Asisten]({}/#model).", page::HERE),
+                };
+                self.say(room, &t, quiet).await;
+            }
+            Order::Online(name) => {
+                let (all, secret) = self.with(|d| (d.settings.online.clone(), d.chat(room).secret));
+                let t = if secret {
+                    "Mode rahasia sedang menyala di obrolan ini, jadi AI online tidak dipakai. Matikan dulu dengan /rahasia.".to_string()
+                } else if all.is_empty() {
+                    format!("Belum ada AI online. Tambahkan dulu di [halaman Asisten]({}/#model) (Google AI Studio, OpenRouter, dan lainnya, dengan kunci Anda sendiri).", page::HERE)
+                } else {
+                    let hit: Vec<&Online> = all
+                        .iter()
+                        .filter(|o| {
+                            let n = format!("{} {}", o.name, o.model).to_lowercase();
+                            name.split_whitespace().all(|w| n.contains(w))
+                        })
+                        .collect();
+                    match hit[..] {
+                        [o] => {
+                            self.with(|d| {
+                                d.settings.chats.entry(room.into()).or_default().mind = o.id.clone()
+                            });
+                            self.save();
+                            let t = format!(
+                                "☁️ Mulai sekarang obrolan ini dijawab **{}** ({}) lewat internet. {}. Kembali dengan /lokal.",
+                                o.name,
+                                o.model,
+                                if o.knows {
+                                    "Ia boleh melihat catatan dan ingatan Anda, sesuai pengaturan"
+                                } else {
+                                    "Ia hanya melihat obrolan ini mulai dari sini, bukan catatan, chat lain, atau ingatan tentang Anda"
+                                }
+                            );
+                            self.say(room, &t, json!({"text": false, "new": true}))
+                                .await;
+                            return true;
+                        }
+                        [] => format!(
+                            "Tidak ada AI online bernama itu. Yang ada: {}.",
+                            all.iter()
+                                .map(|o| o.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        _ => format!(
+                            "Yang mana? {}",
+                            hit.iter()
+                                .map(|o| format!("*/online {}*", o.name.to_lowercase()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    }
+                };
+                self.say(room, &t, quiet).await;
+            }
+            Order::Remember(what) => {
+                let secret = self.with(|d| d.chat(room).secret);
+                if secret {
+                    self.say(room, "Mode rahasia sedang menyala, jadi ini tidak saya ingat. Matikan dulu dengan /rahasia.", quiet).await;
+                    return true;
+                }
+                let id = self.remember(&what, "kamu");
+                let t = match &id {
+                    Some(_) => format!("Saya ingat: {}", what.replace('*', "")),
+                    None => "Itu sudah saya ingat sejak dulu.".into(),
+                };
+                let ids: Vec<String> = id.into_iter().collect();
+                self.say(room, &t, json!({"text": false, "items": ids}))
+                    .await;
+            }
+            Order::Remind(i) => {
+                let now = crate::email::now_ms();
+                let i = self.with(|d| {
+                    let i = Item {
+                        id: d.new_id(),
+                        made: now,
+                        changed: now,
+                        ..*i
+                    };
+                    d.items.push(i.clone());
+                    i
+                });
+                self.save();
+                let t = format!(
+                    "⏰ Saya ingatkan: **{}**",
+                    i.human(At::now().day).replace('*', "")
+                );
+                self.say(room, &t, json!({"text": false, "items": [i.id]}))
+                    .await;
+            }
+            Order::List(kind, days, head) => {
+                if group {
+                    return false;
+                }
+                let t = self.listed(kind, days, &head);
+                self.say(room, &t, quiet).await;
+            }
+            Order::Note(text) => return self.note_down(room, &text).await,
+        }
+        true
+    }
+
+    fn listed(&self, kind: Option<Kind>, days: Option<(i64, i64)>, head: &str) -> String {
+        let today = At::now().day;
+        self.with(|d| {
+            let of = |k: Kind| -> Vec<String> {
+                let mut l: Vec<&Item> = d
+                    .items
+                    .iter()
+                    .filter(|i| i.open() && i.kind == k)
+                    .filter(|i| match (days, i.day()) {
+                        (Some((a, b)), Some(x)) => {
+                            let end = dates::day_of(&i.until_date).unwrap_or(x);
+                            x <= b && end >= a
+                        }
+                        (Some(_), None) => false,
+                        // what is over is not news
+                        (None, Some(x)) => {
+                            k != Kind::Plan || dates::day_of(&i.until_date).unwrap_or(x) >= today
+                        }
+                        (None, None) => true,
+                    })
+                    .collect();
+                l.sort_by_key(|i| (i.day().unwrap_or(i64::MAX), i.time.clone()));
+                l.iter()
+                    .take(30)
+                    .map(|i| format!("- {}", i.human(today).replace('*', "")))
+                    .collect()
+            };
+            let mut out = String::new();
+            match kind {
+                Some(k) => {
+                    let l = of(k);
+                    if l.is_empty() {
+                        return format!("**{head}**: belum ada.");
+                    }
+                    out = l.join("\n");
+                }
+                None => {
+                    for (k, name) in [
+                        (Kind::Plan, "Jadwal"),
+                        (Kind::Task, "Tugas"),
+                        (Kind::Chance, "Peluang"),
+                        (Kind::Place, "Tempat"),
+                    ] {
+                        let l = of(k);
+                        if !l.is_empty() {
+                            out.push_str(&format!("**{name}**\n{}\n\n", l.join("\n")));
+                        }
+                    }
+                    if out.is_empty() {
+                        return format!("**{head}**: kosong.");
+                    }
+                }
+            }
+            format!("**{head}**\n\n{}", out.trim_end())
+        })
+    }
+
+    /// "catat ...": read like a message in a chat, by the same rules and checks. False: nothing was in it, or no model
+    async fn note_down(self: &Arc<Self>, room: &str, text: &str) -> bool {
+        let Some(model) = self.model() else {
+            return false;
+        };
+        let now = crate::email::now_ms();
+        let b = Batch {
+            owner: self.person(),
+            chat: "perintah".into(),
+            order: true,
+            now,
+            new: vec![Line {
+                at: now,
+                who: "Saya".into(),
+                text: text.into(),
+                event: String::new(),
+            }],
+            ..Batch::default()
+        };
+        let _typing = self.typing(room);
+        let (e, words) = (self.engine.clone(), read::ask(&b));
+        let r = tokio::task::spawn_blocking(move || {
+            let _talk = e.talking();
+            let mind = e.ready(&model)?;
+            llm::fill(
+                &mind,
+                words,
+                "catatan",
+                read::FORM,
+                900,
+                &AtomicBool::new(false),
+            )
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        let Ok((v, _)) = r else { return false };
+        let (found, _) = read::answer(&b, &v);
+        let ask = text.to_lowercase();
+        let exact = ["ingatkan", "ingetin", "ingatin"]
+            .iter()
+            .any(|w| ask.contains(w));
+        let today = At::now().day;
+        let mut lines = vec![];
+        let mut ids = vec![];
+        self.with(|d| {
+            for mut f in found {
+                f.item.hand = true;
+                f.item.exact = exact && !f.item.time.is_empty();
+                let src = Source {
+                    room: room.into(),
+                    chat: "obrolan dengan asisten".into(),
+                    who: "Saya".into(),
+                    text: text.chars().take(300).collect(),
+                    at: now,
+                    ..Source::default()
+                };
+                let id = match d.put(f, src, "", now) {
+                    Some(Change::Added(id) | Change::Changed(id) | Change::Cancelled(id)) => id,
+                    None => continue,
+                };
+                if let Some(i) = d.items.iter().find(|i| i.id == id) {
+                    let kind = match i.kind {
+                        Kind::Plan => "Jadwal",
+                        Kind::Place => "Tempat",
+                        Kind::Chance => "Peluang",
+                        Kind::Task => "Tugas",
+                    };
+                    lines.push(format!("{kind}: **{}**", i.human(today).replace('*', "")));
+                    ids.push(id);
+                }
+            }
+        });
+        if lines.is_empty() {
+            return false;
+        }
+        self.save();
+        self.say(
+            room,
+            &format!("Dicatat · {}", lines.join("\n\n")),
+            json!({"text": false, "items": ids}),
+        )
+        .await;
+        true
+    }
+
+    /// "Asisten sedang mengetik", until this is dropped
+    fn typing(self: &Arc<Self>, room: &str) -> Typing {
+        let on = Arc::new(AtomicBool::new(true));
+        let (me, room, go) = (self.clone(), room.to_string(), on.clone());
+        tokio::spawn(async move {
+            let path = format!(
+                "/_matrix/client/v3/rooms/{}/typing/{}",
+                enc(&room),
+                enc(&me.bot())
+            );
+            let mut n = 0;
+            while go.load(Ordering::Relaxed) {
+                if n % 80 == 0 {
+                    let b = json!({"typing": true, "timeout": 30000});
+                    let _ = me
+                        .mx
+                        .call(As::Ours(&me.bot()), Method::PUT, &path, Some(b))
+                        .await;
+                }
+                n += 1;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            let _ = me
+                .mx
+                .call(
+                    As::Ours(&me.bot()),
+                    Method::PUT,
+                    &path,
+                    Some(json!({"typing": false})),
+                )
+                .await;
+        });
+        Typing(on)
+    }
+
+    async fn talk(self: &Arc<Self>, room: &str, group: bool, event: &str, text: &str) {
+        // one after the other in a chat; the newest message is part of what is looked at anyway
+        let turn = self
+            .turns
+            .lock()
+            .unwrap()
+            .entry(room.to_string())
+            .or_default()
+            .clone();
+        let _turn = turn.lock().await;
+        let stop = Arc::new(AtomicBool::new(false));
+        self.answers
+            .lock()
+            .unwrap()
+            .insert(room.into(), stop.clone());
+        let typing = self.typing(room);
+        let mut draft = Draft {
+            a: self,
+            room,
+            to: group.then(|| event.to_string()),
+            id: None,
+            shown: String::new(),
+            next: Instant::now(),
+            gap: 1.2,
+        };
+        let r = self.think(room, group, &stop, &mut draft).await;
+        self.answers.lock().unwrap().remove(room);
+        match r {
+            Ok((text, by)) => {
+                draft.finish(&text, json!({"text": text, "by": by})).await;
+            }
+            Err(e) if stop.load(Ordering::SeqCst) => {
+                let had = draft.shown.trim_end_matches(" …").to_string();
+                let t = if had.is_empty() {
+                    "Dihentikan.".to_string()
+                } else {
+                    format!("{had}\n\n*(dihentikan)*")
+                };
+                println!("stopped: {e}");
+                draft.finish(&t, json!({"text": had})).await;
+            }
+            Err(e) => {
+                println!("no answer: {e}");
+                let mut c = e.chars();
+                let e = c.next().map_or(String::new(), |f| {
+                    f.to_uppercase().collect::<String>() + c.as_str()
+                });
+                draft
+                    .finish(
+                        &format!("Belum bisa saya jawab. {e}"),
+                        json!({"text": false}),
+                    )
+                    .await;
+            }
+        }
+        drop(typing);
+        let secret = self.with(|d| d.chat(room).secret);
+        if !secret && !group {
+            self.learn(room, text).await;
+        }
+    }
+
+    /// which model answers here
+    async fn mind_for(self: &Arc<Self>, room: &str) -> Result<(Mind, Option<Online>), String> {
+        let online = self.with(|d| {
+            let c = d.chat(room);
+            if c.secret {
+                return None;
+            }
+            d.settings
+                .online
+                .iter()
+                .find(|o| o.id == c.mind && !c.mind.is_empty())
+                .cloned()
+        });
+        if let Some(o) = online {
+            let key = if o.key.is_empty() {
+                String::new()
+            } else {
+                crate::email::state::unlock(&o.key).ok_or(
+                    "kunci AI online-nya dibuat di PC lain; isi lagi di halaman pengaturan",
+                )?
+            };
+            return Ok((
+                Mind {
+                    url: o.url.clone(),
+                    key,
+                    model: o.model.clone(),
+                    local: false,
+                },
+                Some(o),
+            ));
+        }
+        let Some(model) = self.model() else {
+            let doing = self.choosing.lock().unwrap().clone();
+            let st = self.engine.state();
+            return Err(match doing {
+                Some(d) if st.phase == Phase::Fetching && st.size > 0 => {
+                    format!("{d} ({} dari {} MB)", st.got >> 20, st.size >> 20)
+                }
+                Some(d) => d,
+                None => format!(
+                    "{}. Pengingat, daftar, dan ingatan tetap jalan tanpa itu (tulis *bantuan*).",
+                    if self.engine.there() {
+                        "model AI-nya belum ada. Balas *siapkan* untuk mengunduhnya sekali saja (kira-kira 3 GB)".to_string()
+                    } else {
+                        format!("mesin AI-nya (bin\\llama) belum ada di folder HomeSuite. Jalankan Update.cmd, atau pakai AI online di [halaman Asisten]({}/#model)", page::HERE)
+                    }
+                ),
+            });
+        };
+        let e = self.engine.clone();
+        let m = tokio::task::spawn_blocking(move || e.ready(&model))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))?;
+        Ok((m, None))
+    }
+
+    /// what the model is told before the talk. The same all day long, so that it is read once: the time stands in front
+    /// of each message instead
+    fn rules(&self, knows: bool, secret: bool) -> String {
+        let me = self.person();
+        let today = At::now().day;
+        let (memory, near) = self.with(|d| {
+            let memory: String = d
+                .memory
+                .iter()
+                .rev()
+                .take(80)
+                .map(|m| format!("- [{}] {}\n", m.id, m.text))
+                .collect();
+            let near: String = d
+                .between(today, today + 14)
+                .iter()
+                .take(25)
+                .map(|i| format!("- [{}] {}\n", i.id, i.line()))
+                .collect();
+            (memory, near)
+        });
+        let or = |s: String| {
+            if s.is_empty() {
+                "(belum ada)\n".into()
+            } else {
+                s
+            }
+        };
+        let special = if !knows {
+            NOT_KNOWN
+        } else if secret {
+            SECRET
+        } else {
+            ""
+        };
+        let rules = RULES
+            .replace("{rahasia}\n", special)
+            .replace("{kalender}\n", &dates::calendar(today));
+        let rules = if knows {
+            rules
+                .replace("{ingatan}\n", &or(memory))
+                .replace("{dekat}\n", &or(near))
+        } else {
+            let i = rules.find("YANG KAMU INGAT").unwrap_or(rules.len());
+            rules[..i].to_string()
+        };
+        rules.replace("{nama}", &me)
+    }
+
+    async fn think(
+        self: &Arc<Self>,
+        room: &str,
+        group: bool,
+        stop: &Arc<AtomicBool>,
+        draft: &mut Draft<'_>,
+    ) -> Result<(String, String), String> {
+        let _talk = self.engine.talking();
+        let (mind, online) = self.mind_for(room).await?;
+        let secret = self.with(|d| d.chat(room).secret);
+        let knows = !group && online.as_ref().map_or(true, |o| o.knows);
+        let tools: Vec<Value> = serde_json::from_str::<Vec<Value>>(TOOLS)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .filter(|t| {
+                let n = t["function"]["name"].as_str().unwrap_or("");
+                (knows || !PRIVATE.contains(&n))
+                    && !(secret && (OUTSIDE.contains(&n) || ["ingat", "lupakan"].contains(&n)))
+            })
+            .collect();
+        let ctx = if mind.local {
+            self.engine.state().ctx.max(4096)
+        } else {
+            60_000
+        };
+        let room_for = ctx - ctx / 8 - tokens(&json!(tools));
+        let mut msgs = vec![json!({"role": "system", "content": self.rules(knows, secret)})];
+        msgs.extend(self.said(room, room_for, mind.local).await?);
+        if msgs.len() < 2 {
+            return Err("pesannya kosong".into());
+        }
+        let mut pages: Vec<(String, String)> = vec![];
+        let mut hits: Vec<(String, String)> = vec![];
+        let mut last = Said::default();
+        for round in 0..9 {
+            fit(&mut msgs, room_for);
+            let mut body = json!({"messages": msgs});
+            if mind.local {
+                body["chat_template_kwargs"] = json!({"enable_thinking": false});
+                body["temperature"] = json!(0.4);
+                body["top_p"] = json!(0.9);
+                body["max_tokens"] = json!(ctx / 5);
+            }
+            // at the end it has to say something
+            if round < 8 && !tools.is_empty() {
+                body["tools"] = json!(tools);
+            }
+            let mut said = self.stream(&mind, body, stop, draft).await?;
+            if said.calls.is_empty() {
+                if let Some(c) = call_in(&said.text, &tools) {
+                    said.text.clear();
+                    said.calls.push(c);
+                }
+            }
+            if said.calls.is_empty() {
+                last = said;
+                break;
+            }
+            let calls: Vec<Value> = said
+                .calls
+                .iter()
+                .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
+                .collect();
+            msgs.push(json!({"role": "assistant", "content": said.text, "tool_calls": calls}));
+            for c in &said.calls {
+                let what = doing(&c.name, &c.args);
+                if !what.is_empty() {
+                    draft.next = Instant::now();
+                    draft.show(&format!("*{}*", what.replace('*', ""))).await;
+                }
+                // a model may name one that is not offered here
+                let may = tools
+                    .iter()
+                    .any(|t| t["function"]["name"] == c.name.as_str());
+                let got = if may {
+                    self.tool(room, &c.name, &c.args).await
+                } else {
+                    "Gagal: alat ini tidak bisa dipakai di obrolan ini".into()
+                };
+                if stop.load(Ordering::SeqCst) {
+                    return Err("stopped".into());
+                }
+                sources(&c.name, &got, &mut pages, &mut hits);
+                msgs.push(
+                    json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
+                );
+            }
+            last = said;
+        }
+        let mut text = last.text.trim().to_string();
+        if text.is_empty() {
+            text = "Sudah.".into();
+        }
+        if last.cut {
+            text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
+        }
+        let from = if pages.is_empty() { hits } else { pages };
+        let from: Vec<String> = from
+            .iter()
+            .filter(|(_, u)| !text.contains(u.as_str()))
+            .take(4)
+            .map(|(t, u)| format!("[{}]({u})", t.replace(['[', ']', '*'], "")))
+            .collect();
+        if !from.is_empty() {
+            text.push_str(&format!("\n\nSumber: {}", from.join(" · ")));
+        }
+        let by = match &online {
+            Some(o) => format!("☁ {} · {} · lewat internet", o.name, o.model),
+            None => format!(
+                "di laptop · {} · {:.0} token/detik{}",
+                self.engine.name_of(&mind.model),
+                last.speed,
+                if secret { " · 🔒 rahasia" } else { "" }
+            ),
+        };
+        Ok((text, by))
+    }
+
+    /// asks the model; what it writes is shown meanwhile
+    async fn stream(
+        self: &Arc<Self>,
+        mind: &Mind,
+        body: Value,
+        stop: &Arc<AtomicBool>,
+        draft: &mut Draft<'_>,
+    ) -> Result<Said, String> {
+        let text = Arc::new(Mutex::new(String::new()));
+        let (m, s, t) = (mind.clone(), stop.clone(), text.clone());
+        let mut run = tokio::task::spawn_blocking(move || {
+            llm::ask(&m, body, &s, &mut |b| {
+                if let Bit::Text(p) = b {
+                    t.lock().unwrap().push_str(p);
+                }
+            })
+        });
+        let begun = Instant::now();
+        loop {
+            tokio::select! {
+                r = &mut run => return r.unwrap_or_else(|e| Err(e.to_string())),
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    let now = text.lock().unwrap().trim().to_string();
+                    // a short answer comes in one piece
+                    if begun.elapsed() > Duration::from_millis(900) && now.chars().count() > 12 && !may_be_call(&now) {
+                        draft.show(&format!("{now} …")).await;
+                    } else if now.is_empty() && begun.elapsed() > Duration::from_secs(12) && draft.id.is_none() {
+                        draft.show("*Berpikir…*").await;
+                    }
+                }
+            }
+        }
+    }
+
+    /// the talk so far, as the model takes it
+    async fn said(
+        self: &Arc<Self>,
+        room: &str,
+        most: usize,
+        local: bool,
+    ) -> Result<Vec<Value>, String> {
+        let bot = self.bot();
+        let owner = self.owner();
+        let mut events: Vec<Value> = vec![];
+        let mut at = String::new();
+        // enough for the longest talk that fits; answers that grew are many events
+        for _ in 0..3 {
+            let mut p = format!(
+                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=100",
+                enc(room)
+            );
+            if !at.is_empty() {
+                p.push_str(&format!("&from={}", enc(&at)));
+            }
+            let v = self
+                .mx
+                .call(As::Ours(&bot), Method::GET, &p, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            let l = v["chunk"].as_array().cloned().unwrap_or_default();
+            let n: usize = turns(&events, &bot, &owner, &|u| u.into())
+                .iter()
+                .map(|t| t.text.len())
+                .sum();
+            let done = l.is_empty() || n / 3 > most;
+            events.extend(l);
+            match v["end"].as_str() {
+                Some(e) if !done => at = e.into(),
+                _ => break,
+            }
+        }
+        let names: HashMap<String, String> = self
+            .rooms
+            .lock()
+            .unwrap()
+            .get(room)
+            .map(|r| r.people.clone().into_iter().collect())
+            .unwrap_or_default();
+        let l = turns(&events, &bot, &owner, &|u| {
+            names
+                .get(u)
+                .filter(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_else(|| {
+                    u.trim_start_matches('@')
+                        .split(':')
+                        .next()
+                        .unwrap_or("")
+                        .into()
+                })
+        });
+        let n = l.len();
+        let mut out = vec![];
+        let mut pictures = 0;
+        for (i, t) in l.into_iter().enumerate().rev() {
+            if t.mine {
+                out.push(json!({"role": "assistant", "content": t.text}));
+                continue;
+            }
+            let mut text = t.text;
+            let mut parts = vec![];
+            // files of long ago are no longer looked at
+            for f in t.files.iter().rev().filter(|_| n - i <= 6) {
+                match f.kind {
+                    "gambar" if pictures < 2 => match self.picture(f).await {
+                        Ok(p) => {
+                            parts.push(json!({"type": "image_url", "image_url": {"url": p}}));
+                            pictures += 1;
+                        }
+                        Err(e) => text.push_str(&format!("\n[gambarnya tidak bisa dibuka: {e}]")),
+                    },
+                    "file" => {
+                        let most = if local { most * 3 / 2 } else { 60_000 };
+                        match self.document(f, most.min(60_000)).await {
+                            Ok(d) => text
+                                .push_str(&format!("\n<file nama=\"{}\">\n{d}\n</file>", f.name)),
+                            Err(e) => text.push_str(&format!(
+                                "\n[isi file {} tidak bisa dibaca: {e}]",
+                                f.name
+                            )),
+                        }
+                    }
+                    "suara" => text.push_str("\n[isi pesan suaranya belum bisa didengar]"),
+                    "video" => text.push_str("\n[isi videonya belum bisa dilihat]"),
+                    _ => {}
+                }
+            }
+            out.push(if parts.is_empty() {
+                json!({"role": "user", "content": text})
+            } else {
+                parts.insert(0, json!({"type": "text", "text": text}));
+                json!({"role": "user", "content": parts})
+            });
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    /// a picture small enough for a model, as an address that holds it
+    async fn picture(&self, f: &File) -> Result<String, String> {
+        if let Some(p) = self.opened.lock().unwrap().get(&f.mxc) {
+            return Ok(p.clone());
+        }
+        let b = self.mx.file(&self.bot(), &f.mxc).await?;
+        let (ffmpeg, dir) = (
+            self.ffmpeg.clone(),
+            self.file
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default(),
+        );
+        let small =
+            tokio::task::spawn_blocking(move || {
+                // from a file: some kinds are read back and forth
+                let tmp = dir.join(format!("gambar-{}.tmp", crate::util::random_token(6)));
+                std::fs::write(&tmp, &b).map_err(|e| e.to_string())?;
+                let out = crate::util::hidden_command(&ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(&tmp)
+                .args([
+                    "-frames:v", "1", "-vf",
+                    "scale=w='min(1120,iw)':h='min(1120,ih)':force_original_aspect_ratio=decrease",
+                    "-q:v", "4", "-f", "mjpeg", "pipe:1",
+                ])
+                .stdin(std::process::Stdio::null())
+                .output();
+                let _ = std::fs::remove_file(&tmp);
+                let out = out.map_err(|e| format!("ffmpeg: {e}"))?;
+                if out.stdout.is_empty() {
+                    return Err("bukan gambar yang dikenal".to_string());
+                }
+                Ok(out.stdout)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))?;
+        let p = format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(small)
+        );
+        self.keep_opened(&f.mxc, &p);
+        Ok(p)
+    }
+
+    /// the words in a document
+    async fn document(&self, f: &File, most: usize) -> Result<String, String> {
+        if let Some(p) = self.opened.lock().unwrap().get(&f.mxc) {
+            return Ok(docs::cut(p, most));
+        }
+        let b = self.mx.file(&self.bot(), &f.mxc).await?;
+        let name = f.name.clone();
+        let t = tokio::task::spawn_blocking(move || docs::read(&name, &b, 60_000))
+            .await
+            .unwrap_or_else(|_| Err("filenya rusak".into()))?;
+        self.keep_opened(&f.mxc, &t);
+        Ok(docs::cut(&t, most))
+    }
+
+    fn keep_opened(&self, mxc: &str, what: &str) {
+        let mut o = self.opened.lock().unwrap();
+        if o.len() >= 12 {
+            o.clear();
+        }
+        o.insert(mxc.into(), what.into());
+    }
+
+    /// did the person say something about themself that is worth keeping? Looked at after the answer, on this PC
+    async fn learn(self: &Arc<Self>, room: &str, text: &str) {
+        if !about_oneself(text) {
+            return;
+        }
+        let Some(model) = self.model() else { return };
+        let known: String = self.with(|d| {
+            d.memory
+                .iter()
+                .rev()
+                .take(60)
+                .map(|m| format!("- {}\n", m.text))
+                .collect()
+        });
+        let rules = LEARN.replace("{nama}", &self.person()).replace(
+            "{ingatan}",
+            if known.is_empty() {
+                "(belum ada)\n"
+            } else {
+                &known
+            },
+        );
+        let msgs = json!([{"role": "system", "content": rules}, {"role": "user", "content": text}]);
+        let e = self.engine.clone();
+        e.reading.store(false, Ordering::SeqCst);
+        let r = tokio::task::spawn_blocking(move || {
+            let mind = e.ready(&model)?;
+            llm::fill(&mind, msgs, "ingatan", LEARN_FORM, 200, &e.reading)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+        let Ok((v, _)) = r else { return };
+        let mut said = vec![];
+        let mut ids = vec![];
+        for f in v["ingat"].as_array().into_iter().flatten().take(3) {
+            let f = f.as_str().unwrap_or("").trim();
+            if really_said(f, text) {
+                if let Some(id) = self.remember(f, "obrolan") {
+                    said.push(f.replace('*', ""));
+                    ids.push(id);
+                }
+            }
+        }
+        if !said.is_empty() {
+            self.put(
+                room,
+                "m.notice",
+                &format!("Saya ingat: {}", said.join(" ")),
+                json!({"text": false, "items": ids}),
+            )
+            .await;
+        }
+    }
+}
+
+const LEARN: &str = include_str!("ingat.txt");
+const LEARN_FORM: &str = r#"{"type":"object","additionalProperties":false,"required":["ingat"],"properties":{"ingat":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":160}}}}"#;
+
+/// a statement about the one who writes, and not a question or an order
+fn about_oneself(text: &str) -> bool {
+    let t = text.to_lowercase();
+    if t.trim_end().ends_with('?') || t.chars().count() < 14 || t.chars().count() > 1500 {
+        return false;
+    }
+    let w: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |l: &[&str]| w.iter().any(|x| l.contains(x));
+    let me = has(&[
+        "aku",
+        "saya",
+        "gue",
+        "gua",
+        "gw",
+        "ku",
+        "aq",
+        "istriku",
+        "suamiku",
+        "pacarku",
+        "pasanganku",
+        "anakku",
+        "mamaku",
+        "papaku",
+        "ibuku",
+        "ayahku",
+        "adikku",
+        "kakakku",
+        "rumahku",
+        "kantorku",
+        "istri",
+        "suami",
+        "pacar",
+        "pasangan",
+        "kami",
+        "i",
+        "my",
+    ]);
+    me && has(&[
+        "suka",
+        "tidak",
+        "ga",
+        "gak",
+        "nggak",
+        "benci",
+        "alergi",
+        "favorit",
+        "biasanya",
+        "selalu",
+        "tiap",
+        "setiap",
+        "kerja",
+        "bekerja",
+        "kantor",
+        "kuliah",
+        "dosen",
+        "tinggal",
+        "rumah",
+        "alamat",
+        "ulang",
+        "lahir",
+        "namanya",
+        "bernama",
+        "nama",
+        "punya",
+        "pakai",
+        "pake",
+        "lebih",
+        "vegetarian",
+        "umur",
+        "hobi",
+        "istri",
+        "suami",
+        "pacar",
+        "pasangan",
+        "anak",
+        "adalah",
+        "sekarang",
+        "sejak",
+        "mobil",
+        "motor",
+        "laptop",
+        "like",
+        "love",
+        "hate",
+        "work",
+        "live",
+    ])
+}
+
+/// most of what is to be remembered stands in the message itself
+fn really_said(fact: &str, text: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() > 3)
+            .map(|w| w.trim_end_matches("nya").trim_end_matches("ku").to_string())
+            .collect()
+    };
+    let all = words(text);
+    let f = words(fact);
+    if f.is_empty() {
+        return false;
+    }
+    let hits = f
+        .iter()
+        .filter(|w| {
+            all.iter()
+                .any(|x| x == *w || x.contains(w.as_str()) || w.contains(x.as_str()))
+        })
+        .count();
+    hits * 5 >= f.len() * 2
+}
+
+struct Typing(Arc<AtomicBool>);
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+/// which pages an answer rests on
+fn sources(
+    name: &str,
+    got: &str,
+    pages: &mut Vec<(String, String)>,
+    hits: &mut Vec<(String, String)>,
+) {
+    if name == "buka_halaman" && !got.starts_with("Gagal") {
+        let line = |k: &str| {
+            got.lines()
+                .take(3)
+                .find_map(|l| l.strip_prefix(k))
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let (title, url) = (line("Judul:"), line("Alamat:"));
+        if !url.is_empty() && !pages.iter().any(|p| p.1 == url) {
+            let host = url
+                .split("://")
+                .nth(1)
+                .and_then(|r| r.split('/').next())
+                .unwrap_or("")
+                .trim_start_matches("www.")
+                .to_string();
+            pages.push((
+                if title.is_empty() {
+                    host
+                } else {
+                    title.chars().take(60).collect()
+                },
+                url,
+            ));
+        }
+    } else if name == "cari_web" {
+        let mut title = String::new();
+        for l in got.lines() {
+            let t = l.trim();
+            if let Some((n, x)) = t.split_once(". ") {
+                if !l.starts_with(' ') && n.parse::<u32>().is_ok() {
+                    title = x.chars().take(60).collect();
+                    continue;
+                }
+            }
+            if t.starts_with("http") && !title.is_empty() && hits.len() < 3 {
+                hits.push((std::mem::take(&mut title), t.to_string()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn say(id: &str, who: &str, body: &str) -> Value {
+        json!({"type": "m.room.message", "event_id": id, "sender": who, "origin_server_ts": 1798182600000i64, "content": {"msgtype": "m.text", "body": body}})
+    }
+
+    #[test]
+    fn a_talk_out_of_events() {
+        let (bot, me) = ("@asisten:x", "@dedy:x");
+        let mut grown = say("$g", bot, "Be …");
+        grown["content"][OWN] = json!({"text": false});
+        let edit = json!({"type": "m.room.message", "event_id": "$h", "sender": bot, "origin_server_ts": 1, "content": {"body": "…", OWN: {"text": false},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$g"}, "m.new_content": {"msgtype": "m.text", "body": "Besok kosong.\n\nSumber", OWN: {"text": "Besok kosong.", "by": "di laptop"}}}});
+        let mut note = say("$n", bot, "Dicatat: Rapat");
+        note["content"][OWN] = json!({"text": false, "items": ["ab"]});
+        let mut fresh = say("$f", bot, "Obrolan baru.");
+        fresh["content"][OWN] = json!({"text": false, "new": true});
+        // the newest first
+        let l = [
+            say("$6", me, "dan lusa?"),
+            edit,
+            grown,
+            note,
+            say("$3", me, "maksudku yang di rumah"),
+            say("$2", me, "gimana besok"),
+            say("$1", me, "ingatkan jam 9 malam tidur"),
+            say("$0", bot, "tanpa pertanyaan"),
+            fresh,
+            say("$a", me, "yang lama"),
+        ];
+        let t = turns(&l, bot, me, &|u| u.into());
+        let short: Vec<(bool, String)> = t
+            .iter()
+            .map(|t| (t.mine, t.text.split("] ").collect::<Vec<_>>().join("|")))
+            .collect();
+        assert_eq!(t.len(), 3, "{short:?}");
+        assert!(
+            !t[0].mine
+                && t[0].text.contains("gimana besok\n[")
+                && t[0].text.ends_with("] maksudku yang di rumah")
+        );
+        assert_eq!((t[1].mine, t[1].text.as_str()), (true, "Besok kosong."));
+        assert!(t[2].text.ends_with("] dan lusa?"));
+    }
+
+    #[test]
+    fn calls_written_as_text() {
+        let tools: Vec<Value> = serde_json::from_str(TOOLS).unwrap();
+        let c = |s: &str| call_in(s, &tools).map(|c| (c.name, c.args));
+        assert_eq!(
+            c("hitung(rumus=\"17.5% * 48250000\")"),
+            Some(("hitung".into(), json!({"rumus": "17.5% * 48250000"})))
+        );
+        assert_eq!(
+            c("hitung( (487500 - 200000) / 2 )"),
+            Some(("hitung".into(), json!({"rumus": "(487500 - 200000) / 2"})))
+        );
+        assert_eq!(
+            c("Cari_web(\"harga emas\")"),
+            Some(("cari_web".into(), json!({"kata": "harga emas"})))
+        );
+        assert_eq!(
+            c("```json\n{\"name\": \"cari_web\", \"arguments\": {\"kata\": \"x\"}}\n```"),
+            Some(("cari_web".into(), json!({"kata": "x"})))
+        );
+        assert_eq!(c("Saya cari dulu (sebentar)"), None);
+        assert_eq!(c("rm_semua(\"x\")"), None);
+        assert!(
+            may_be_call("cari_we")
+                && may_be_call("Cari_web(\"a")
+                && !may_be_call("Cari di sini")
+                && !may_be_call("Hitung-hitungannya")
+        );
+    }
+
+    #[test]
+    fn long_talks_are_made_to_fit() {
+        let mut m = vec![json!({"role": "system", "content": "r"})];
+        for i in 0..10 {
+            m.push(json!({"role": "user", "content": format!("{i} {}", "a".repeat(2900))}));
+            m.push(json!({"role": "assistant", "content": "b".repeat(290)}));
+        }
+        m.push(json!({"role": "user", "content": "yang terakhir"}));
+        fit(&mut m, 3500);
+        assert_eq!(m[0]["role"], "system");
+        assert_eq!(m[1]["role"], "user");
+        assert_eq!(m.last().unwrap()["content"], "yang terakhir");
+        assert!(
+            m.iter().map(tokens).sum::<usize>() <= 3500 && m.len() > 4,
+            "{}",
+            m.len()
+        );
+        // one long document
+        let mut m = vec![
+            json!({"role": "system", "content": "r"}),
+            json!({"role": "user", "content": "x".repeat(90_000)}),
+        ];
+        fit(&mut m, 5000);
+        assert!(
+            m.iter().map(tokens).sum::<usize>() <= 5600,
+            "{}",
+            m.iter().map(tokens).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn what_is_worth_remembering() {
+        assert!(about_oneself(
+            "aku alergi udang jadi jangan saranin seafood"
+        ));
+        assert!(about_oneself(
+            "pasanganku namanya Sinta, sukanya kafe yang tenang"
+        ));
+        assert!(!about_oneself("besok ada apa?"));
+        assert!(!about_oneself("buatkan surat izin tidak masuk"));
+        assert!(really_said(
+            "Alergi udang.",
+            "aku alergi udang jadi jangan saranin seafood"
+        ));
+        assert!(really_said(
+            "Pasangannya bernama Sinta.",
+            "pasanganku namanya Sinta"
+        ));
+        assert!(!really_said(
+            "Bekerja sebagai dokter gigi.",
+            "aku alergi udang"
+        ));
+    }
+
+    #[test]
+    fn where_it_was_read() {
+        let (mut p, mut h) = (vec![], vec![]);
+        sources(
+            "cari_web",
+            "1. Harga emas (2026)\n   https://a.id/x\n   Rp 1. juta\n2. Emas\n   https://b.id/\n",
+            &mut p,
+            &mut h,
+        );
+        assert_eq!(
+            h,
+            [
+                (
+                    "Harga emas (2026)".to_string(),
+                    "https://a.id/x".to_string()
+                ),
+                ("Emas".into(), "https://b.id/".into())
+            ]
+        );
+        sources(
+            "buka_halaman",
+            "Judul: Antam\nAlamat: https://www.a.id/x\nisi",
+            &mut p,
+            &mut h,
+        );
+        assert_eq!(p, [("Antam".to_string(), "https://www.a.id/x".to_string())]);
+    }
+}

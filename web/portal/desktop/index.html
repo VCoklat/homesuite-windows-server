@@ -79,6 +79,7 @@
 // HomeSuite desktop: every app in a window. The apps stay on their own ports, so each one can also be opened alone.
 const APPS = [
   { id: 'chat', name: 'Chat', icon: 'chat' },
+  { id: 'asisten', name: 'Asisten', icon: 'asisten', at: 'hs-asisten/' },
   { id: 'office', name: 'Office', icon: 'office' },
   { id: 'pdf', name: 'PDF', icon: 'pdf' },
   { id: 'player', name: 'Pemutar', icon: 'player' },
@@ -99,7 +100,7 @@ let ports = {}, z = 10, wins = [], seq = 0;
 function urlOf(a) {
   if (a.path) return new URL('../' + a.path, location.href).href;
   const p = ports[a.id];
-  return p ? (a.http ? 'http://' : 'https://') + location.hostname + ':' + p + '/' : null;
+  return p ? (a.http ? 'http://' : 'https://') + location.hostname + ':' + p + '/' + (a.at || '') : null;
 }
 function available(a) { return a.path ? a.ok !== false : !!ports[a.id]; }
 

@@ -53,6 +53,13 @@ fn known(v: &Value) -> Vec<Item> {
         .collect()
 }
 
+/// a chat to measure with
+pub fn sample() -> Batch {
+    batch(
+        &serde_json::json!({"chat": "Pak Andi", "sekarang": "2026-12-25 09:10", "baru": [["09:01", "Pak Andi", "besok jam 10 rapat ya"]]}),
+    )
+}
+
 pub fn batch(c: &Value) -> Batch {
     let s = |k: &str| c[k].as_str().unwrap_or("").to_string();
     let now = s("sekarang");
@@ -62,6 +69,8 @@ pub fn batch(c: &Value) -> Batch {
         chat: s("chat"),
         kind: s("jenis_chat"),
         client: s("klien"),
+        group: c["grup"].as_bool().unwrap_or(false),
+        order: c["perintah"].as_bool().unwrap_or(false),
         now: ms(&now),
         known: known(&c["sudah"]),
         before: lines(&c["sebelumnya"], &day),
@@ -70,7 +79,7 @@ pub fn batch(c: &Value) -> Batch {
 }
 
 /// what is wrong with it, compared with what a person would have noted
-fn judge(want: &Value, got: &[read::Found]) -> Vec<String> {
+fn judge(want: &Value, got: &[read::Found], known: &[Item]) -> Vec<String> {
     let mut wrong = vec![];
     let mut left: Vec<&read::Found> = got.iter().collect();
     for w in want.as_array().into_iter().flatten() {
@@ -93,6 +102,20 @@ fn judge(want: &Value, got: &[read::Found]) -> Vec<String> {
             continue;
         };
         let f = left.remove(n);
+        // what is not said stays as it was
+        let old = known.iter().find(|k| k.id == f.id);
+        let mut f = f.clone();
+        if let Some(o) = old {
+            for (new, was) in [
+                (&mut f.item.date, &o.date),
+                (&mut f.item.time, &o.time),
+                (&mut f.item.due, &o.due),
+            ] {
+                if new.is_empty() {
+                    *new = was.clone();
+                }
+            }
+        }
         let what = match f.what {
             What::New => "baru",
             What::Change => "ubah",
@@ -123,7 +146,43 @@ fn judge(want: &Value, got: &[read::Found]) -> Vec<String> {
     wrong
 }
 
+/// `mesin <HomeSuite folder> <folder with a .gguf>`: does the engine start here, with the very options it is always
+/// started with, and how fast is it?
+fn engine(root: &str, dir: &str) -> i32 {
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let dir = std::path::PathBuf::from(dir);
+    let dir = std::path::absolute(&dir).unwrap_or(dir);
+    let root = std::path::absolute(root).unwrap_or(root.into());
+    let e = super::engine::Engine::new(
+        root.join(format!("bin/llama/llama-server{exe}")),
+        dir.clone(),
+        dir.join("mesin.log"),
+        9428,
+    );
+    if e.own().is_empty() {
+        println!("no .gguf in {}", dir.display());
+        return 2;
+    }
+    let mut bad = 0;
+    for f in e.own() {
+        match e.measure(&format!("file:{f}")) {
+            Ok(s) => println!("{f}: {s:.1} tokens a second; {:?}", e.state()),
+            Err(why) => {
+                println!("{f}: {why}");
+                bad = 1;
+            }
+        }
+    }
+    e.stop();
+    bad
+}
+
 pub fn main(args: &[String]) -> i32 {
+    if let [what, root, dir] = args {
+        if what == "mesin" {
+            return engine(root, dir);
+        }
+    }
     let (Some(url), Some(file)) = (args.first(), args.get(1)) else {
         eprintln!("--asisten-uji <address, such as http://127.0.0.1:8080/v1> <cases.json>");
         return 2;
@@ -134,7 +193,6 @@ pub fn main(args: &[String]) -> i32 {
         model: std::env::var("ASISTEN_MODEL").unwrap_or_default(),
         local: std::env::var("ASISTEN_KEY").is_err(),
     };
-    let form: Value = serde_json::from_str(read::FORM).unwrap();
     let cases: Value = match std::fs::read(file)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
@@ -165,7 +223,7 @@ pub fn main(args: &[String]) -> i32 {
             continue;
         }
         let t = std::time::Instant::now();
-        let said = llm::fill(&mind, read::ask(&b), "catatan", &form, 1500, &stop);
+        let said = llm::fill(&mind, read::ask(&b), "catatan", read::FORM, 1500, &stop);
         let took = t.elapsed().as_secs_f64();
         match said {
             Err(e) => println!("BAD  {name}: {e}"),
@@ -173,7 +231,7 @@ pub fn main(args: &[String]) -> i32 {
                 tokens += s.tokens;
                 seconds += s.tokens as f64 / s.speed.max(0.001);
                 let (got, work) = read::answer(&b, &v);
-                let wrong = judge(&c["harap"], &got);
+                let wrong = judge(&c["harap"], &got, &b.known);
                 if wrong.is_empty() {
                     right += 1;
                 }

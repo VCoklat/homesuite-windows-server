@@ -41,10 +41,23 @@ pub enum Bit<'a> {
     Thinking,
 }
 
+/// stands for the form in a body; its fields must stay in their order, which a Value does not keep
+const FORM: &str = "@form@";
+
 /// `body` without model and stream. Blocks; `stop` ends it early.
 pub fn ask(
     mind: &Mind,
+    body: Value,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(Bit),
+) -> Result<Said, String> {
+    ask_in_form(mind, body, "", stop, on)
+}
+
+fn ask_in_form(
+    mind: &Mind,
     mut body: Value,
+    form: &str,
     stop: &AtomicBool,
     on: &mut dyn FnMut(Bit),
 ) -> Result<Said, String> {
@@ -72,7 +85,10 @@ pub fn ask(
         r = r.set("authorization", &format!("Bearer {}", mind.key));
     }
     let start = Instant::now();
-    let r = match r.send_string(&body.to_string()) {
+    let words =
+        body.to_string()
+            .replacen(&format!("\"{FORM}\""), form, usize::from(!form.is_empty()));
+    let r = match r.send_string(&words) {
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let said = r.into_string().unwrap_or_default();
@@ -192,12 +208,13 @@ pub fn ask(
     Ok(said)
 }
 
-/// an answer in a given form. The server here holds the model to it; elsewhere it is asked for, and looked for.
+/// an answer in a given form (a JSON schema). The server here holds the model to it; elsewhere it is asked for, and
+/// looked for.
 pub fn fill(
     mind: &Mind,
     messages: Value,
     name: &str,
-    form: &Value,
+    form: &str,
     most: u32,
     stop: &AtomicBool,
 ) -> Result<(Value, Said), String> {
@@ -205,12 +222,12 @@ pub fn fill(
         "messages": messages,
         "temperature": 0.1,
         "max_tokens": most,
-        "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": true, "schema": form}},
+        "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": true, "schema": FORM}},
     });
     if mind.local {
         body["chat_template_kwargs"] = json!({"enable_thinking": false});
     }
-    let said = ask(mind, body, stop, &mut |_| {})?;
+    let said = ask_in_form(mind, body, form, stop, &mut |_| {})?;
     let v = object_in(&said.text).ok_or_else(|| {
         if said.cut {
             "its answer was cut off".to_string()

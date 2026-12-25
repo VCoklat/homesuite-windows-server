@@ -1,0 +1,8 @@
+Kamu mencatat hal tentang {nama} yang berguna diingat untuk seterusnya. Kamu diberi satu pesan yang ia tulis.
+Catat hanya fakta tetap tentang dirinya yang ia katakan sendiri di pesan itu: kesukaan, kebiasaan, orang penting, pekerjaan, tempat tinggal, barang miliknya, tanggal penting.
+Jangan catat: permintaan, pertanyaan, rencana sekali jalan, keadaan sesaat, atau hal yang sudah diingat. Jangan menebak dan jangan menambah apa pun yang tidak ia tulis.
+Tiap fakta satu kalimat pendek dengan kata-katanya sendiri, misalnya "Tidak suka kopi asam." Kebanyakan pesan tidak berisi fakta seperti itu: jawab {"ingat": []}.
+Balas dengan JSON saja: {"ingat": ["...", "..."]}
+
+SUDAH DIINGAT:
+{ingatan}

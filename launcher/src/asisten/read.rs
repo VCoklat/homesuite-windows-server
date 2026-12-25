@@ -8,6 +8,8 @@ use crate::util::date_of;
 
 const RULES: &str = include_str!("catat.txt");
 const WORK: &str = include_str!("catat-kerja.txt");
+const GROUP: &str = "- Ini grup. Permintaan kepada orang lain, atau kepada semua orang tanpa dijawab {nama}, bukan tugas {nama}. Undangan untuk semua anggota adalah jadwalnya.\n";
+const ORDER: &str = "- Ini bukan chat, melainkan perintah langsung dari {nama} untuk mencatat. Semua yang ia sebut dicatat: acara dan janji sebagai \"jadwal\", hal yang harus dikerjakan sebagai \"tugas\", tempat sebagai \"tempat\".\n";
 pub const FORM: &str = include_str!("catat-skema.json");
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +29,10 @@ pub struct Batch {
     /// "pasangan", "kerja" or nothing
     pub kind: String,
     pub client: String,
+    /// more than two people
+    pub group: bool,
+    /// not a chat: the person told the assistant to write this down
+    pub order: bool,
     pub now: i64,
     pub known: Vec<Item>,
     pub before: Vec<Line>,
@@ -83,6 +89,8 @@ pub fn worth(new: &[Line], kind: &str) -> bool {
         "kompetisi",
         "daftar",
         "deadline",
+        "jatuh tempo",
+        "tagihan",
         "tenggat",
         "batas",
         "beasiswa",
@@ -177,6 +185,16 @@ pub fn ask(b: &Batch) -> Value {
         &b.client
     };
     let rules = RULES
+        .replace(
+            "{grup}",
+            if b.order {
+                ORDER
+            } else if b.group {
+                GROUP
+            } else {
+                ""
+            },
+        )
         .replace("{nama}", &b.owner)
         .replace(
             "{kerja}",
@@ -243,9 +261,127 @@ pub fn alike(a: &str, b: &str) -> f64 {
     n as f64 / a.len().min(b.len()) as f64
 }
 
+/// the new messages that a quotation comes from
+fn lines_of(new: &[Line], quote: &str) -> Vec<usize> {
+    let q = words(quote);
+    let hits: Vec<usize> = new
+        .iter()
+        .map(|l| {
+            let w = words(&l.text);
+            q.iter().filter(|x| w.contains(x)).count()
+        })
+        .collect();
+    let best = hits.iter().copied().max().unwrap_or(0);
+    if best == 0 {
+        return vec![];
+    }
+    (0..new.len())
+        .filter(|i| hits[*i] == best || hits[*i] >= 2)
+        .collect()
+}
+
+/// "2026-12-29 10:00" too: the last time in it
+fn clock_of(s: &str) -> String {
+    s.split_whitespace()
+        .rev()
+        .find_map(dates::minutes)
+        .map_or(String::new(), |m| At { day: 0, min: m }.clock())
+}
+
+/// does it say when at all: a day, a week, a month?
+fn says_when(s: &str, written: i64) -> bool {
+    let t = s.to_lowercase();
+    !dates::days_in(s, written).is_empty()
+        || [
+            "minggu depan",
+            "minggu ini",
+            "pekan",
+            "weekend",
+            "bulan",
+            "tahun",
+            "tanggal",
+            "tgl",
+            "sat ",
+            "sun ",
+            "mon ",
+            "tue ",
+            "wed ",
+            "thu ",
+            "fri ",
+            "hari lagi",
+            "minggu lagi",
+            "besok",
+            "nanti",
+            "ntar",
+            "sekarang",
+            "bentar",
+            "malam",
+            "malem",
+            "sore",
+            "siang",
+            "pagi",
+            "subuh",
+            "magrib",
+            "maghrib",
+            "isya",
+            "natal",
+            "lebaran",
+            "week",
+            "today",
+            "tomorrow",
+            "tonight",
+            "jan",
+            "feb",
+            "mar",
+            "apr",
+            "mei",
+            "jun",
+            "jul",
+            "agu",
+            "sep",
+            "okt",
+            "nov",
+            "des",
+        ]
+        .iter()
+        .any(|w| t.contains(w))
+}
+
+/// called off, in the words of a chat
+fn called_off(s: &str) -> bool {
+    let t = s.to_lowercase();
+    [
+        "batal",
+        "gajadi",
+        "ga jadi",
+        "gak jadi",
+        "nggak jadi",
+        "ngga jadi",
+        "tidak jadi",
+        "tdk jadi",
+        "gk jadi",
+        "cancel",
+        "ditiadakan",
+    ]
+    .iter()
+    .any(|w| t.contains(w))
+}
+
 /// the model's answer, checked against what was written
 pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
     let today = At::ms(b.now).day;
+    let before: String = b
+        .before
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let all_new: String = b
+        .new
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut out: Vec<Found> = vec![];
     for c in v["catatan"].as_array().into_iter().flatten() {
         let s = |k: &str| {
@@ -257,8 +393,10 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
                 "none",
                 "tidak ada",
                 "tidak disebut",
+                "tidak disebutkan",
                 "n/a",
                 "\"\"",
+                "kosong",
             ]
             .contains(&t.to_lowercase().as_str())
             {
@@ -270,16 +408,10 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         let Some(kind) = Kind::read(&s("jenis")) else {
             continue;
         };
-        let mut lines: Vec<usize> = c["pesan"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|n| n.as_u64())
-            .map(|n| n as usize)
-            .filter(|n| (1..=b.new.len()).contains(n))
-            .map(|n| n - 1)
-            .collect();
-        lines.dedup();
+        let mut lines = lines_of(&b.new, &s("kutipan"));
+        if lines.is_empty() {
+            lines = lines_of(&b.new, &s("judul"));
+        }
         if lines.is_empty() {
             lines = (0..b.new.len()).collect();
         }
@@ -290,8 +422,13 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             .join("\n");
         let written = At::ms(b.new[lines[0]].at).day;
         let id = s("id");
-        let old = b.known.iter().find(|k| k.id == id);
-        let what = match (s("aksi").as_str(), old) {
+        // one that was noted from this chat; if there is just one, it is meant even without its id
+        let old = b
+            .known
+            .iter()
+            .find(|k| k.id == id)
+            .or_else(|| (s("aksi") != "baru" && b.known.len() == 1).then(|| &b.known[0]));
+        let mut what = match (s("aksi").as_str(), old) {
             ("ubah", Some(_)) => What::Change,
             ("batal", Some(_)) => What::Cancel,
             // cancelled, but never noted: nothing to do
@@ -302,14 +439,13 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             let t = s(k);
             dates::day_of(t.get(..10).unwrap_or("")).map(date_of)
         };
-        let time = |k: &str| dates::minutes(&s(k)).map(|m| format!("{:02}:{:02}", m / 60, m % 60));
         let mut item = Item {
             kind,
             title: s("judul"),
             date: date("tanggal").unwrap_or_default(),
-            time: time("jam").unwrap_or_default(),
+            time: clock_of(&s("jam")),
             until_date: date("sampai_tanggal").unwrap_or_default(),
-            until_time: time("sampai_jam").unwrap_or_default(),
+            until_time: clock_of(&s("sampai_jam")),
             due: date("batas").unwrap_or_default(),
             place: s("lokasi"),
             who: s("siapa"),
@@ -317,54 +453,99 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             note: s("keterangan"),
             ..Item::default()
         };
+        if what == What::Change && called_off(&said) {
+            let moved = old.is_some_and(|o| !item.date.is_empty() && o.date != item.date);
+            if !moved {
+                what = What::Cancel;
+            }
+        }
         if item.title.is_empty() && what == What::New {
             continue;
         }
+        // a task has a day by which it is done, not one on which it is
+        if kind == Kind::Task {
+            if item.due.is_empty() {
+                item.due = std::mem::take(&mut item.date);
+            }
+            item.date.clear();
+            item.time.clear();
+            item.until_date.clear();
+            item.until_time.clear();
+        }
         // one day in plain words: that is the day, whatever the model counted
         let named = dates::days_in(&said, written);
+        let named = if named.is_empty() && lines.len() < b.new.len() {
+            dates::days_in(&all_new, written)
+        } else {
+            named
+        };
         if let [d] = named[..] {
             let d = date_of(d);
-            let due = matches!(kind, Kind::Chance | Kind::Task)
-                && (!item.due.is_empty() || item.date.is_empty());
-            let field = if due { &mut item.due } else { &mut item.date };
-            if (kind == Kind::Plan || !field.is_empty()) && *field != d {
-                *field = d;
-            }
-        } else if named.is_empty() {
-            // no day was named anywhere: then none was meant, unless an earlier message says it
-            let before: String = b
-                .before
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if kind == Kind::Place
-                && !before.is_empty()
-                && dates::days_in(&before, written).is_empty()
-                || kind == Kind::Place && before.is_empty()
-            {
-                item.date.clear();
-            }
-        }
-        if let [m] = dates::times_in(&said)[..] {
-            let m = format!("{:02}:{:02}", m / 60, m % 60);
-            // "jam 7" alone is as often in the evening: the model decides, the minutes are kept
-            let plain = !item.time.is_empty() && item.time[3..] == m[3..] && {
-                let h = |t: &str| t[..2].parse::<i64>().unwrap_or(0);
-                h(&item.time) % 12 == h(&m) % 12
+            let field = match kind {
+                Kind::Plan => Some(&mut item.date),
+                Kind::Task => Some(&mut item.due),
+                Kind::Chance if !item.due.is_empty() => Some(&mut item.due),
+                Kind::Chance if !item.date.is_empty() => Some(&mut item.date),
+                _ => None,
             };
+            if let Some(f) = field {
+                *f = d;
+            }
+        } else if named.is_empty() && !says_when(&all_new, written) && !says_when(&before, written)
+        {
+            // nobody named a day: then it was made up
+            item.date.clear();
+            item.due.clear();
+            item.until_date.clear();
+        }
+        // the clock in front of a message is not the time of what it is about
+        let named = dates::times_in(&said);
+        let named = if named.is_empty() {
+            dates::times_in(&all_new)
+        } else {
+            named
+        };
+        if let [m] = named[..] {
+            let m = At { day: 0, min: m }.clock();
+            // "jam 7" alone is as often in the evening: the model decides, the minutes are kept
+            let h = |t: &str| t.get(..2).and_then(|h| h.parse::<i64>().ok()).unwrap_or(0);
+            let plain = item.time.len() == 5
+                && item.time[3..] == m[3..]
+                && h(&item.time) % 12 == h(&m) % 12;
             if kind == Kind::Plan && !plain {
                 item.time = m;
             }
+        } else if named.is_empty() && b.new.iter().any(|l| At::ms(l.at).clock() == item.time) {
+            item.time.clear();
+        }
+        if kind != Kind::Plan {
+            item.time.clear();
+            item.until_time.clear();
+        }
+        if item.time.is_empty() || item.until_time <= item.time {
+            item.until_time.clear();
+        }
+        if item.until_date <= item.date {
+            item.until_date.clear();
+        }
+        if kind == Kind::Plan {
+            item.due.clear();
+        }
+        if kind == Kind::Chance && item.date == item.due {
+            item.date.clear();
         }
         // a link that nobody sent
-        if !item.link.is_empty() && !said.contains(item.link.trim_end_matches('/')) {
-            item.link = link_in(&said).unwrap_or_default();
-        } else if item.link.is_empty() && kind != Kind::Task {
+        if !item.link.is_empty() && !said.contains(item.link.trim_end_matches('/'))
+            || item.link.is_empty() && kind != Kind::Task
+        {
             item.link = link_in(&said).unwrap_or_default();
         }
-        if item.until_date == item.date {
-            item.until_date.clear();
+        // a place has a name
+        if kind == Kind::Place && what == What::New {
+            item.date.clear();
+            if item.place.is_empty() && item.link.is_empty() {
+                continue;
+            }
         }
         let past = |d: &str| dates::day_of(d).is_some_and(|d| d < today);
         if what == What::New
@@ -372,13 +553,9 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             && (item.date.is_empty()
                 || past(&item.date) && (item.until_date.is_empty() || past(&item.until_date)))
         {
-            // a plan without a day is a wish, or a thing to do; one that is over is nothing
-            if past(&item.date) || item.place.is_empty() {
-                continue;
-            }
-            item.kind = Kind::Place;
+            continue;
         }
-        if what == What::New && kind == Kind::Chance && past(&item.due) {
+        if what == What::New && matches!(kind, Kind::Chance) && past(&item.due) {
             continue;
         }
         // twice in one answer
@@ -393,7 +570,7 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         }
         out.push(Found {
             what,
-            id,
+            id: old.map_or(id, |o| o.id.clone()),
             item,
             lines,
         });

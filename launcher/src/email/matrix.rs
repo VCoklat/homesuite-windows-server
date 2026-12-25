@@ -366,6 +366,36 @@ impl Matrix {
         self.call(As::Ours(user), Method::GET, &path, None).await
     }
 
+    /// puts a file on the chat server: its address (mxc://server/id)
+    pub async fn upload(
+        &self,
+        user: &str,
+        name: &str,
+        mime: &str,
+        b: Vec<u8>,
+    ) -> std::result::Result<String, String> {
+        let r = Request::builder()
+            .method(Method::POST)
+            .uri(format!(
+                "{}/_matrix/media/v3/upload?filename={}&user_id={}",
+                self.base,
+                enc(name),
+                enc(user)
+            ))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(header::CONTENT_TYPE, mime)
+            .body(full(b))
+            .map_err(|e| e.to_string())?;
+        let r = self.client.request(r).await.map_err(|e| e.to_string())?;
+        let status = r.status();
+        let b = r.into_body().collect().await.map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_slice(&b.to_bytes()).unwrap_or(Value::Null);
+        v["content_uri"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or(format!("{status} {}", v["error"].as_str().unwrap_or("")))
+    }
+
     /// a file someone put in a chat (mxc://server/id)
     pub async fn file(&self, user: &str, mxc: &str) -> std::result::Result<Vec<u8>, String> {
         let id = mxc

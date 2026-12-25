@@ -39,6 +39,7 @@ mail-parser = { version = "1.0", features = ["full_encoding"] }
 mail-builder = "2.0"
 rustls-native-certs = "0.8"
 webpki-roots = "1.0"
+pdf-extract = "0.12"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Console"] }

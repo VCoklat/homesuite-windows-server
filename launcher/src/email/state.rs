@@ -129,10 +129,7 @@ impl State {
     pub fn lock_again(&mut self) -> bool {
         let mut changed = false;
         for a in self.accounts.values_mut() {
-            if !cfg!(windows) || !a.secret.starts_with("b64:") {
-                continue;
-            }
-            if let Some(locked) = unlock(&a.secret).and_then(|p| lock(&p)) {
+            if let Some(locked) = lock_here(&a.secret) {
                 a.secret = locked;
                 changed = true;
             }
@@ -164,15 +161,32 @@ fn private(file: &Path, b: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
-/// email.json for another PC: with the passwords as they are, for only this one can read them otherwise
+/// a file with locked words (the mail passwords, the assistant's keys) for another PC: with the words as they are, for
+/// only this one can read them otherwise
 pub fn movable(file: &[u8]) -> Option<Vec<u8>> {
-    let mut v: Value = serde_json::from_slice(file).ok()?;
-    for a in v.get_mut("accounts")?.as_object_mut()?.values_mut() {
-        if let Some(pass) = a["secret"].as_str().and_then(unlock) {
-            a["secret"] = format!("b64:{}", STANDARD.encode(pass)).into();
+    fn open(v: &mut Value) {
+        match v {
+            Value::String(s) if s.starts_with("pc:") => {
+                if let Some(word) = unlock(s) {
+                    *s = format!("b64:{}", STANDARD.encode(word));
+                }
+            }
+            Value::Array(l) => l.iter_mut().for_each(open),
+            Value::Object(o) => o.values_mut().for_each(open),
+            _ => {}
         }
     }
+    let mut v: Value = serde_json::from_slice(file).ok()?;
+    open(&mut v);
     serde_json::to_vec(&v).ok()
+}
+
+/// one that came along from another PC is locked to this one again
+pub fn lock_here(s: &str) -> Option<String> {
+    if !cfg!(windows) || !s.starts_with("b64:") {
+        return None;
+    }
+    unlock(s).and_then(|p| lock(&p))
 }
 
 /// a password as it is written down: on Windows only this PC can read it (a backup or a copied folder

@@ -9,6 +9,7 @@ import { isMobileDevice } from "@/util/ismobile.ts"
 import ClientContext from "./ClientContext.ts"
 import MainScreenContext from "./MainScreenContext.ts"
 import { ModalCloseContext, ModalContext, modals } from "./modal"
+import AssistantIcon from "@/icons/asisten.svg?react"
 
 async function until<T>(find: () => T | undefined | null | false, ms: number): Promise<T | undefined> {
 	const end = Date.now() + ms
@@ -144,6 +145,7 @@ const NewChat = () => {
 			return chat?.roomID
 		})
 	}
+	const assistant = () => run("asisten", async () => (await botChat(client, "asisten")).roomID)
 	const connect = (account: Account) => run(account.bot, async () => {
 		const room = await botChat(client, account.bot)
 		if (!isConnected(account)) {
@@ -167,6 +169,11 @@ const NewChat = () => {
 			<button type="submit" disabled={!text.trim() || !!busy}>{busy === "start" ? "Membuka…" : "Mulai"}</button>
 		</form>
 		<div className={reason ? "reason" : "hint"} role="status">{reason || "Nomor 08… dibaca sebagai nomor Indonesia. Negara lain: awali dengan +"}</div>
+		<button className="account" disabled={!!busy} onClick={assistant}>
+			<span className="mark" style={{ backgroundColor: "#0f766e" }}><AssistantIcon/></span>
+			<span className="name">Asisten</span>
+			<span className="hint">{busy === "asisten" ? "membuka…" : "AI di PC Anda: tanya, catat, ingatkan"}</span>
+		</button>
 		<h4>Sambungkan akun</h4>
 		{ACCOUNTS.map(account => <button
 			key={account.bot} className="account" disabled={!!busy} onClick={() => connect(account)}

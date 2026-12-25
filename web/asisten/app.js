@@ -1,0 +1,441 @@
+// The assistant's page: what it noted, what it remembers, which chats it reads, and which model it uses. Everything
+// comes from the PC (launcher/src/asisten/page.rs); what was seen last stays on this device and is shown without a line.
+const API = '/_gomuks/asisten/';
+const KEEP = 'asisten-terakhir';
+const $ = (s, el = document) => el.querySelector(s);
+const main = $('#main'), dlg = $('#dlg');
+
+const ICON = {
+  hari: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
+  catatan: 'M8 3v4M16 3v4M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+  ingatan: 'M12 4a4 4 0 0 0-7 3 4 4 0 0 0-1 7 4 4 0 0 0 5 5 3 3 0 0 0 3 1zM12 4a4 4 0 0 1 7 3 4 4 0 0 1 1 7 4 4 0 0 1-5 5 3 3 0 0 1-3 1z',
+  chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  atur: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+};
+const NAV = [['hari', 'Hari ini'], ['catatan', 'Catatan'], ['ingatan', 'Ingatan'], ['chat', 'Chat'], ['atur', 'Atur']];
+const KINDS = { jadwal: 'Jadwal', tugas: 'Tugas', tempat: 'Tempat', peluang: 'Lomba & peluang', kerja: 'Kerjaan' };
+const ONE = { jadwal: 'jadwal', tugas: 'tugas', tempat: 'tempat', peluang: 'lomba atau peluang' };
+const DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'], DAYS_LONG = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTHS_LONG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+/** an element: h('p', {class: 'x', onclick: f}, 'text', other) */
+function h(tag, attrs, ...inside) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list' && typeof v !== 'string') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...inside.flat(9).filter((x) => x != null && x !== false));
+  return e;
+}
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  p.setAttribute('d', ICON[name]);
+  s.append(p);
+  return s;
+}
+
+// ------------------------------------------------------------------------------------------- days
+const pad = (n) => String(n).padStart(2, '0');
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const day = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s ?? ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+const today = () => day(iso(new Date()));
+const apart = (d) => Math.round((d - today()) / 864e5);
+const short = (d) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === new Date().getFullYear() || apart(d) < 180 && apart(d) > 0 ? '' : ' ' + d.getFullYear()}`;
+const long = (d) => `${DAYS_LONG[d.getDay()]}, ${d.getDate()} ${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+function away(d) {
+  const n = apart(d);
+  return n === 0 ? 'hari ini' : n === 1 ? 'besok' : n === 2 ? 'lusa' : n === -1 ? 'kemarin' : n < 0 ? `${-n} hari lalu` : n < 14 ? `${n} hari lagi` : '';
+}
+const clock = (t) => t.replace(':', '.');
+const ago = (ms) => {
+  const d = new Date(ms), n = -apart(day(iso(d)));
+  return n === 0 ? `${pad(d.getHours())}.${pad(d.getMinutes())}` : n === 1 ? 'kemarin' : short(d);
+};
+/** the day that counts for a thing */
+const dayOf = (i) => day(i.kind === 'tugas' || i.kind === 'peluang' ? i.due || i.date : i.date);
+const over = (i) => { const d = day(i.until_date) ?? dayOf(i); return d && apart(d) < 0; };
+const byDay = (a, b) => (dayOf(a) ?? 9e15) - (dayOf(b) ?? 9e15) || (a.time ?? '').localeCompare(b.time ?? '') || b.made - a.made;
+
+// ------------------------------------------------------------------------------------------ the PC
+let D = null, off = false, state = 'memuat', find = '', showDone = false, timer;
+
+class Problem extends Error {}
+async function api(what, body) {
+  let r;
+  try {
+    r = await fetch(API + what, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new Problem('tidak ada sambungan');
+  }
+  if (r.status === 401) throw new Problem('masuk');
+  if (r.status === 404) throw new Problem('mati');
+  if (r.status >= 500) throw new Problem('menyala');
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(v.salah ?? 'tidak berhasil');
+  return v;
+}
+
+async function load(quiet) {
+  clearTimeout(timer);
+  let next = 60_000;
+  try {
+    D = await api('semua');
+    off = false;
+    state = '';
+    try { localStorage.setItem(KEEP, JSON.stringify({ at: Date.now(), D })); } catch {}
+  } catch (e) {
+    if (!(e instanceof Problem)) throw e;
+    state = e.message;
+    if (state === 'tidak ada sambungan' || state === 'menyala') {
+      try {
+        const k = JSON.parse(localStorage.getItem(KEEP));
+        if (k?.D && !D) D = k.D;
+        off = k?.at ?? Date.now();
+      } catch {}
+      next = state === 'menyala' ? 3000 : 15_000;
+    } else {
+      D = null;
+    }
+  }
+  if (D?.model.doing) next = 1500;
+  // somebody writes in a field: it is not taken away
+  const busy = quiet && main.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+  if (!busy) draw(quiet);
+  if (document.visibilityState === 'visible') timer = setTimeout(() => load(true), next);
+}
+document.addEventListener('visibilitychange', () => (document.visibilityState === 'visible' ? load(true) : clearTimeout(timer)));
+addEventListener('online', () => load(true));
+
+/** sends a change, then shows how things stand */
+async function send(what, body, said) {
+  try {
+    const r = await api(what, body);
+    if (said) toast(said);
+    await load(true);
+    return r;
+  } catch (e) {
+    toast(e instanceof Problem ? 'Perlu sambungan ke PC. Coba lagi sebentar lagi.' : e.message);
+    return null;
+  }
+}
+
+let toastTimer;
+function toast(text, act, run) {
+  const t = $('#toast');
+  t.replaceChildren(h('span', {}, text), act && h('button', { type: 'button', onclick: () => { t.hidden = true; run(); } }, act));
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, act ? 7000 : 4000);
+}
+
+// ------------------------------------------------------------------------------------------- frame
+const at = () => location.hash.slice(1) || 'hari';
+const part = () => (at() in KINDS ? 'catatan' : at() === 'model' ? 'atur' : NAV.some(([n]) => n === at()) ? at() : 'hari');
+addEventListener('hashchange', () => { draw(); main.scrollTop = 0; if (at() === 'model') $('#model')?.scrollIntoView(); });
+
+function draw(quiet) {
+  const top = main.scrollTop;
+  $('#nav').replaceChildren(...NAV.map(([n, name]) => h('button', { type: 'button', 'aria-current': n === part() && 'page', onclick: () => { location.hash = n === 'catatan' ? lastKind : n; } }, h('i', {}, icon(n)), h('span', {}, name))));
+  const chip = $('#chip'), m = D?.model;
+  chip.hidden = !D?.owner;
+  if (m) {
+    const use = m.choices.find((c) => c.id === m.use);
+    chip.textContent = m.doing ? (m.state.phase === 'mengunduh' && m.state.size ? `Mengunduh AI ${Math.floor(m.state.got / m.state.size * 100)}%` : m.doing)
+      : use ? `${use.name}${use.speed ? ` · ${Math.round(use.speed)} token/dtk` : ''}` : 'AI belum siap';
+    chip.onclick = () => { location.hash = 'model'; };
+  }
+  $('#add').hidden = !D?.owner || !!off || !['hari', 'catatan', 'ingatan'].includes(part()) || at() === 'kerja';
+  const view = !D ? nothing() : !D.owner ? begin() : { hari: todayView, catatan: notesView, ingatan: memoryView, chat: chatsView, atur: settingsView }[part()]();
+  main.replaceChildren(...[off && D && h('p', { class: 'warn' }, state === 'menyala' ? 'Asisten sedang menyala…' : `Tanpa sambungan ke PC. Ini keadaan terakhir (${ago(off)}); mengubah perlu sambungan.`), ...[view].flat()].filter(Boolean));
+  if (quiet) main.scrollTop = top;
+}
+
+function nothing() {
+  const says = {
+    memuat: ['Memuat…'],
+    masuk: ['Masuk dulu di Chat, lalu kembali ke sini.', h('a', { class: 'btn main', href: '/' }, 'Buka Chat')],
+    mati: ['Asisten dimatikan di homesuite.env (ASISTEN_ENABLE=0), atau HomeSuite belum diperbarui.'],
+    menyala: ['Asisten sedang menyala…'],
+  }[state] ?? ['PC tidak menjawab: mati, atau perangkat ini di luar jaringannya.'];
+  return h('div', { class: 'empty' }, h('p', {}, says[0]), says[1]);
+}
+
+function begin() {
+  return h('div', { class: 'card' },
+    h('div', { class: 'in' }, h('p', { class: 'big' }, 'Asisten pribadi di PC Anda'),
+      h('p', {}, 'Ia mencatat jadwal, tempat, lomba, dan tugas dari chat yang Anda izinkan, mengingatkan sebelum waktunya, menjawab pertanyaan, dan membuat dokumen. Chat dibaca di PC ini saja.')),
+    h('div', { class: 'in' }, h('p', {}, h('b', {}, 'Mulai: '), 'buka Chat, tekan ', h('b', {}, '+'), ', lalu ', h('b', {}, 'Asisten'), '.'),
+      h('a', { class: 'btn main', href: '/' }, 'Buka Chat')));
+}
+
+// ------------------------------------------------------------------------------------------- notes
+let lastKind = 'jadwal';
+
+/** a thing in a list */
+function row(i, plain) {
+  const d = dayOf(i), done = !!i.state, meta = [];
+  const when = [];
+  if (i.kind === 'jadwal' || i.kind === 'peluang' && i.date) {
+    const s = day(i.date), u = day(i.until_date);
+    if (s && !(plain && i.kind === 'jadwal')) when.push(short(s) + (u ? ` – ${short(u)}` : ''));
+    if (i.time) when.push(clock(i.time) + (i.until_time ? `–${clock(i.until_time)}` : ''));
+  }
+  if (when.length) meta.push(h('b', {}, when.join(', ')));
+  if (i.due) meta.push(h('b', { class: !done && over(i) && 'late' }, `batas ${short(day(i.due))}`));
+  if (d && !done && !plain && away(d)) meta.push(h('span', { class: i.kind === 'tugas' && over(i) && 'late' }, away(d)));
+  if (i.every) meta.push(h('span', {}, `tiap ${i.every}`));
+  if (i.place && !i.title.toLowerCase().includes(i.place.toLowerCase())) meta.push(h('span', {}, i.place));
+  if (i.client) meta.push(h('span', {}, i.client));
+  if (i.state === 'batal' || i.state === 'hapus') meta.push(h('span', {}, i.state === 'batal' ? 'dibatalkan' : 'dihapus'));
+  else if (i.source?.chat && i.source.event) meta.push(h('span', {}, `dari ${i.source.chat}`));
+  const tick = h('button', {
+    class: 'do', type: 'button', disabled: !!off, 'aria-label': done ? `Kembalikan: ${i.title}` : `Selesai: ${i.title}`,
+    onclick: async () => {
+      const to = done ? 'buka' : 'selesai';
+      if (await send('catatan', { id: i.id, state: to })) toast(done ? 'Dikembalikan' : 'Selesai 👍', 'Batalkan', () => send('catatan', { id: i.id, state: done ? i.state : 'buka' }));
+    },
+  }, h('i', {}, done && icon('check')));
+  return h('div', { class: `item${done ? ' done' : ''}` }, tick,
+    h('button', { class: 'body', type: 'button', onclick: () => edit(i) }, h('span', { class: 't' }, i.title), h('span', { class: 'm' }, meta)));
+}
+const card = (l, plain) => h('div', { class: 'card' }, l.map((i) => row(i, plain)));
+
+function todayView() {
+  const open = D.items.filter((i) => !i.state), n = (i) => { const d = dayOf(i); return d ? apart(d) : null; };
+  const on = (k) => open.filter((i) => i.kind === 'jadwal' && n(i) != null && n(i) <= k && apart(day(i.until_date) ?? dayOf(i)) >= k).sort(byDay);
+  const parts = [['Hari ini', on(0), true], ['Besok', on(1), true],
+    ['Seminggu ke depan', open.filter((i) => i.kind === 'jadwal' && n(i) >= 2 && n(i) <= 7).sort(byDay)],
+    ['Batas waktu dekat', open.filter((i) => i.kind !== 'jadwal' && i.kind !== 'tempat' && n(i) >= 0 && n(i) <= 7).sort(byDay)],
+    ['Lewat batas', open.filter((i) => i.kind === 'tugas' && n(i) != null && n(i) < 0).sort(byDay)]];
+  const hour = new Date().getHours();
+  const hello = hour < 11 ? 'Selamat pagi' : hour < 15 ? 'Selamat siang' : hour < 18 ? 'Selamat sore' : 'Selamat malam';
+  const out = [h('p', { class: 'big' }, `${hello}${D.person ? `, ${D.person}` : ''}`), h('p', { class: 'sub' }, long(new Date()))];
+  if (!D.settings.reads && !open.length) {
+    out.push(h('div', { class: 'card' }, h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'Belum ada catatan. Asisten bisa mengisinya sendiri dari chat: pilih dulu chat mana yang boleh ia baca.'),
+      h('div', { class: 'acts' }, h('a', { class: 'btn main', href: '#chat' }, 'Pilih chat'), h('a', { class: 'btn', href: '/' }, 'Tulis ke asisten')))));
+    return out;
+  }
+  for (const [name, l, plain] of parts) {
+    if (l.length) out.push(h('h2', {}, name), card(l, plain));
+    else if (name === 'Hari ini') out.push(h('h2', {}, name), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Tidak ada jadwal hari ini.')));
+  }
+  const y = iso(new Date(today() - 864e5 / 2)), work = D.work.filter((w) => w.day >= y);
+  if (work.length) out.push(h('h2', {}, 'Kerjaan'), workCard(work));
+  return out;
+}
+
+const workCard = (l) => h('div', { class: 'card' }, l.map((w) => h('div', { class: 'in' }, h('b', {}, w.client), ' ', h('span', { class: 'note' }, short(day(w.day))), h('div', {}, w.text))));
+
+function notesView() {
+  const kind = at() in KINDS ? at() : lastKind;
+  lastKind = kind;
+  const open = D.items.filter((i) => !i.state), count = (k) => open.filter((i) => i.kind === k && !(k === 'jadwal' && over(i))).length;
+  const chips = h('div', { class: 'chips' }, Object.entries(KINDS).map(([k, name]) => h('button', { type: 'button', 'aria-current': k === kind && 'true', onclick: () => { location.hash = k; } }, name, k !== 'kerja' && count(k) > 0 && h('small', {}, count(k)))));
+  if (kind === 'kerja') {
+    if (!D.work.length) return [chips, h('p', { class: 'empty' }, 'Belum ada ringkasan. Tandai sebuah chat sebagai ', h('b', {}, 'Kerja'), ' di bagian ', h('a', { href: '#chat' }, 'Chat'), ', lalu tiap hari asisten menulis satu dua kalimat tentang apa yang dibahas di sana.')];
+    const by = Map.groupBy ? Map.groupBy(D.work, (w) => w.client) : D.work.reduce((m, w) => m.set(w.client, [...(m.get(w.client) ?? []), w]), new Map());
+    return [chips, ...[...by].flatMap(([client, l]) => {
+      const tasks = open.filter((i) => i.client === client).sort(byDay);
+      return [h('h2', {}, client), h('div', { class: 'card' }, tasks.map((i) => row(i)), l.map((w) => h('div', { class: 'in' }, h('span', { class: 'note' }, short(day(w.day))), h('div', {}, w.text))))];
+    })];
+  }
+  const mine = open.filter((i) => i.kind === kind), out = [chips];
+  const now = mine.filter((i) => kind !== 'jadwal' || !over(i)).sort(byDay), past = kind === 'jadwal' ? mine.filter(over).sort(byDay).reverse() : [];
+  if (now.length) out.push(card(now));
+  else out.push(h('p', { class: 'empty' }, { jadwal: 'Tidak ada jadwal yang akan datang.', tugas: 'Tidak ada tugas.', tempat: 'Belum ada tempat. Kiriman reels atau rekomendasi tempat di chat akan muncul di sini.', peluang: 'Belum ada lomba atau peluang.' }[kind]));
+  const done = D.items.filter((i) => i.kind === kind && i.state).sort((a, b) => b.changed - a.changed);
+  if (past.length + done.length) {
+    out.push(h('p', {}, h('button', { class: 'btn', type: 'button', onclick: () => { showDone = !showDone; draw(true); } }, showDone ? 'Sembunyikan yang lewat dan selesai' : `Yang lewat dan selesai (${past.length + done.length})`)));
+    if (showDone) out.push(card([...past, ...done]));
+  }
+  if (kind === 'jadwal' && now.length) out.push(h('p', { class: 'note' }, h('a', { href: `${API}kalender.ics` }, 'Unduh semua jadwal'), ' untuk Google Calendar atau kalender lain (.ics).'));
+  return out;
+}
+
+const field = (name, input) => h('label', { class: 'f' }, name, input);
+const text = (name, value, more) => h('input', { type: 'text', name, value: value ?? '', autocomplete: 'off', ...more });
+/** the address in the chat page that shows a message */
+const messageURL = (s) => `/#/uri/${encodeURIComponent(`matrix:roomid/${encodeURIComponent(s.room.slice(1))}/e/${encodeURIComponent(s.event.slice(1))}`)}`;
+
+function edit(i) {
+  const fresh = !i.id;
+  let kind = i.kind;
+  const box = h('div'), form = h('form', { method: 'dialog' });
+  const values = () => Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, String(v).trim()]));
+  const fields = (v) => {
+    const date = (name, title) => field(title, h('input', { type: 'date', name, value: v[name] ?? '' })), time = (name, title) => field(title, h('input', { type: 'time', name, value: v[name] ?? '' }));
+    const l = [field('Judul', text('title', v.title, { required: true, maxlength: 200 }))];
+    if (kind === 'jadwal') {
+      l.push(h('div', { class: 'two' }, date('date', 'Tanggal'), time('time', 'Jam'), date('until_date', 'Sampai tanggal (boleh kosong)'), time('until_time', 'Sampai jam')),
+        h('div', { class: 'two' },
+          field('Ingatkan', h('select', { name: 'exact' }, h('option', { value: '', selected: !v.exact }, `Sebelumnya (${beforeWords()})`), h('option', { value: '1', selected: !!v.exact }, 'Tepat di jam itu'))),
+          field('Berulang', h('select', { name: 'every' }, [['', 'Tidak'], ['hari', 'Tiap hari'], ['minggu', 'Tiap minggu'], ['bulan', 'Tiap bulan']].map(([a, b]) => h('option', { value: a, selected: (v.every ?? '') === a }, b))))));
+    }
+    if (kind === 'tugas') l.push(h('div', { class: 'two' }, date('due', 'Batas waktu (boleh kosong)'), field('Klien', text('client', v.client))));
+    if (kind === 'peluang') l.push(h('div', { class: 'two' }, date('due', 'Batas daftar'), date('date', 'Tanggal acara (boleh kosong)')));
+    if (kind !== 'tugas') l.push(field('Tempat', text('place', v.place)));
+    if (kind !== 'peluang') l.push(field(kind === 'tempat' ? 'Dengan' : 'Siapa', text('who', v.who)));
+    l.push(field('Tautan', h('input', { type: 'url', name: 'link', value: v.link ?? '', autocomplete: 'off', placeholder: 'https://' })), field('Keterangan', h('textarea', { name: 'note' }, v.note ?? '')));
+    box.replaceChildren(...l);
+  };
+  const s = i.source;
+  form.append(h('h2', {}, fresh ? 'Tambah catatan' : 'Ubah catatan'),
+    field('Jenis', h('select', { onchange: (e) => { const v = { ...i, ...values() }; kind = e.target.value; fields(v); } }, Object.entries(ONE).map(([k, n]) => h('option', { value: k, selected: k === kind }, n[0].toUpperCase() + n.slice(1))))), box,
+    s?.text && h('p', { class: 'quote' }, h('b', {}, `${s.who === 'Saya' ? 'Anda' : s.who} di ${s.chat}, ${ago(s.at)}`), s.text),
+    h('div', { class: 'links' }, s?.event && h('a', { href: messageURL(s) }, 'Buka di chat'), i.link && h('a', { href: i.link, target: '_blank', rel: 'noopener' }, 'Buka tautan'),
+      i.place && h('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place.length > 14 ? i.place : `${i.title} ${i.place}`)}`, target: '_blank', rel: 'noopener' }, 'Buka peta'),
+      !fresh && dayOf(i) && h('a', { href: `${API}kalender.ics?id=${i.id}` }, 'Ke kalender HP')),
+    h('div', { class: 'acts' }, !fresh && h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: async () => { dlg.close(); if (await send('catatan', { id: i.id, state: 'hapus' })) toast('Dihapus', 'Batalkan', () => send('catatan', { id: i.id, state: i.state || 'buka' })); } }, 'Hapus'),
+      h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Batal'), h('button', { class: 'btn main', disabled: !!off }, 'Simpan')));
+  fields(i);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = values();
+    const r = await send('catatan', { ...v, exact: v.exact === '1', id: i.id ?? '', kind }, fresh ? 'Ditambahkan' : 'Disimpan');
+    if (r) dlg.close();
+  });
+  show(form, fresh && '[name=title]');
+}
+function show(inside, focus) {
+  dlg.replaceChildren(inside);
+  dlg.showModal();
+  dlg.scrollTop = 0;
+  // the keyboard of a phone comes only when somebody is about to write
+  if (focus && matchMedia('(pointer:fine)').matches) $(focus, dlg)?.focus();
+  else document.activeElement?.blur();
+}
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+$('#add').addEventListener('click', () => {
+  if (part() === 'ingatan') remember({});
+  else edit({ kind: at() in ONE ? at() : 'jadwal', date: part() === 'hari' ? iso(new Date()) : '' });
+});
+
+// ------------------------------------------------------------------------------------------ memory
+function memoryView() {
+  const l = [...D.memory].reverse().filter((m) => m.text.toLowerCase().includes(find.toLowerCase()));
+  return [h('p', { class: 'big' }, 'Yang saya ingat tentang Anda'),
+    h('p', { class: 'sub' }, 'Hanya yang Anda katakan sendiri ke asisten. Tersimpan di PC ini dan ikut di backup. Tekan untuk mengubah atau menghapus.'),
+    D.memory.length > 8 && h('p', {}, h('input', { type: 'search', placeholder: 'Cari', 'aria-label': 'Cari ingatan', value: find, oninput: (e) => { find = e.target.value; const v = memoryView(); main.lastChild.replaceWith(v.at(-1)); } })),
+    l.length ? h('div', { class: 'card' }, l.map((m) => h('div', { class: 'item nodo' }, h('button', { class: 'body', type: 'button', onclick: () => remember(m) }, h('span', {}, m.text), h('span', { class: 'm' }, h('span', {}, `${m.from === 'kamu' ? 'Anda minta diingat' : 'dari obrolan'} · ${ago(m.at)}`)))))) : h('p', { class: 'empty' }, D.memory.length ? 'Tidak ada yang cocok.' : 'Belum ada. Tulis ke asisten: "ingat ya, aku tidak suka kopi asam".')].filter(Boolean);
+}
+function remember(m) {
+  const t = h('textarea', { name: 'text', required: true, maxlength: 400 }, m.text ?? '');
+  const form = h('form', { method: 'dialog', onsubmit: async (e) => { e.preventDefault(); if (await send('ingatan', { id: m.id ?? '', text: t.value.trim() }, 'Disimpan')) dlg.close(); } },
+    h('h2', {}, m.id ? 'Ubah ingatan' : 'Ingat ini'), field('Satu kalimat', t),
+    h('div', { class: 'acts' }, m.id && h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: async () => { dlg.close(); if (await send('ingatan', { id: m.id, text: '' })) toast('Dilupakan', 'Batalkan', () => send('ingatan', { text: m.text })); } }, 'Lupakan'),
+      h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Batal'), h('button', { class: 'btn main', disabled: !!off }, 'Simpan')));
+  show(form, 'textarea');
+}
+
+// ------------------------------------------------------------------------------------------- chats
+const toggle = (name, on, change) => h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', 'aria-label': name, checked: !!on, disabled: !!off, onchange: (e) => change(e.target.checked) }), h('i'));
+
+function chatsView() {
+  const s = D.settings;
+  const way = (v, title, about) => h('label', {}, h('input', { type: 'radio', name: 'reads', value: v, checked: s.reads === v, disabled: !!off, onchange: () => send('atur', { reads: v }) }), h('span', {}, h('b', {}, title), h('small', {}, about)));
+  const out = [h('p', { class: 'big' }, 'Chat yang dibaca'), h('p', { class: 'sub' }, 'Dari chat yang dibaca, asisten mencatat jadwal, tempat, lomba, dan tugas. Dibaca oleh AI di PC ini saja, tidak pernah oleh AI online. Pengirimnya tidak diberi tahu apa pun.'),
+    h('div', { class: 'card pick' }, way('', 'Tidak ada', 'Asisten hanya menjawab kalau Anda menulis kepadanya.'), way('pilihan', 'Yang saya pilih', 'Nyalakan satu per satu di bawah.'), way('semua', 'Semua chat', 'Kecuali yang Anda matikan di bawah.'))];
+  if (!s.reads) return out;
+  const l = D.chats.filter((c) => c.name.toLowerCase().includes(find.toLowerCase()));
+  out.push(h('p', {}, h('input', { type: 'search', placeholder: 'Cari chat', 'aria-label': 'Cari chat', value: find, oninput: (e) => { find = e.target.value; main.lastChild.replaceWith(chatCard()); } })));
+  function chatCard() {
+    const l = D.chats.filter((c) => c.name.toLowerCase().includes(find.toLowerCase()));
+    // the ones that are read first
+    const reads = (c) => c.read ?? s.reads === 'semua';
+    l.sort((a, b) => reads(b) - reads(a) || b.last - a.last);
+    if (!l.length) return h('p', { class: 'empty' }, D.chats.length ? 'Tidak ada yang cocok.' : 'Daftar chat sedang dibaca…');
+    return h('div', { class: 'card' }, l.slice(0, 300).map((c) => h('div', { class: 'row' },
+      h('div', { class: 'g' }, h('b', {}, c.name), h('small', {}, [c.net || 'Matrix', c.group && 'grup', c.last && ago(c.last)].filter(Boolean).join(' · '))),
+      reads(c) && h('select', { 'aria-label': `Jenis chat ${c.name}`, disabled: !!off, onchange: (e) => kindOf(c, e.target.value) }, [['', 'Biasa'], ['pasangan', 'Pasangan'], ['kerja', c.kind === 'kerja' && c.client ? `Kerja: ${c.client}` : 'Kerja']].map(([v, n]) => h('option', { value: v, selected: c.kind === v }, n))),
+      toggle(`Baca ${c.name}`, reads(c), (on) => send('chat', { id: c.id, read: on })))));
+  }
+  void l;
+  out.push(h('p', { class: 'note' }, h('b', {}, 'Pasangan'), ': tempat yang ia kirim masuk ke wishlist kencan. ', h('b', {}, 'Kerja'), ': dirangkum tiap hari per klien.'), chatCard());
+  return out;
+}
+function kindOf(c, kind) {
+  if (kind !== 'kerja') return send('chat', { id: c.id, kind, client: '' });
+  const t = text('client', c.client || c.name, { maxlength: 60 });
+  const form = h('form', { method: 'dialog', onsubmit: async (e) => { e.preventDefault(); dlg.close(); await send('chat', { id: c.id, kind, client: t.value.trim() }, 'Disimpan'); } }, h('h2', {}, 'Chat kerja'), field('Nama klien atau proyek', t),
+    h('p', { class: 'note' }, 'Beberapa chat dengan nama klien yang sama dirangkum bersama.'),
+    h('div', { class: 'acts' }, h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => { dlg.close(); draw(true); } }, 'Batal'), h('button', { class: 'btn main' }, 'Simpan')));
+  show(form, 'input');
+}
+
+// ---------------------------------------------------------------------------------------- settings
+const beforeWords = () => { const n = D.settings.before; return n ? (n % 60 ? `${n} menit` : `${n / 60} jam`) : 'malam sebelumnya'; };
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1e6)} MB`);
+
+function settingsView() {
+  const s = D.settings, m = D.model, use = m.choices.find((c) => c.id === m.use);
+  const out = [h('h2', {}, 'Asisten'), h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Nama panggilan Anda')), h('input', { type: 'text', 'aria-label': 'Nama panggilan', value: s.name, placeholder: 'Nama', maxlength: 40, disabled: !!off, onchange: (e) => send('atur', { name: e.target.value }, 'Disimpan') })),
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ringkasan pagi'), h('small', {}, 'Hanya dikirim kalau ada isinya.')), s.morning && h('input', { type: 'time', 'aria-label': 'Jam ringkasan pagi', value: s.morning, disabled: !!off, onchange: (e) => e.target.value && send('atur', { morning: e.target.value }, 'Disimpan') }), toggle('Ringkasan pagi', s.morning, (on) => send('atur', { morning: on ? '06:30' : '' }))),
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ingatkan sebelum jadwal'), h('small', {}, 'Selain malam sebelumnya, pukul 19.00.')), h('select', { 'aria-label': 'Ingatkan sebelum jadwal', disabled: !!off, onchange: (e) => send('atur', { before: +e.target.value }, 'Disimpan') }, [[0, 'Tidak'], [15, '15 menit'], [30, '30 menit'], [60, '1 jam'], [120, '2 jam'], [180, '3 jam']].map(([v, n]) => h('option', { value: String(v), selected: s.before === v }, n)))),
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Beri tahu yang dicatat'), h('small', {}, 'Pesan kecil tanpa bunyi di obrolan asisten; balas "hapus" kalau salah.')), toggle('Beri tahu yang dicatat', s.tells, (on) => send('atur', { tells: on }))))];
+  // the model on this PC
+  const st = m.state, busy = !!m.doing;
+  out.push(h('h2', { id: 'model' }, 'AI di laptop ini'));
+  const rows = [];
+  if (!m.there) rows.push(h('p', {}, 'Mesin AI (bin\\llama) tidak ada di folder HomeSuite. Jalankan Update.cmd sekali lagi. Tanpa itu pengingat, jadwal, dan ingatan tetap jalan, dan AI online tetap bisa dipakai.'));
+  else if (busy) {
+    const got = st.phase === 'mengunduh' && st.size;
+    rows.push(h('div', { class: 'in' }, h('b', {}, m.doing), got && h('span', { class: 'note' }, ` ${size(st.got)} dari ${size(st.size)}`), h('progress', got ? { max: st.size, value: st.got } : {}),
+      got && h('button', { class: 'btn bad', type: 'button', onclick: () => send('model', { do: 'berhenti' }) }, 'Hentikan')));
+  } else {
+    rows.push(h('div', { class: 'in' }, use ? [h('b', {}, `Dipakai: ${use.name}`), h('div', { class: 'note' }, [use.speed && `${String(use.speed).replace('.', ',')} token per detik`, st.device && `di ${st.device}`].filter(Boolean).join(' ') || 'menyala saat dibutuhkan')] : h('span', {}, 'Belum ada model. Asisten bisa mencari sendiri yang paling pintar dan masih cepat (15 token per detik atau lebih) di laptop ini. Unduhannya beberapa GB, sekali saja.'),
+      st.why && h('div', { class: 'note', style: 'color:var(--bad)' }, st.why),
+      h('div', { class: 'acts', style: 'margin-top:12px' }, h('button', { class: `btn${use ? '' : ' main'}`, type: 'button', disabled: !!off, onclick: () => send('model', { do: 'cari' }, 'Baik, saya periksa laptopnya.') }, 'Pilihkan otomatis'))));
+  }
+  for (const c of m.there ? m.choices : []) {
+    rows.push(h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, c.name), h('small', {}, [c.about, c.size && size(c.size), c.speed && `${String(c.speed).replace('.', ',')} token/dtk di sini`].filter(Boolean).join(' · '))),
+      c.here && !c.own && c.id !== m.use && h('button', { class: 'btn bad', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'hapus', id: c.id }, 'Dihapus dari laptop') }, 'Hapus'),
+      c.id === m.use ? h('span', { class: 'note' }, 'dipakai') : h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'pakai', id: c.id }) }, c.here ? 'Pakai' : 'Unduh')));
+  }
+  out.push(h('div', { class: 'card' }, rows), m.there && h('p', { class: 'note' }, 'Model lain (file .gguf, juga yang tanpa sensor): taruh filenya di ', h('code', {}, m.folder), ', lalu buka lagi halaman ini. File mmproj dengan awal nama yang sama membuatnya bisa melihat gambar.'));
+  // services on the internet
+  out.push(h('h2', {}, 'AI online (kalau perlu)'), h('div', { class: 'card' },
+    h('p', { class: 'note' }, 'Dipakai hanya di obrolan yang Anda alihkan dengan /online, dan jawabannya selalu ditandai ☁. Membaca chat tidak pernah lewat AI online.'),
+    D.online.map((o) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, o.name), h('small', {}, `${o.model} · ${o.knows ? 'boleh melihat catatan dan ingatan' : 'tidak tahu catatan dan ingatan'}`)), h('button', { class: 'btn', type: 'button', onclick: () => online(o) }, 'Ubah'))),
+    h('div', { class: 'in' }, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => online({}) }, '+ Tambah AI online'))));
+  return out.filter(Boolean);
+}
+
+const SERVICES = [
+  { name: 'Google AI Studio', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemma-4-31b-it', keys: 'https://aistudio.google.com/apikey' },
+  { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'google/gemma-4-26b-a4b-it:free', keys: 'https://openrouter.ai/settings/keys' },
+  { name: 'Groq', url: 'https://api.groq.com/openai/v1', model: '', keys: 'https://console.groq.com/keys' },
+  { name: 'Lainnya (format OpenAI)', url: '', model: '' },
+];
+function online(o) {
+  const url = h('input', { type: 'url', name: 'url', required: true, value: o.url ?? SERVICES[0].url }), model = text('model', o.model ?? SERVICES[0].model, { required: true }), name = text('name', o.name ?? SERVICES[0].name);
+  const where = h('p', { class: 'note' });
+  const pick = (s) => { where.replaceChildren(...(s?.keys ? ['Kunci API dibuat di ', h('a', { href: s.keys, target: '_blank', rel: 'noopener' }, new URL(s.keys).host), '.'] : [])); };
+  pick(SERVICES.find((s) => s.url === url.value));
+  const go = h('button', { class: 'btn main', disabled: !!off }, 'Simpan dan coba');
+  const form = h('form', { method: 'dialog', autocomplete: 'off', onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    go.textContent = 'Mencoba…';
+    const v = Object.fromEntries(new FormData(form));
+    const r = await send('online', { id: o.id ?? '', url: v.url, model: v.model, name: v.name, key: v.kunci, knows: v.knows === 'on' }, 'Tersambung. Alihkan obrolan dengan /online.');
+    go.disabled = false;
+    go.textContent = 'Simpan dan coba';
+    if (r) dlg.close();
+  } }, h('h2', {}, o.id ? 'Ubah AI online' : 'Tambah AI online'),
+    !o.id && field('Layanan', h('select', { onchange: (e) => { const s = SERVICES[e.target.value]; url.value = s.url; model.value = s.model; name.value = s.url ? s.name : ''; pick(s); } }, SERVICES.map((s, n) => h('option', { value: String(n) }, s.name)))),
+    field('Alamat', url), field('Model', model), field('Kunci API', h('input', { type: 'password', name: 'kunci', autocomplete: 'off', placeholder: o.key ? 'tersimpan; isi hanya untuk mengganti' : '' })), where, field('Nama', name),
+    h('div', { class: 'row', style: 'padding:14px 0 0' }, h('div', { class: 'g' }, h('b', {}, 'Boleh melihat catatan dan ingatan'), h('small', {}, 'Kalau mati, ia hanya melihat obrolan itu sendiri. Layanan gratis bisa memakai isi obrolan untuk melatih modelnya, jadi jangan dipakai untuk hal rahasia.')), h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', name: 'knows', 'aria-label': 'Boleh melihat catatan dan ingatan', checked: !!o.knows }), h('i'))),
+    h('div', { class: 'acts' }, o.id && h('button', { class: 'btn bad', type: 'button', onclick: () => { dlg.close(); send('online', { id: o.id, hapus: true }, 'Dihapus'); } }, 'Hapus'), h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Batal'), go));
+  show(form);
+}
+
+load().then(() => { if (at() === 'model') $('#model')?.scrollIntoView(); });
+if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
