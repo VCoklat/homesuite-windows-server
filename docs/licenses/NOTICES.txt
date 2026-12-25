@@ -13,19 +13,22 @@ WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautr
                in Go, https://github.com/thesyncim/gopus), coder/websocket (ISC)
 Instagram      mautrix-instagram     AGPL-3.0           https://github.com/mautrix/meta
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
-               includes ONLYOFFICE web editors (AGPL-3.0); HomeSuite removes the visitor
-               statistics script and the remote logo
+               includes ONLYOFFICE web editors (AGPL-3.0); changed by HomeSuite (offline copy, file types, blank
+               documents; no visitor statistics, no remote logo): patches/office, web/office, build/build.py
 PDF            PdfCraft (web)        MIT or Apache-2.0  https://github.com/storytold/pdfcraft
+               its program is sent in parts and kept for offline: web/pwa/pdf
 Search         degoog                AGPL-3.0           https://github.com/degoog-org/degoog
-               HomeSuite adds an offline page to its service worker
+               HomeSuite adds an offline page to its service worker and leaves out the scripts other than
+               Latin in its fonts (Google Sans, Inter, Montserrat: OFL-1.1)
 Runtime        Bun                   MIT                https://github.com/oven-sh/bun
 YouTube        TubeHaus              AGPL-3.0           https://github.com/biolend83/tubehaus
-               changed by HomeSuite to run from this folder: build/tubehaus/patch_server.py
+               changed by HomeSuite to run from this folder and to save data: build/tubehaus/patch_server.py, patch_web.py
 Reddit         Redlib                AGPL-3.0           https://github.com/Nachtalb/redlib (fork of redlib-org/redlib)
                changed by HomeSuite (framing in the RSS reader): build/tubehaus/patch_redlib.py
 RSS            yarr                  MIT                https://github.com/nkanaev/yarr
                changed by HomeSuite ("Auto full text"): build/tubehaus/patch_yarr.py
 Files          FileBrowser Quantum   Apache-2.0         https://github.com/gtsteffaniak/filebrowser
+               its icons, Material Symbols (Apache-2.0, https://github.com/google/material-design-icons), in one weight
 Manga          Suwayomi-Server       MPL-2.0            https://github.com/Suwayomi/Suwayomi-Server
                with an OpenJDK runtime (GPL-2.0 with the Classpath Exception)
 Python         CPython (embeddable)  PSF-2.0            https://www.python.org

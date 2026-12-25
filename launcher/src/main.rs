@@ -6,6 +6,7 @@ mod apps;
 mod backup;
 mod calls;
 mod email;
+mod line;
 mod media;
 mod pack;
 mod pictures;
@@ -474,7 +475,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Office",
             any(lan, p("OFFICE_PORT", 9402)),
             Some(tls_cfg.clone()),
-            sites::with_receive(sites::office(root.join("apps/office"))),
+            line::with_line(sites::with_receive(sites::office(root.join("apps/office")))),
             "https"
         );
     } else {
@@ -597,7 +598,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Files",
             any(cfg.on("FILES_LAN"), p("FILES_PORT", 8585)),
             None,
-            sites::proxied(s, "http", false),
+            sites::files(sites::proxied(s, "http", false), root.join("apps/files")),
             "http"
         );
         if let Some(l) = lines.last_mut() {

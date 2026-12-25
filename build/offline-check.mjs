@@ -49,6 +49,8 @@ async function open(name, url, ready, seconds) {
 
 const kept = (file) => `navigator.serviceWorker.ready.then(()=>caches.match('${file}',{ignoreSearch:true})).then(r=>r&&navigator.serviceWorker.controller&&'kept')`;
 const pack = `new Promise(ok=>{const c=new MessageChannel();c.port1.onmessage=e=>ok(e.data.left===0&&'complete: '+e.data.total+' files');navigator.serviceWorker.controller.postMessage({type:'OFFLINE_PACK'},[c.port2]);setTimeout(ok,2000)})`;
+// the PDF program, put together from its parts and kept whole
+const program = `navigator.serviceWorker.ready.then(()=>caches.open('pdfcraft-program')).then(c=>c.keys()).then(k=>k.length===1&&navigator.serviceWorker.controller&&window.wasmBindings&&'kept')`;
 // the editor's own frame shows its toolbar and page, and no longer the loading mask
 const editor = `(()=>{const d=document.querySelector('iframe').contentDocument;const seen=e=>e&&e.offsetWidth>0;return seen(d.querySelector('#toolbar .toolbar'))&&seen(d.querySelector('#id_viewer, #ws-canvas'))&&!seen(d.querySelector('.asc-loadmask, .loadmask'))&&'editor ready'})()`;
 const at = (n) => `https://localhost:${n}`;
@@ -56,7 +58,7 @@ const steps = {
   prepare: [
     ['start page', at(9408) + '/', kept('/ports.json'), 60],
     ['player', at(9406) + '/', kept('/index.html'), 60],
-    ['PDF', at(9403) + '/', kept('/index.html'), 180],
+    ['PDF', at(9403) + '/', program, 180],
     ['Office', at(9402) + '/home', pack, 300],
     // once an editor had been used, its own empty worker took Office's place
     ['Office, a document', at(9402) + '/editor?new=docx', editor, 180],
@@ -64,7 +66,7 @@ const steps = {
   check: [
     ['start page', at(9408) + '/', `document.querySelector('[data-app=office]').href.includes(':9402')&&document.title`, 30],
     ['player', at(9406) + '/', `document.getElementById('v')&&document.title`, 30],
-    ['PDF', at(9403) + '/', `document.querySelector('canvas')&&document.title`, 60],
+    ['PDF', at(9403) + '/', `window.wasmBindings&&document.title`, 60],
     ['Office', at(9402) + '/home', `document.querySelector('a[href*="new=docx"]')&&document.title`, 30],
     ['Office, a document', at(9402) + '/editor?new=docx', editor, 120],
     ['Office, a spreadsheet', at(9402) + '/editor?new=xlsx', editor, 120],

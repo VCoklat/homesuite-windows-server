@@ -7,12 +7,94 @@ less fetched ahead. Settings > Playback turns it off, and a quality picked in th
 that video. With the data saver on, the smallest of the formats the device plays equally well is taken
 (VP9 or AV1 where its chip decodes them) instead of the largest.
 
+A line that cannot carry the quality gets the best one that it can, until it is fast again; one picked in the
+player's menu is left alone.
+
 Home opens with the videos that stood there last time, while the new ones are fetched.
 
 Each change names the exact text it replaces, so a TubeHaus version that changed it fails loudly.
 Usage: patch_web.py <tubehaus web folder>
 """
 import os, sys
+
+LINE = """\
+  // ---- HomeSuite: a line that cannot carry the quality (1 Mbit/s on the way) gets the best one that it can, instead
+  // of a wheel every few seconds. The one wished for comes back when the line allows.
+  // the first pieces, before it is known what each quality needs
+  lineCap() {
+    const s = lineSpeed();
+    return !s ? Infinity : s < 5e5 ? 240 : s < 9e5 ? 360 : s < 2e6 ? 480 : s < 5e6 ? 720 : Infinity;
+  }
+  // six pieces side by side fill a fast line; on a slow one the first comes as late as the sixth
+  lineAhead(line = lineSpeed()) {
+    const n = TV_DEVICE ? 2 : line && line < 5e6 ? 1 : 6;
+    if (this.sp.getConfiguration().streaming.segmentPrefetchLimit !== n) this.sp.configure("streaming.segmentPrefetchLimit", n);
+  }
+  carried(h, line = lineSpeed()) {
+    if (!line || this.live) return h;
+    const fits = this.heights().filter((t) => Q(t) <= h);
+    const t = fits.find((t) => this.pickHeight(Q(t)).bandwidth <= line * 0.85) || fits[fits.length - 1];
+    return t ? Q(t) : h;
+  }
+  lineWatch() {
+    clearInterval(this.lineT);
+    let short = 0, room = 0;
+    this.lineT = setInterval(() => {
+      const v = this.video, cur = !this.native && !this.live && this.info && this.wishH != null && !this.byHand && this.curTrack();
+      const line = cur && !v.paused && !v.seeking && lineSpeed();
+      if (!line) { short = room = 0; return; }
+      this.lineAhead(line);
+      let ahead = 0;
+      for (let i = 0; i < v.buffered.length; i++)
+        if (v.buffered.start(i) <= v.currentTime + 0.2) ahead = Math.max(ahead, v.buffered.end(i) - v.currentTime);
+      const h = this.carried(this.wishH, line);
+      if (h < Q(cur) && ahead < 10) {
+        room = 0;
+        if (++short >= 2 || v.readyState < 3) { short = 0; this.lineTo(h); }
+        return;
+      }
+      short = 0;
+      // up one step at a time, with plenty of room for it
+      const next = this.heights().filter((t) => Q(t) > Q(cur) && Q(t) <= this.wishH).pop();
+      room = next && ahead > 15 && this.pickHeight(Q(next)).bandwidth <= line * 0.65 ? room + 1 : 0;
+      if (room >= 4) { room = 0; this.lineTo(Q(next)); }
+    }, 2000);
+  }
+  lineTo(h) {
+    const t = this.pickHeight(h);
+    if (!t) return;
+    this.lockH = h;
+    this.fitBuffer(t);
+    this.sp.selectVariantTrack(t, false);   // what has come already is played first
+    this.syncQualityLabel();
+  }
+"""
+
+METER = """
+// HomeSuite: how fast the line is, in bits a second: what came lately, by the time in which something was coming (sound
+// and picture come side by side, so one alone tells half of it). 0: not known.
+const pieces = [];
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries())
+      if (e.transferSize > 8000 && e.responseEnd > e.responseStart) pieces.push([e.responseStart, e.responseEnd, e.transferSize]);
+    pieces.splice(0, pieces.length - 60);
+  }).observe({ type: "resource", buffered: true });
+} catch { }
+function lineSpeed() {
+  let bytes = 0;
+  const spans = [], now = performance.now();
+  for (let i = pieces.length - 1; i >= 0 && bytes < 8e5 && pieces[i][1] > now - 9e4; i--) { bytes += pieces[i][2]; spans.push(pieces[i]); }
+  if (bytes < 1e5) {   // a new page: from the last ten minutes
+    try { const [s, at] = JSON.parse(localStorage.getItem("hs.line")); return Date.now() - at < 6e5 ? s : 0; } catch { return 0; }
+  }
+  let busy = 0, end = 0;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) { busy += Math.max(0, to - Math.max(from, end)); end = Math.max(end, to); }
+  const s = Math.round((bytes * 8000) / Math.max(busy, 1));
+  try { localStorage.setItem("hs.line", JSON.stringify([s, Date.now()])); } catch { }
+  return s;
+}
+"""
 
 FIXES = {
     "y/util.js": [
@@ -54,6 +136,17 @@ FIXES = {
         ("      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || b.bandwidth - a.bandwidth);",
          "      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) ||\n"
          "      (settings.dataSaver ? (a.videoBandwidth || 0) - (b.videoBandwidth || 0) : 0) || b.bandwidth - a.bandwidth);"),
+        # a slow line
+        ("import { installDashCapabilities } from \"./dash-capabilities.js\";\n", "import { installDashCapabilities } from \"./dash-capabilities.js\";\n" + METER),
+        ("    this.lockH = null;\n    // a reload (onError)", "    this.lockH = this.wishH = null;\n    this.byHand = false;\n    // a reload (onError)"),
+        ("      this.sp.configure(\"abr.restrictions.maxHeight\", this.live ? Infinity : this.capHeight());",
+         "      this.sp.configure(\"abr.restrictions.maxHeight\", this.live ? Infinity : Math.min(this.capHeight(), this.lineCap()));\n"
+         "      this.lineAhead();"),
+        ("    this.setQuality(h);\n  }\n  dropWatch() {", "    this.wishH = h;\n    this.setQuality(this.carried(h));\n  }\n" + LINE + "  dropWatch() {"),
+        # a quality that this device cannot decode is not wished for again
+        ("            else if (lower) this.setQuality(Q(lower));", "            else if (lower) this.setQuality(this.wishH = Q(lower));"),
+        ("    this.dropWatch();\n    this.setupCaptions();", "    this.dropWatch();\n    this.lineWatch();\n    this.setupCaptions();"),
+        ("    if (a === \"quality\") { this.setQuality(+val);", "    if (a === \"quality\") { this.byHand = true; this.setQuality(+val);"),
     ],
 }
 

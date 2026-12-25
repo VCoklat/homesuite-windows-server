@@ -137,6 +137,19 @@ Memakainya:
 Sandi aplikasi disimpan terenkripsi di PC ini (data\chat\email). Email dibaca langsung dari Gmail/Yahoo
 oleh PC ini, tanpa layanan lain. Matikan: CHAT_EMAIL_ENABLE=0 di homesuite.env.
 
+JARINGAN LAMBAT (1 MBPS, LEWAT TAILSCALE)
+Dari luar rumah HomeSuite menyesuaikan diri sendiri; tidak ada yang perlu diatur.
+  - Gambar (halaman manga, foto di Chat, Reddit) dikirim sebagai AVIF, sekitar sepertiga ukurannya, dan tidak
+    lebih lebar dari yang bisa ditampilkan layar. File asli di PC tidak berubah; menyimpan foto tetap menyimpan
+    yang asli. Tiga halaman manga berikutnya disiapkan selagi Anda membaca.
+    Di rumah gambar asli yang dikirim. Atur: HOMESUITE_LIGHT_PICTURES di homesuite.env.
+  - Salinan offline Office (sekitar 60 MB) hanya diunduh di WiFi rumah atau jaringan yang cepat. Di jaringan lambat
+    muncul pilihan "Unduh sekarang". Setelah HomeSuite diperbarui, hanya file yang berubah yang diunduh lagi.
+  - PDF mengunduh programnya sekali saja (23 MB) dengan persentase; kalau terputus, dilanjutkan dari situ.
+  - TubeHaus menurunkan kualitas saat jaringan tidak kuat, supaya video tidak berhenti-berhenti, dan menaikkannya lagi
+    kalau jaringan membaik. Kualitas yang Anda pilih sendiri di pemutar tidak diubah.
+Supaya lancar di luar: buka Office, PDF, Chat, dan Pemutar sekali di WiFi rumah dari HP itu.
+
 APLIKASI HOMESUITE (SATU APLIKASI UNTUK SEMUA)
 https://<IP-PC>:9408 adalah halaman awal yang bisa dipasang sebagai aplikasi (Instal aplikasi di
 kolom alamat, atau menu ⋮ > Instal aplikasi di HP). Setelah dipasang:

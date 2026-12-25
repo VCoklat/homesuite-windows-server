@@ -10,7 +10,7 @@ web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit).
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
 --platform linux fetches Linux binaries, for a local test run.
 """
-import argparse, glob, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile
+import argparse, glob, gzip, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, zipfile, zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -258,6 +258,13 @@ def part_tools(out, v, args, record):
             o.write(blob)
         chmod_x(os.path.join(bindir, "filebrowser"))
     record["filebrowser"] = tag
+    # its icons, 3.8 MB in every weight and size: the one weight it uses is an eighth of that (the launcher sends this)
+    font = fetch(f"https://raw.githubusercontent.com/{repo}/{tag}/frontend/public/fonts/material-symbols.woff2")
+    light = lighter_font(font, GRAD=0, opsz=24, wght=400)
+    os.makedirs(os.path.join(out, "apps", "files"), exist_ok=True)
+    with open(os.path.join(out, "apps", "files", "material-symbols.woff2"), "wb") as o:
+        o.write(light)
+    print(f"  files: icons {len(font) >> 10} KB -> {len(light) >> 10} KB", flush=True)
 
     if not args.no_manga:
         repo, tag = v["SUWAYOMI"].split()
@@ -361,17 +368,19 @@ def jlink_manga(swdir, jdk, record):
     print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
 
 
-def finish_worker(path, **values):
+def finish_worker(path, kept_first=False, **values):
     """Fills in a service worker's __NAME__ places and web/pwa/silent.js. What comes out must really be a worker that
-    answers offline: once this wrote an empty file, and the player could not be opened with the server off."""
+    answers offline: once this wrote an empty file, and the player could not be opened with the server off.
+    `kept_first`: one that answers from what it kept, and so never waits for a server that is switched off."""
     s = open(path, encoding="utf-8").read()
-    values["/* __SILENT__ */"] = open(os.path.join(REPO, "web", "pwa", "silent.js"), encoding="utf-8").read()
+    if not kept_first:
+        values["/* __SILENT__ */"] = open(os.path.join(REPO, "web", "pwa", "silent.js"), encoding="utf-8").read()
     for place, value in values.items():
         place = place if place.startswith("/*") else f"__{place}__"
         if s.count(place) != 1:
             sys.exit(f"{path}: expected one {place}, found {s.count(place)}")
         s = s.replace(place, value)
-    if "respondWith(" not in s or "hsServerOr(" not in s:
+    if "respondWith(" not in s or not kept_first and "hsServerOr(" not in s:
         sys.exit(f"{path}: does not answer offline")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(s)
@@ -476,8 +485,44 @@ def trim_office(dest):
     print(f"  office: left out {gone // (1024 * 1024)} MB that HomeSuite never loads", flush=True)
 
 
+def blank_documents(dest):
+    """New documents start the way Word's and PowerPoint's do: Calibri, English names, A4. The editors bring Chinese
+    templates (font 等线, justified text, slide layouts called 标题幻灯片), which besides made the first opening of any new
+    document fetch two Chinese fonts, 10 of its 18 MB.
+
+    web/office/blank-*.txt are web/office/blank.docx and blank.pptx in the editors' own format (made once with the
+    editors' converter: AscCommon.x2t.convertToBin in an open editor, then "DOCY;v5;<length>;<base64>")."""
+    for app, name in (("documenteditor", "docx"), ("presentationeditor", "pptx")):
+        text = open(os.path.join(REPO, "web", "office", f"blank-{name}.txt"), encoding="ascii").read().strip()
+        p = os.path.join(dest, "web-apps", "apps", app, "main", "app.js")
+        s = open(p, encoding="utf-8", newline="").read()
+        s, n = re.subn(r'binary:"%s;v\d+;\d+;[A-Za-z0-9+/=]*"' % text[:4], lambda _: f'binary:"{text}"', s)
+        if n != 1:
+            sys.exit(f"{p}: {n} blank documents found, not 1; blank_documents needs updating")
+        with open(p, "w", encoding="utf-8", newline="") as o:
+            o.write(s)
+    # Calibri is shown with Carlito, whose bold and italic are there but were not used for it: Word files broke their
+    # lines in other places than in Word
+    p = os.path.join(dest, "sdkjs", "common", "AllFonts.js")
+    s = open(p, encoding="utf-8", newline="").read()
+    all_four = re.search(r'\["Carlito",([-0-9,]+)\]', s).group(1)
+    s, n = re.subn(r'\["Calibri",([-0-9,]+)\]', f'["Calibri",{all_four}]', s)
+    if n != 1 or "-1" in all_four:
+        sys.exit(f"{p}: the font catalog changed; blank_documents needs updating")
+    with open(p, "w", encoding="utf-8", newline="") as o:
+        o.write(s)
+
+
+# what an editor asks for first, in this order; the rest of the offline pack follows
+OFFICE_FIRST = [re.compile(r) for r in (
+    r"/$|/(home|editor|history|manifest\.json|hs-receive)$|/[^/]+\.js(on)?$", r"/assets/", r"/(hs|img|libs)/",
+    r"/web-apps/apps/(documenteditor|spreadsheeteditor|presentationeditor|pdfeditor)/main/(index\.html|app\.js|code\.js|resources/css/|locale/)",
+    r"/sdkjs/(word|cell|slide|pdf)/", r"/sdkjs/common/(AllFonts\.js|libfont/|wasm/|hash/|zlib/|Images/)", r"/web-apps/vendor/",
+    r"/fonts/", r"/web-apps/")]
+
+
 def write_office_pack(dest):
-    """offline-pack.json: what the service worker fetches in the background so every editor opens offline."""
+    """offline-files.json: what the service worker fetches in the background so every editor opens offline."""
     files = ["/", "/home", "/editor", "/history", "/manifest.json", "/hs-receive"]
     # the pages' own bundles, followed import by import; the opt-in AI panel (6 MB, online only) stays out
     adir = os.path.join(dest, "assets")
@@ -498,10 +543,10 @@ def write_office_pack(dest):
         top = rel.split("/")[0]
         for f in fs:
             path = "/" + (f if rel == "." else rel + "/" + f)
-            if f.endswith((".gz", ".map", ".md", ".txt")) or f == ".precompressed":
+            if f.endswith((".gz", ".map", ".md", ".txt")) or f == ".precompressed" or f.endswith(".br") and f[:-3] in fs:
                 continue
             if rel == ".":
-                if f.endswith((".js", ".json")) and f not in ("sw.js", "document_editor_service_worker.js", "offline-pack.json"):
+                if f.endswith((".js", ".json")) and f not in ("sw.js", "document_editor_service_worker.js", "offline-pack.json", "offline-files.json"):
                     files.append(path)
                 continue
             if top == "assets" and f not in shell:
@@ -525,11 +570,27 @@ def write_office_pack(dest):
         sys.exit(f"font catalog changed, not found: {sorted(set(OFFICE_PACK_FAMILIES) - found)}")
     if set(OFFICE_PACK_EXTRA) - found:
         print(f"  office: not in the font catalog (left out): {sorted(set(OFFICE_PACK_EXTRA) - found)}", flush=True)
-    size = sum(os.path.getsize(os.path.join(dest, *p.strip("/").split("/"))) for p in files
-               if os.path.isfile(os.path.join(dest, *p.strip("/").split("/"))))
+    # [path, hash of the content, bytes on the line (about)]: the worker fetches a file anew only when its content changed
+    listed, size = [], 0
+    for path in set(files):
+        p = os.path.join(dest, *path.strip("/").split("/"))
+        if path == "/" or not os.path.isfile(p):
+            listed.append([path, "", 0])
+            continue
+        data = open(p, "rb").read()
+        line = len(data)
+        if line > 8192 and not path.endswith((".png", ".br", ".woff2", ".gif", ".jpg", ".cur")):
+            line = min(line, len(zlib.compress(data, 6)) * 86 // 100)  # sent as brotli, a little smaller than this
+        size += line
+        listed.append([path, hashlib.sha256(data).hexdigest()[:16], line])
+    listed.sort(key=lambda f: (next((i for i, r in enumerate(OFFICE_FIRST) if r.match(f[0])), 99), f[0]))
+    with open(os.path.join(dest, "offline-files.json"), "w", encoding="utf-8") as o:
+        json.dump({"files": listed}, o, separators=(",", ":"))
+    # the worker of HomeSuite 0.8.7 and older, still at work on a device when this version is first opened, reads plain
+    # names here: nothing more for it to do
     with open(os.path.join(dest, "offline-pack.json"), "w", encoding="utf-8") as o:
-        json.dump({"files": sorted(set(files))}, o, separators=(",", ":"))
-    print(f"  office: offline pack of {len(files)} files, {size // (1024 * 1024)} MB", flush=True)
+        o.write('{"files":[]}')
+    print(f"  office: offline pack of {len(listed)} files, {size // (1024 * 1024)} MB on the line", flush=True)
 
 
 def part_office(out, v, args, record):
@@ -572,6 +633,7 @@ def part_office(out, v, args, record):
     with open(os.path.join(dest, "document_editor_service_worker.js"), "w", encoding="utf-8") as o:
         o.write('// HomeSuite: what older pages of the editors ask for; the same worker as the rest of Office\nimportScripts("/sw.js");\n')
     finish_worker(os.path.join(dest, "sw.js"))
+    blank_documents(dest)
     write_office_pack(dest)
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))
@@ -585,6 +647,66 @@ def part_office(out, v, args, record):
              launch_handler={"client_mode": "focus-existing"})
     json.dump(m, open(mpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     record["newoffice"] = v["NEWOFFICE"]
+
+
+def need(module):
+    """a Python package that only the build uses: this machine's, or fetched for it"""
+    import importlib
+    try:
+        return importlib.import_module(module)
+    except ImportError:
+        there = tempfile.mkdtemp()
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
+                               "--target", there, "brotli==1.2.0", "fonttools==4.67.0"])
+        sys.path.insert(0, there)
+        importlib.invalidate_caches()
+        return importlib.import_module(module)
+
+
+LATIN = "U+0020-024F,U+02B0-036F,U+1E00-1EFF,U+2000-209F,U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2212-2265,U+25A0-25FF,U+FB00-FB06,U+FFFD"
+
+
+def lighter_font(data, latin=False, **axes):
+    """a .woff2 without the scripts that nobody here reads, and with `axes` held at one value"""
+    need("brotli")
+    need("fontTools")
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+    f = TTFont(io.BytesIO(data))
+    if axes:
+        f = instancer.instantiateVariableFont(f, axes)
+    plain = io.BytesIO()
+    f.flavor = None
+    f.save(plain)
+    f = TTFont(io.BytesIO(plain.getvalue()))
+    if latin:
+        o = subset.Options()
+        o.hinting = False
+        o.notdef_outline = True
+        s = subset.Subsetter(o)
+        s.populate(unicodes=[c for r in LATIN.split(",") for lo, hi in [(r[2:].split("-") * 2)[:2]] for c in range(int(lo, 16), int(hi, 16) + 1)])
+        s.subset(f)
+    out = io.BytesIO()
+    f.flavor = "woff2"
+    f.save(out)
+    return out.getvalue()
+
+
+def split_program(path, size=8 << 20):
+    """<path> becomes <path>.0.br, <path>.1.br, ...; gives [[bytes, bytes on the line], ...]"""
+    brotli = need("brotli")
+    from concurrent.futures import ThreadPoolExecutor
+    data = open(path, "rb").read()
+    parts = [data[i:i + size] for i in range(0, len(data), size)]
+    with ThreadPoolExecutor(os.cpu_count() or 2) as pool:  # brotli lets go of Python's lock while it works
+        packed = list(pool.map(lambda p: brotli.compress(p, quality=11, lgwin=23), parts))
+    for i, p in enumerate(packed):
+        with open(f"{path}.{i}.br", "wb") as o:
+            o.write(p)
+    os.remove(path)
+    print(f"  pdf: the program in {len(parts)} parts, {len(data) >> 20} MB, {sum(map(len, packed)) >> 20} MB on the line", flush=True)
+    return [[len(p), len(q)] for p, q in zip(parts, packed)]
 
 
 def part_pdf(out, v, record):
@@ -609,21 +731,32 @@ def part_pdf(out, v, record):
     html = open(idx, encoding="utf-8").read()
     if "</head>" not in html:
         sys.exit("PdfCraft index.html has no </head>; the PWA patch needs updating")
+    # The program (116 MB) goes out in parts, packed as tightly as brotli can: 20 MB instead of 27, and a line that
+    # breaks does not start anew. The page puts them together (hsProgram in register.html).
+    program = re.search(r"module_or_path: '(\./(pdfcraft-web-[0-9a-f]+_bg\.wasm))'", html)
+    html, preloads = re.subn(r'<link rel="preload" href="\./pdfcraft-web-[0-9a-f]+_bg\.wasm"[^>]*>', "", html)
+    if not program or preloads != 1:
+        sys.exit("PdfCraft's index.html loads its program in another way now; part_pdf needs updating")
+    wasm = os.path.join(dest, program.group(2))
+    sizes = split_program(wasm)
+    html = html.replace(program.group(0), f"module_or_path: hsProgram('{program.group(1)}', {json.dumps(sizes, separators=(',', ':'))})")
     html = html.replace("</head>", open(os.path.join(pwa, "register.html"), encoding="utf-8").read() + "  </head>", 1)
     open(idx, "w", encoding="utf-8").write(html)
-    # offline: the page, its scripts and WebAssembly; the OCR models stay on demand (cached when used)
-    files = []
+    # offline: the page and its scripts; the OCR models stay on demand (cached when used)
+    files, contents = [], hashlib.sha256()
     for base, _, fs in os.walk(dest):
         for f in fs:
             rel = "/" + os.path.relpath(os.path.join(base, f), dest).replace("\\", "/")
-            if rel.startswith(("/models/", "/licenses/")) or rel.endswith((".md", ".gz", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE")) or rel == "/sw.js":
+            if rel.startswith(("/models/", "/licenses/")) or rel.endswith((".md", ".gz", ".br", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE")) or rel == "/sw.js":
                 continue
             files.append(rel)
     files.sort()
-    ver = hashlib.sha256("".join(f"{f}:{os.path.getsize(os.path.join(dest, f[1:]))}" for f in files).encode()).hexdigest()[:12]
+    for f in files:
+        contents.update(f.encode() + b"\0" + hashlib.sha256(open(os.path.join(dest, f[1:]), "rb").read()).digest())
     files.append("/hs-receive")  # the launcher's: takes the files that the HomeSuite app hands over
     shutil.copyfile(os.path.join(pwa, "sw.js"), os.path.join(dest, "sw.js"))
-    finish_worker(os.path.join(dest, "sw.js"), VERSION=ver, PRECACHE=json.dumps(files, indent=1))
+    finish_worker(os.path.join(dest, "sw.js"), kept_first=True, VERSION=contents.hexdigest()[:12], PRECACHE=json.dumps(files, indent=1),
+                  PROGRAM=json.dumps(["/" + program.group(2), len(sizes)]))
     record["pdfcraft"] = pv
 
 
@@ -638,6 +771,26 @@ def part_search(out, v, args, record):
         s += open(os.path.join(REPO, "web", "pwa", "search", "sw-offline.js"), encoding="utf-8").read()
         open(sw, "w", encoding="utf-8").write(s)
         finish_worker(sw)
+    # a megabyte of letters in every script came before the page was drawn, and until then its text could not be seen
+    theme = os.path.join(dest, "src", "public", "themes", "degoog-theme")
+    css = open(os.path.join(theme, "style.css"), encoding="utf-8").read()
+    was = now = 0
+    for face in re.findall(r"@font-face \{[^}]*\}", css):
+        rel = re.search(r'url\("(fonts/[^"]+\.woff2)"\)', face)
+        if not rel:
+            sys.exit("Cari's fonts are declared in another way now; part_search needs updating")
+        p = os.path.join(theme, *rel.group(1).split("/"))
+        data = open(p, "rb").read()
+        light = lighter_font(data, latin=True, **({"opsz": 14} if "opsz" in rel.group(1) else {}))
+        was, now = was + len(data), now + len(light)
+        with open(p, "wb") as o:
+            o.write(light)
+        css = css.replace(face, face.replace("font-display: block;", "font-display: swap;").replace("}", f"  unicode-range: {LATIN};\n}}"))
+    if not was:
+        sys.exit("Cari has no fonts of its own any more; part_search needs updating")
+    with open(os.path.join(theme, "style.css"), "w", encoding="utf-8", newline="\n") as o:
+        o.write(css)
+    print(f"  search: fonts {was >> 10} KB -> {now >> 10} KB", flush=True)
     man = os.path.join(dest, "src", "public", "favicon", "site.webmanifest")
     m = json.load(open(man, encoding="utf-8"))
     m.update(short_name="Cari", id="/")

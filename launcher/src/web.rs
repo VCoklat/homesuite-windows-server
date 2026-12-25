@@ -336,14 +336,12 @@ pub async fn send_file(
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let etag = format!("\"{:x}-{:x}\"", mtime, meta.len());
     let mut resp = Response::new(empty());
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(opts.content_type.unwrap_or_else(|| mime(path))).unwrap(),
     );
-    h.insert(header::ETAG, HeaderValue::from_str(&etag).unwrap());
     h.insert(
         header::LAST_MODIFIED,
         HeaderValue::from_str(&httpdate::fmt_http_date(
@@ -352,34 +350,48 @@ pub async fn send_file(
         .unwrap(),
     );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    // The plain file and its packed copies each have a tag of their own. A download that broke off is carried on from
+    // where it stopped (Range with If-Range: the tag): the middle of another form would ruin the file.
+    let base = format!("{:x}-{:x}", mtime, meta.len());
+    let etag = |form: &str| match form {
+        "" => format!("\"{base}\""),
+        f => format!("\"{base}-{f}\""),
+    };
+    let asked = |n: header::HeaderName| req_headers.get(n).and_then(|v| v.to_str().ok());
     if opts.status == StatusCode::OK {
-        if let Some(inm) = req_headers
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok())
-        {
-            if inm
+        if let Some(inm) = asked(header::IF_NONE_MATCH) {
+            let known = inm
                 .split(',')
-                .any(|t| t.trim().trim_start_matches("W/") == etag)
-            {
+                .map(|t| t.trim().trim_start_matches("W/"))
+                .find(|t| ["", "br", "gz"].iter().any(|f| *t == etag(f)));
+            if let Some(t) = known {
+                resp.headers_mut()
+                    .insert(header::ETAG, HeaderValue::from_str(t).unwrap());
                 *resp.status_mut() = StatusCode::NOT_MODIFIED;
                 return resp;
             }
         }
     }
-    let range = req_headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
+    let mut range = asked(header::RANGE).map(|s| s.to_string());
+    let mut form = "";
+    if range.is_some() {
+        if let Some(tag) = asked(header::IF_RANGE) {
+            match ["", "br", "gz"].into_iter().find(|f| tag == etag(f)) {
+                Some(f) => form = f,
+                // another version, or a date: the whole file
+                None => range = None,
+            }
+        }
+    }
     let accepts = |enc: &str| {
-        req_headers
-            .get(header::ACCEPT_ENCODING)
-            .and_then(|v| v.to_str().ok())
+        asked(header::ACCEPT_ENCODING)
             .map(|s| s.split(',').any(|e| e.trim().starts_with(enc)))
             .unwrap_or(false)
     };
     let mut file_path = path.to_path_buf();
     let mut len = meta.len();
-    if opts.gzip && range.is_none() {
+    let mut sent = "";
+    if opts.gzip {
         // brotli first (smaller), then gzip
         for (ext, name) in [("br", "br"), ("gz", "gzip")] {
             let c = PathBuf::from(format!("{}.{ext}", path.display()));
@@ -388,15 +400,26 @@ pub async fn send_file(
             };
             resp.headers_mut()
                 .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-            if accepts(name) && cm.modified().ok() >= meta.modified().ok() {
+            let wanted = if range.is_some() {
+                form == ext
+            } else {
+                accepts(name)
+            };
+            if wanted && cm.modified().ok() >= meta.modified().ok() {
                 file_path = c;
                 len = cm.len();
+                sent = ext;
                 resp.headers_mut()
                     .insert(header::CONTENT_ENCODING, HeaderValue::from_static(name));
                 break;
             }
         }
     }
+    if sent != form {
+        range = None; // the packed copy that was begun is gone
+    }
+    resp.headers_mut()
+        .insert(header::ETAG, HeaderValue::from_str(&etag(sent)).unwrap());
     let (mut start, mut end) = (0u64, len.saturating_sub(1));
     if let Some(r) = range.as_deref().and_then(|r| r.strip_prefix("bytes=")) {
         if !r.contains(',') {
@@ -685,4 +708,79 @@ pub fn incoming_to_resp(r: Response<Incoming>) -> Resp {
     let (mut parts, body) = r.into_parts();
     strip_hop(&mut parts.headers);
     Response::from_parts(parts, body.map_err(io_err).boxed())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn ask(p: &Path, headers: &[(&'static str, &str)]) -> (u16, String, String, Bytes) {
+        let mut h = HeaderMap::new();
+        for (k, v) in headers {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        let r = send_file(&h, &Method::GET, p, FileOpts::default()).await;
+        let of = |n: &str| {
+            r.headers()
+                .get(n)
+                .map(|v| v.to_str().unwrap().to_string())
+                .unwrap_or_default()
+        };
+        let (status, enc, tag) = (r.status().as_u16(), of("content-encoding"), of("etag"));
+        (
+            status,
+            enc,
+            tag,
+            r.into_body().collect().await.unwrap().to_bytes(),
+        )
+    }
+
+    /// A download that broke off goes on in the form it was begun in, or starts anew.
+    #[tokio::test]
+    async fn broken_downloads_go_on() {
+        let dir = std::env::temp_dir().join(format!("hs-send-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.js");
+        std::fs::write(&p, b"the plain file, as it is").unwrap();
+        std::fs::write(dir.join("a.js.br"), b"PACKED-copy").unwrap();
+        let br = ("accept-encoding", "gzip, deflate, br");
+
+        let (s, e, plain, b) = ask(&p, &[]).await;
+        assert_eq!(
+            (s, e.as_str(), &b[..]),
+            (200, "", &b"the plain file, as it is"[..])
+        );
+        let (s, e, packed, b) = ask(&p, &[br]).await;
+        assert_eq!((s, e.as_str(), &b[..]), (200, "br", &b"PACKED-copy"[..]));
+        assert_ne!(plain, packed);
+        for t in [&plain, &packed] {
+            assert_eq!(ask(&p, &[br, ("if-none-match", t)]).await.0, 304);
+        }
+        assert_eq!(ask(&p, &[br, ("if-none-match", "\"other\"")]).await.0, 200);
+
+        let range = ("range", "bytes=7-");
+        let (s, e, _, b) = ask(&p, &[br, range, ("if-range", &packed)]).await;
+        assert_eq!((s, e.as_str(), &b[..]), (206, "br", &b"copy"[..]));
+        let (s, e, _, b) = ask(&p, &[br, range, ("if-range", &plain)]).await;
+        assert_eq!(
+            (s, e.as_str(), &b[..]),
+            (206, "", &b"in file, as it is"[..])
+        );
+        // a player's own request for a piece is about the plain file
+        let (s, e, _, b) = ask(&p, &[br, range]).await;
+        assert_eq!(
+            (s, e.as_str(), &b[..]),
+            (206, "", &b"in file, as it is"[..])
+        );
+        // the file is another one by now: all of it
+        let (s, e, _, b) = ask(&p, &[br, range, ("if-range", "\"old\"")]).await;
+        assert_eq!((s, e.as_str(), &b[..]), (200, "br", &b"PACKED-copy"[..]));
+        std::fs::remove_file(dir.join("a.js.br")).unwrap();
+        let (s, e, _, b) = ask(&p, &[br, range, ("if-range", &packed)]).await;
+        assert_eq!(
+            (s, e.as_str(), &b[..]),
+            (200, "", &b"the plain file, as it is"[..])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -40,8 +40,77 @@
           openFiles(await Promise.all(params.files.map((h) => h.getFile())));
         });
       }
+      // The program is 116 MB, some 20 on the line. It comes in parts: a slow line shows how far it is, and one that
+      // breaks, or a page that is closed, carries on where it stopped (the parts stay in the browser's own cache).
+      // Afterwards it is kept whole, for the next time and for offline.
+      const hsProgram = async (path, sizes) => {
+        const name = new URL(path, location.href).pathname;
+        const kept = 'caches' in window && (await caches.match(name).catch(() => null));
+        if (kept) return kept;
+        const raw = sizes.map((s) => s[0]);
+        const total = sizes.reduce((sum, s) => sum + s[1], 0);
+        const got = sizes.map(() => 0);
+        const box = document.createElement('div');
+        box.setAttribute('role', 'status');
+        box.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;' +
+          'font:16px/1.5 system-ui,sans-serif;color:#555;background:Canvas;color:CanvasText;padding:24px';
+        const say = (more) => {
+          const on = got.reduce((sum, share, i) => sum + share * sizes[i][1], 0);
+          box.textContent = `Menyiapkan PDF: ${Math.floor((on * 100) / total)}% dari ${Math.round(total / 1048576)} MB, hanya sekali.${more || ''}`;
+        };
+        const slow = setTimeout(() => { say(); document.body.append(box); }, 700);
+        const part = async (i) => {
+          for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+            try {
+              const res = await fetch(`${name}.${i}`);
+              if (!res.ok) throw new Error(res.status);
+              const whole = new Uint8Array(raw[i]);
+              let at = 0;
+              const reader = res.body.getReader();
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                whole.set(value, at);
+                at += value.length;
+                got[i] = at / raw[i];
+                say();
+              }
+              if (at !== raw[i]) throw new Error('cut short');
+              return whole;
+            } catch (e) {
+              got[i] = 0;
+              say(' Menunggu jaringan…');
+              await new Promise((ok) => setTimeout(ok, wait));
+            }
+          }
+        };
+        const coming = [];
+        let next = 0;
+        const body = new ReadableStream({
+          async pull(to) {
+            while (coming.length < 2 && next < sizes.length) coming.push(part(next++));
+            to.enqueue(await coming.shift());
+            if (!coming.length && next === sizes.length) {
+              clearTimeout(slow);
+              box.textContent = 'Membuka PDF…';
+              to.close();
+            }
+          },
+        }, { highWaterMark: 0 });
+        const res = new Response(body, { headers: { 'content-type': 'application/wasm' } });
+        if ('caches' in window) {
+          const copy = res.clone();
+          window.hsKeeping = caches.open('pdfcraft-program').then((c) => c.put(name, copy)).catch(() => {});
+        }
+        addEventListener('TrunkApplicationStarted', () => box.remove(), { once: true });
+        return res;
+      };
       if ('serviceWorker' in navigator) {
-        addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+        // after the program has come: until then the line belongs to it
+        addEventListener('TrunkApplicationStarted', async () => {
+          await window.hsKeeping;
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        }, { once: true });
         navigator.storage?.persist?.().catch(() => {}); // the copy for offline is not thrown away when space runs low
       }
     </script>

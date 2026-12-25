@@ -1,25 +1,25 @@
 From 7276d4d6856f8f234e6d3a66ec510b8b51853a80 Mon Sep 17 00:00:00 2001
 From: HomeSuite <homesuite@localhost>
-Date: Fri, 25 Dec 2026 03:10:00 +0000
+Date: Fri, 25 Dec 2026 13:50:00 +0000
 Subject: [PATCH] HomeSuite: offline for every editor (also after one was used,
- and with a server that never answers), every Office format, open with the
- installed app
+ and with a server that never answers; fetched only over a line with room, and
+ renewed file by file), every Office format, open with the installed app
 
 ---
  bin/locale-fill.mjs                        |   2 +-
- index.ts                                   |  41 +++++-
+ index.ts                                   |  41 +++-
  lib/document.ts                            |   5 +-
  lib/onlyoffice/guards/brand.ts             |   2 +-
  lib/open-file.ts                           |   5 +-
  lib/save-target.ts                         |   8 +
- packages/shared/src/document-utils.ts      |  42 ++++--
- packages/shared/src/i18n.ts                |  51 +------
+ packages/shared/src/document-utils.ts      |  42 ++--
+ packages/shared/src/i18n.ts                |  51 +----
  public/open-local.js                       |   5 +-
  public/sdkjs/common/wasm/x2t/x2t_helper.js |   9 +-
- public/sw-register.js                      |  57 ++++++++
- public/sw.js                               | 162 +++++++++++++++++----
+ public/sw-register.js                      | 108 +++++++++++
+ public/sw.js                               | 254 ++++++++++++++++++++++---
  src/layouts/AppLayout.astro                |   2 +
- 13 files changed, 299 insertions(+), 92 deletions(-)
+ 13 files changed, 442 insertions(+), 92 deletions(-)
 
 diff --git a/bin/locale-fill.mjs b/bin/locale-fill.mjs
 index 17fbde7..b928969 100644
@@ -362,30 +362,77 @@ index b336e0d..5d5c048 100644
  
          this.WORKING_DIRS = [
 diff --git a/public/sw-register.js b/public/sw-register.js
-index a01a8e3..71e2d03 100644
+index a01a8e3..864dac2 100644
 --- a/public/sw-register.js
 +++ b/public/sw-register.js
-@@ -150,9 +150,66 @@
+@@ -150,9 +150,117 @@
  
    global.__createSwUpdater = createSwUpdater;
  
 +  /**
-+   * HomeSuite: says how far the offline copy is until it is complete (public/sw.js, offline-pack.json).
-+   * Nothing is shown when it already was.
++   * HomeSuite: says how far the offline copy is until it is complete (public/sw.js, offline-files.json).
++   * Nothing is shown when it already was. While it waits for a better line it says so, once a day, with a button.
 +   */
 +  function showOfflinePack(nav) {
++    var DAY = 86400000;
 +    var box = null;
 +    var unanswered = 0;
-+    function say(text) {
++    var pressed = false;
++    function say(text, buttons) {
 +      if (!box) {
 +        box = global.document.createElement('div');
 +        box.setAttribute('role', 'status');
 +        box.style.cssText =
 +          'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;padding:8px 14px;border-radius:18px;' +
-+          'background:#1f2937;color:#fff;font:14px/1.3 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);max-width:90vw;text-align:center';
++          'background:#1f2937;color:#fff;font:14px/1.3 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);' +
++          'max-width:90vw;width:max-content;box-sizing:border-box;text-align:center';
 +        global.document.body.appendChild(box);
 +      }
 +      box.textContent = text;
++      (buttons || []).forEach(function (button) {
++        var b = global.document.createElement('button');
++        b.type = 'button';
++        b.textContent = button[0];
++        b.style.cssText =
++          'margin:4px 0 4px 10px;padding:7px 12px;border:0;border-radius:14px;font:inherit;cursor:pointer;' + button[1];
++        b.onclick = button[2];
++        box.appendChild(b);
++      });
++    }
++    function close() {
++      if (box) box.remove();
++      box = null;
++    }
++    function seen(set) {
++      try {
++        if (set) global.localStorage.setItem('hs-pack-told', String(Date.now()));
++        return Number(global.localStorage.getItem('hs-pack-told')) > Date.now() - DAY;
++      } catch {
++        return false;
++      }
++    }
++    function tellWaiting(pack) {
++      if (seen()) return close();
++      seen(true);
++      say(
++        'Mode offline belum lengkap (' +
++          Math.max(1, Math.round(pack.bytes / 1048576)) +
++          ' MB lagi). ' +
++          (pack.waits === 'home' ? 'Dilanjutkan di WiFi rumah.' : 'Dilanjutkan saat jaringan lebih cepat.'),
++        [
++          [
++            'Unduh sekarang',
++            'background:#2b6cd8;color:#fff',
++            function () {
++              pressed = true;
++              unanswered = 0;
++              say('Menyiapkan mode offline…');
++              ask();
++            },
++          ],
++          ['Nanti', 'background:transparent;color:#cbd5e1', close],
++        ],
++      );
 +    }
 +    function ask() {
 +      var worker = nav.serviceWorker.controller;
@@ -395,8 +442,13 @@ index a01a8e3..71e2d03 100644
 +          var pack = event.data || {};
 +          if (typeof pack.left !== 'number') {
 +            unanswered += 1;
++          } else if (pack.looking && !box) {
++            // comparing, and trying the line: nothing to say yet
 +          } else if (pack.full) {
 +            say('Penyimpanan di perangkat ini penuh, jadi mode offline belum lengkap');
++            return;
++          } else if (pack.left > 0 && pack.waits) {
++            tellWaiting(pack);
 +            return;
 +          } else if (pack.left > 0) {
 +            say(
@@ -407,15 +459,14 @@ index a01a8e3..71e2d03 100644
 +          } else {
 +            if (box) {
 +              say('Siap dipakai offline');
-+              global.setTimeout(function () {
-+                box.remove();
-+              }, 5000);
++              global.setTimeout(close, 5000);
 +            }
 +            return;
 +          }
 +          if (unanswered < 40) global.setTimeout(ask, 1500);
 +        };
-+        worker.postMessage({ type: 'OFFLINE_PACK' }, [channel.port2]);
++        worker.postMessage({ type: 'OFFLINE_PACK', now: pressed }, [channel.port2]);
++        pressed = false;
 +      } else if ((unanswered += 1) < 40) {
 +        global.setTimeout(ask, 1500);
 +      }
@@ -433,7 +484,7 @@ index a01a8e3..71e2d03 100644
    }
  })(window);
 diff --git a/public/sw.js b/public/sw.js
-index 6aee9d9..1542f3d 100644
+index 6aee9d9..2c31a4d 100644
 --- a/public/sw.js
 +++ b/public/sw.js
 @@ -19,7 +19,18 @@ const CORE_CACHE = `document-editor-core-${CACHE_VERSION}`;
@@ -528,7 +579,7 @@ index 6aee9d9..1542f3d 100644
 +                // The bigger the file the likelier that is, which is backwards: the
 +                // 13.7 MB SDK is the one entry most worth keeping. Surfaced as a CI
 +                // flake where the last file of a warm-up was missing from the cache.
-+                event.waitUntil(putInRuntimeCache(event.request, networkResponse.clone()));
++                event.waitUntil(putInRuntimeCache(plainName(event.request), networkResponse.clone()));
 +              }
 +              return networkResponse;
 +            }),
@@ -587,7 +638,7 @@ index 6aee9d9..1542f3d 100644
          // `cache: 'no-cache'` on the revalidation too: without it this fetch can be served
          // from the browser's HTTP cache, so the "revalidate" half of stale-while-revalidate
          // never actually reaches the server and the entry can never converge.
-@@ -433,8 +465,88 @@ self.addEventListener('fetch', (event) => {
+@@ -433,8 +465,180 @@ self.addEventListener('fetch', (event) => {
              return cachedResponse;
            });
  
@@ -620,47 +671,136 @@ index 6aee9d9..1542f3d 100644
 +  return packCopy(request).then((hit) => hit || caches.match(plainName(request), { ignoreSearch: true }));
 +};
 +
-+// offline-pack.json (written by the HomeSuite build): the app shell plus every editor's engine, interface and
-+// the fonts a new document uses. Fetched in the background, a few at a time, skipping what is already cached;
-+// a worker stopped halfway simply carries on at the next visit.
++// offline-files.json (written by the HomeSuite build): the app shell plus every editor's engine, interface and the fonts
++// a new document uses, what is needed first at the front. Each file as [path, hash of its content, bytes on the line].
++// Fetched in the background, a few at a time, skipping what is already kept; a worker stopped halfway simply carries
++// on at the next visit. Only over a line with room to spare: some 70 MB in the background would take a slow one away
++// from the document that is being opened, and on a phone they may cost money.
 +let warming = null;
 +let warmedAt = 0;
-+// How far it is, for the home page: { left, total, full }. Null until the list was compared with the caches.
++let hurry = false; // "download now" was pressed: no more questions about the line
++// How far it is, for the home page: { left, total, bytes, full, waits, looking }. Null until the list was compared with
++// the caches. `waits`: 'line' for a faster one, 'home' (on a phone) for the network at home, or for the button.
 +let packState = null;
++// `ms` for the answer to begin; a large file may take its time
 +const fetchWithin = (url, ms) => {
 +  const stop = new AbortController();
 +  const timer = setTimeout(() => stop.abort(), ms);
 +  return fetch(url, { cache: 'no-cache', signal: stop.signal }).finally(() => clearTimeout(timer));
 +};
-+const warmOfflinePack = () => {
++
++/** Is there room for what is only fetched for later? The server knows whether this device is at home. */
++const lineVerdict = async () => {
++  const net = self.navigator.connection;
++  if (net && (net.saveData || net.type === 'cellular')) return 'home';
++  try {
++    const near = (await fetchWithin('/hs-line?near', 8000)).headers.get('x-hs-near') === 'yes';
++    if (!near && /Android|iPhone|iPad|Mobile/.test(self.navigator.userAgent)) return 'home';
++    // a little first, which already tells a slow line, then enough to measure one
++    if ((await tryLine(128, 600)) && (await tryLine(near ? 1024 : 2048, 1000))) return ''; // 8 or 16 Mbit/s
++  } catch {
++    // too slow
++  }
++  return 'line';
++};
++const tryLine = (kb, ms) =>
++  fetch('/hs-line?kb=' + kb, { cache: 'no-store', signal: AbortSignal.timeout(ms) })
++    .then((res) => (res.ok ? res.arrayBuffer() : null))
++    .then((all) => !!all && all.byteLength === kb * 1024);
++
++// What the kept vendor files contain, by path: a release that changes three of a thousand files costs three files.
++const KEPT_HASHES = '/sdkjs/hs-pack-hashes';
++const hashOf = async (response) =>
++  [...new Uint8Array(await crypto.subtle.digest('SHA-256', await response.arrayBuffer())).subarray(0, 8)]
++    .map((byte) => byte.toString(16).padStart(2, '0'))
++    .join('');
++
++const warmOfflinePack = (now = false) => {
++  hurry ||= now;
 +  if (warming) return warming;
 +  if (packState && !packState.left) return Promise.resolve();
-+  warming = fetchWithin('/offline-pack.json', 20000)
++  if (packState && packState.waits && !hurry && Date.now() - warmedAt < 600000) return Promise.resolve();
++  warming = fetchWithin('/offline-files.json', 20000)
 +    .then((r) => (r.ok ? r.json() : null))
 +    .then(async (pack) => {
 +      if (!pack || !Array.isArray(pack.files)) return;
 +      const [core, runtime] = await Promise.all([caches.open(CORE_CACHE), caches.open(RUNTIME_CACHE)]);
-+      const have = new Set((await Promise.all([core.keys(), runtime.keys()])).flat().map((request) => request.url));
-+      const todo = pack.files.filter((path) => !have.has(new URL(path, self.location.origin).href));
-+      const state = (packState = { left: todo.length, total: pack.files.length, full: false });
-+      const next = async () => {
-+        for (let path = todo.shift(); path; path = todo.shift()) {
++      const kept = new Set((await Promise.all([core.keys(), runtime.keys()])).flat().map((request) => request.url));
++      const hashes = await runtime.match(KEPT_HASHES).then((r) => (r ? r.json() : {})).catch(() => ({}));
++      const note = () => runtime.put(KEPT_HASHES, new Response(JSON.stringify(hashes))).catch(() => {});
++      const changed = [];
++      const todo = [];
++      let looked = 0;
++      for (const file of pack.files) {
++        const [path, hash] = file;
++        if (!kept.has(new URL(path, self.location.origin).href)) {
++          todo.push(file);
++        } else if (hash && VENDOR_ASSET.test(path) && hashes[path] !== hash) {
++          const copy = hashes[path] ? null : await runtime.match(path);
++          if (copy) looked += 1;
++          if (copy && (await hashOf(copy)) === hash) hashes[path] = hash;
++          else changed.push(file);
++        }
++      }
++      if (looked) await note();
++      const sum = (files) => files.reduce((bytes, file) => bytes + (file[2] || 0), 0);
++      const state = {
++        left: todo.length + changed.length,
++        total: pack.files.length,
++        bytes: sum(todo) + sum(changed),
++        full: false,
++        waits: '',
++        looking: todo.length > 0,
++      };
++      packState = state;
++      let since = Date.now();
++      let got = 0;
++      const next = async (files) => {
++        for (let file = files.shift(); file && !state.waits; file = files.shift()) {
++          const [path, hash, bytes = 0] = file;
 +          let res;
 +          try {
 +            res = await fetchWithin(path, 60000);
 +          } catch {
 +            return; // the server is gone: again on a later visit
 +          }
++          const vendor = VENDOR_ASSET.test(path);
 +          try {
-+            if (res.ok) await (VENDOR_ASSET.test(path) ? runtime : core).put(path, res);
++            if (res.ok) await (vendor ? runtime : core).put(path, res);
 +          } catch {
 +            state.full = true; // no room on this device
 +            return;
 +          }
++          if (vendor && hash && res.ok) {
++            hashes[path] = hash;
++            // copies kept under the loader's own query string
++            for (const old of await runtime.keys(path, { ignoreSearch: true })) {
++              if (new URL(old.url).search) await runtime.delete(old);
++            }
++          }
 +          state.left -= 1;
++          state.bytes -= bytes;
++          got += bytes;
++          // the line got worse on the way (out of the house, say)
++          if (Date.now() - since > 15000) {
++            if (!hurry && (got * 8) / (Date.now() - since) < 4000) state.waits = 'line';
++            since = Date.now();
++            got = 0;
++          }
 +        }
 +      };
-+      await Promise.all([next(), next(), next(), next()]);
++      // files of another version than the rest are mended on any line; everything else is for later
++      if (changed.length) await Promise.all([next(changed), next(changed), next(changed)]);
++      if (todo.length && !state.full) {
++        if (!hurry) await hsWait(4000); // the page itself comes first
++        if (!hurry) state.waits = await lineVerdict();
++        if (hurry) state.waits = '';
++        state.looking = false;
++        since = Date.now();
++        got = 0;
++        await Promise.all([next(todo), next(todo), next(todo), next(todo)]);
++      }
++      await note();
 +    })
 +    .catch(() => {})
 +    .finally(() => {
@@ -673,8 +813,11 @@ index 6aee9d9..1542f3d 100644
 +// The home page asks (OFFLINE_PACK) while the pack is incomplete, which also keeps this worker alive meanwhile.
 +const tellPackState = (event) => {
 +  const port = event.ports && event.ports[0];
-+  const again = !packState || (packState.left && !packState.full && Date.now() - warmedAt > 15000);
-+  if (warming || again) event.waitUntil(warmOfflinePack());
++  const now = event.data.now === true;
++  const again =
++    now || !packState || (packState.left && !packState.full && !packState.waits && Date.now() - warmedAt > 15000);
++  if (now && packState) packState.waits = '';
++  if (warming || again) event.waitUntil(warmOfflinePack(now));
 +  if (port) port.postMessage({ type: 'OFFLINE_PACK', ...packState });
 +};
 diff --git a/src/layouts/AppLayout.astro b/src/layouts/AppLayout.astro

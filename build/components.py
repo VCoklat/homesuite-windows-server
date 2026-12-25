@@ -27,7 +27,7 @@ PARTS = [
     ("ffmpeg", [r"bin/ff(mpeg|probe)(\.exe)?", r"bin/[^/]+\.dll"]),
     ("reddit", [r"bin/redlib(\.exe)?"]),
     ("rss", [r"bin/yarr(\.exe)?"]),
-    ("files", [r"bin/filebrowser(\.exe)?"]),
+    ("files", [r"bin/filebrowser(\.exe)?", r"apps/files"]),
     ("manga", [r"suwayomi"]),
     ("git", [r"bin/git"]),
     ("whisper", [r"bin/whisper"]),

@@ -2,10 +2,9 @@
 //! 1 Mbit/s. Sent as AVIF at a quality where no difference shows, and no wider than the phone's screen, it is about a
 //! third of that; the original on the PC stays as it is.
 //!
-//! Only for devices that come over Tailscale (HOMESUITE_LIGHT_PICTURES=auto): at home the line is faster than ffmpeg.
+//! Only for devices that are away (HOMESUITE_LIGHT_PICTURES=auto, see line.rs): at home the line is faster than ffmpeg.
 //! A page tells once whether its browser shows AVIF and how wide its screen is (SCRIPT, a cookie that all HomeSuite
 //! apps on this address see). What was made is kept in data/pictures, the pictures looked at longest ago go first.
-use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -96,7 +95,7 @@ impl Pictures {
     }
 
     fn wanted(&self, req: &Req, ctx: &Ctx) -> bool {
-        self.when == When::Always || away(ctx.remote, req.headers())
+        self.when == When::Always || crate::line::away(ctx.remote, req.headers())
     }
 
     /// `inner` with light pictures. `reader`: the manga server's port; its pages come in turn, and the next ones are
@@ -125,7 +124,13 @@ impl Pictures {
                 };
                 // a cover in a list is a fraction of the screen
                 let path = req.uri().path();
-                let cover = path.contains("/thumbnail") || path.contains("/thumb/");
+                let what = if path.contains("/thumbnail") || path.contains("/thumb/") {
+                    What::Cover
+                } else if reader.is_some() {
+                    What::Page
+                } else {
+                    What::Photo
+                };
                 let have = value(h, "if-none-match").to_string();
                 // the manga server packs even pictures, which are packed already
                 req.headers_mut().remove(header::ACCEPT_ENCODING);
@@ -133,10 +138,10 @@ impl Pictures {
                     req.headers_mut().remove(header::IF_NONE_MATCH);
                     req.headers_mut().remove(header::IF_MODIFIED_SINCE);
                 }
-                if let Some(port) = reader.filter(|_| !cover) {
+                if let Some(port) = reader.filter(|_| what == What::Page) {
                     me.ahead(h_of(&req), port, req.uri().to_string(), width);
                 }
-                me.lighter(inner(req, ctx).await, width, cover, &have).await
+                me.lighter(inner(req, ctx).await, width, what, &have).await
             })
         })
     }
@@ -154,19 +159,22 @@ impl Pictures {
                 let Some(raw) = crate::web::fetch(&uri, cookie, MAX).await else {
                     return;
                 };
-                if raw.len() >= MIN && !moving(&raw) {
-                    let _ = me.make(&key(&raw, width, false), &raw, width, false).await;
+                if raw.len() >= MIN {
+                    let _ = me
+                        .make(&key(&raw, width, What::Page), &raw, width, What::Page)
+                        .await;
                 }
             });
         }
     }
 
-    async fn lighter(&self, r: Resp, screen: u32, cover: bool, have: &str) -> Resp {
+    async fn lighter(&self, r: Resp, screen: u32, what: What, have: &str) -> Resp {
+        let min = if what == What::Cover { MIN / 3 } else { MIN };
         let h = r.headers();
         let kind = value(h, "content-type").to_ascii_lowercase();
         let small = value(h, "content-length")
             .parse::<usize>()
-            .is_ok_and(|n| !(MIN / if cover { 3 } else { 1 }..=MAX).contains(&n));
+            .is_ok_and(|n| !(min..=MAX).contains(&n));
         if r.status() != StatusCode::OK
             || small
             || h.contains_key(header::CONTENT_ENCODING)
@@ -181,17 +189,12 @@ impl Pictures {
             Ok(b) => b.to_bytes(),
             Err(_) => return text(StatusCode::BAD_GATEWAY, "the app stopped answering"),
         };
-        if raw.len() < MIN / if cover { 3 } else { 1 } || moving(&raw) {
+        if raw.len() < min {
             return Resp::from_parts(parts, full(raw));
         }
-        let width = if cover {
-            (screen * 9 / 20).max(320)
-        } else {
-            screen
-        };
-        let key = key(&raw, width, cover);
+        let key = key(&raw, screen, what);
         let tag = format!("\"hs-pic-{key}\"");
-        let made = self.make(&key, &raw, width, cover).await;
+        let made = self.make(&key, &raw, screen, what).await;
         let Some(light) = made else {
             return Resp::from_parts(parts, full(raw));
         };
@@ -212,7 +215,8 @@ impl Pictures {
     }
 
     /// The light picture, kept or made now; None: the original is as good (or it could not be made in time).
-    async fn make(&self, key: &str, raw: &Bytes, width: u32, cover: bool) -> Option<Bytes> {
+    async fn make(&self, key: &str, raw: &Bytes, screen: u32, what: What) -> Option<Bytes> {
+        let turn = plain(raw)?;
         let dir = self.dir.join(&key[..2]);
         let file = dir.join(format!("{key}.avif"));
         if let Some(kept) = kept(&file).await {
@@ -230,7 +234,14 @@ impl Pictures {
         ));
         let out = tokio::time::timeout(
             Duration::from_secs(12),
-            convert(&self.ffmpeg, raw.clone(), &tmp, width, cover),
+            convert(
+                &self.ffmpeg,
+                raw.clone(),
+                &tmp,
+                what.width(screen),
+                what,
+                turn,
+            ),
         )
         .await;
         let light = match out {
@@ -267,11 +278,12 @@ impl Pictures {
 }
 
 /// what a picture is kept under: by its content, so a page that was changed at its source is made anew
-fn key(raw: &[u8], width: u32, cover: bool) -> String {
+fn key(raw: &[u8], screen: u32, what: What) -> String {
     format!(
-        "{}-{}{width}",
+        "{}-{}{}",
         hex(&Sha256::digest(raw)[..12]),
-        if cover { "c" } else { "" }
+        what.mark(),
+        what.width(screen).0
     )
 }
 
@@ -301,14 +313,30 @@ async fn kept(file: &Path) -> Option<Option<Bytes>> {
     Some((!b.is_empty()).then(|| Bytes::from(b)))
 }
 
-async fn convert(ffmpeg: &Path, raw: Bytes, out: &Path, width: u32, cover: bool) -> bool {
-    // only pictures much wider than the screen are made smaller: a little less would blur the dots of printed tones
-    let wide = width * if cover { 10 } else { 13 } / 10;
+async fn convert(
+    ffmpeg: &Path,
+    raw: Bytes,
+    out: &Path,
+    (width, from): (u32, u32),
+    what: What,
+    turn: u8,
+) -> bool {
+    let upright = match turn {
+        2 => "hflip,",
+        3 => "hflip,vflip,",
+        4 => "vflip,",
+        5 => "transpose=0,",
+        6 => "transpose=1,",
+        7 => "transpose=3,",
+        8 => "transpose=2,",
+        _ => "",
+    };
     let scale = format!(
-        "scale=w='if(gt(iw,{wide}),{width},iw)':h=-1:flags=lanczos+accurate_rnd+full_chroma_int:out_range=full:out_color_matrix=bt601,format=yuv420p"
+        "{upright}scale=w='if(gt(iw,{from}),{width},iw)':h=-1:flags=lanczos+accurate_rnd+full_chroma_int:out_range=full:out_color_matrix=bt601,format=yuv420p"
     );
     let mut cmd = tokio::process::Command::new(ffmpeg);
-    cmd.args(["-v", "error", "-y", "-i", "pipe:0", "-frames:v", "1", "-vf"])
+    cmd.args(["-v", "error", "-y", "-noautorotate", "-i", "pipe:0"])
+        .args(["-frames:v", "1", "-vf"])
         .arg(&scale)
         .args([
             "-map_metadata",
@@ -330,7 +358,7 @@ async fn convert(ffmpeg: &Path, raw: Bytes, out: &Path, width: u32, cover: bool)
             "-cpu-used",
             "6",
             "-crf",
-            if cover { "32" } else { "28" },
+            if what == What::Cover { "32" } else { "28" },
             "-b:v",
             "0",
             "-row-mt",
@@ -398,23 +426,109 @@ fn cookie<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find_map(|p| p.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
-/// The device is somewhere else: its address is one of Tailscale's, or `tailscale serve` on this PC brought it.
-pub fn away(remote: SocketAddr, h: &HeaderMap) -> bool {
-    let tailscale = |ip: IpAddr| match ip.to_canonical() {
-        IpAddr::V4(a) => a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]),
-        IpAddr::V6(a) => a.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
-    };
-    tailscale(remote.ip())
-        || remote.ip().to_canonical().is_loopback()
-            && value(h, "x-forwarded-for")
-                .split(',')
-                .filter_map(|a| a.trim().parse().ok())
-                .any(tailscale)
+/// What a picture has besides its dots: None when a light copy would lose it (movement, transparency, colours beyond
+/// sRGB, ink colours), so it stays as it is; else how it has to be turned (EXIF: 1 is upright).
+fn plain(raw: &[u8]) -> Option<u8> {
+    let has = |part: &[u8], what: &[u8]| part.windows(what.len()).any(|w| w == what);
+    if raw.starts_with(b"RIFF") && raw.len() > 40 && &raw[8..12] == b"WEBP" {
+        let clear = match &raw[12..16] {
+            b"VP8X" => raw[20] & 0b0011_0010 != 0, // a colour profile, transparency, movement
+            b"VP8L" => raw[24] & 0x10 != 0,
+            _ => false,
+        };
+        return (!clear).then_some(1);
+    }
+    if raw.starts_with(b"\x89PNG") && raw.len() > 40 {
+        // what is told before the first dots
+        let head = &raw[..raw.len().min(1 << 16)];
+        let head = &head[..head
+            .windows(4)
+            .position(|w| w == b"IDAT")
+            .unwrap_or(head.len())];
+        let clear = raw[25] & 4 != 0
+            || [&b"tRNS"[..], b"iCCP", b"acTL"]
+                .iter()
+                .any(|c| has(head, c));
+        return (!clear).then_some(1);
+    }
+    if !raw.starts_with(&[0xff, 0xd8]) {
+        return None;
+    }
+    let (mut at, mut turn) = (2, 1);
+    while at + 4 <= raw.len() && raw[at] == 0xff {
+        let kind = raw[at + 1];
+        let len = usize::from(raw[at + 2]) << 8 | usize::from(raw[at + 3]);
+        let part = raw.get(at + 4..at + 2 + len.max(2))?;
+        match kind {
+            0xc0..=0xc2 => return (part.get(5)? < &4).then_some(turn),
+            0xe1 if part.starts_with(b"Exif\0\0") => turn = turned(&part[6..]).unwrap_or(1),
+            0xe2 if part.starts_with(b"ICC_PROFILE\0")
+                && !has(part, b"sRGB")
+                && !has(part, b"s\0R\0G\0B") =>
+            {
+                return None
+            }
+            0xda => return None,
+            _ => {}
+        }
+        at += 2 + len;
+    }
+    None
 }
 
-/// more than one picture in a file (WebP): stays as it is
-fn moving(raw: &[u8]) -> bool {
-    raw.len() > 40 && &raw[..4] == b"RIFF" && &raw[8..16] == b"WEBPVP8X" && raw[20] & 2 != 0
+/// the orientation in a photo's EXIF data
+fn turned(t: &[u8]) -> Option<u8> {
+    let big = t.starts_with(b"MM");
+    let n16 = |at: usize| {
+        let b = t.get(at..at + 2)?;
+        Some(if big {
+            u16::from_be_bytes([b[0], b[1]])
+        } else {
+            u16::from_le_bytes([b[0], b[1]])
+        })
+    };
+    let (hi, lo) = (n16(if big { 4 } else { 6 })?, n16(if big { 6 } else { 4 })?);
+    let ifd = usize::from(hi) << 16 | usize::from(lo);
+    (0..usize::from(n16(ifd)?))
+        .find_map(|i| {
+            let e = ifd + 2 + i * 12;
+            (n16(e)? == 0x0112).then(|| n16(e + 8)).flatten()
+        })
+        .filter(|v| (1..=8).contains(v))
+        .map(|v| v as u8)
+}
+
+/// what a picture is on the page, which says how large it has to be
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum What {
+    /// in a list: a fraction of the screen
+    Cover,
+    /// a page of the reader: as wide as the screen
+    Page,
+    /// a photo, which may be looked at closely: up to twice as wide as the screen
+    Photo,
+}
+
+impl What {
+    /// (the width it gets, the width from which on it is made smaller): a little smaller only would blur the dots of
+    /// printed tones
+    fn width(self, screen: u32) -> (u32, u32) {
+        match self {
+            What::Cover => {
+                let w = (screen * 9 / 20).max(320);
+                (w, w)
+            }
+            What::Page => (screen, screen * 13 / 10),
+            What::Photo => (screen * 2, screen * 2),
+        }
+    }
+    fn mark(self) -> &'static str {
+        match self {
+            What::Cover => "c",
+            What::Page => "",
+            What::Photo => "p",
+        }
+    }
 }
 
 /// marks the ETag of a page that went out with the script: without it, the page is sent anew
@@ -493,20 +607,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn who_is_away() {
-        let h = HeaderMap::new();
-        let at = |s: &str| away(SocketAddr::new(s.parse().unwrap(), 5), &h);
-        assert!(at("100.64.0.1") && at("100.101.2.3") && at("100.127.255.254"));
-        assert!(at("::ffff:100.101.2.3") && at("fd7a:115c:a1e0::5"));
-        assert!(!at("100.63.0.1") && !at("100.128.0.1") && !at("192.168.1.7") && !at("127.0.0.1"));
-        let mut h = HeaderMap::new();
-        h.insert("x-forwarded-for", HeaderValue::from_static("100.90.1.2"));
-        assert!(away("127.0.0.1:5".parse().unwrap(), &h));
-        // only this PC's own tailscale is believed
-        assert!(!away("192.168.1.7:5".parse().unwrap(), &h));
-    }
-
-    #[test]
     fn the_cookie() {
         let mut h = HeaderMap::new();
         h.append(header::COOKIE, HeaderValue::from_static("a=1; hs-pic=1080"));
@@ -550,27 +650,91 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// needs ffmpeg on PATH; does nothing without it
-    #[tokio::test]
-    async fn makes_them_lighter() {
-        let Ok(out) = std::process::Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc2=s=1600x2300,noise=alls=12",
-            ])
-            .args(["-frames:v", "1", "-q:v", "2", "-f", "mjpeg", "-"])
+    /// a picture from ffmpeg; None without one on PATH
+    fn picture(source: &str, more: &[&str]) -> Option<Bytes> {
+        let out = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", source, "-frames:v", "1"])
+            .args(more)
+            .arg("-")
             .output()
-        else {
+            .ok()?;
+        (!out.stdout.is_empty()).then(|| Bytes::from(out.stdout))
+    }
+
+    fn with_exif(jpeg: &[u8], turn: u8) -> Bytes {
+        let mut out = jpeg[..2].to_vec();
+        let mut part = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        part.extend([turn, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend([0xff, 0xe1]);
+        out.extend((part.len() as u16 + 2).to_be_bytes());
+        out.extend(part);
+        out.extend(&jpeg[2..]);
+        out.into()
+    }
+
+    #[test]
+    fn what_would_be_lost() {
+        let src = "testsrc2=s=300x200";
+        let Some(jpeg) = picture(src, &["-f", "mjpeg"]) else {
             return;
         };
-        let raw = Bytes::from(out.stdout);
-        if raw.is_empty() {
+        assert_eq!(plain(&jpeg), Some(1));
+        for t in 1..=8 {
+            assert_eq!(plain(&with_exif(&jpeg, t)), Some(t));
+        }
+        assert_eq!(plain(&with_exif(&jpeg, 9)), Some(1));
+        // a wide colour space (a photo of an iPhone), and the usual one
+        let profile = |name: &[u8]| {
+            let mut out = jpeg[..2].to_vec();
+            let part = [&b"ICC_PROFILE\0\x01\x01"[..], name].concat();
+            out.extend([0xff, 0xe2]);
+            out.extend((part.len() as u16 + 2).to_be_bytes());
+            out.extend(part);
+            out.extend(&jpeg[2..]);
+            out
+        };
+        assert_eq!(plain(&profile(b"Display P3")), None);
+        assert_eq!(plain(&profile(b"sRGB IEC61966-2.1")), Some(1));
+        let png = |f| picture(src, &["-pix_fmt", f, "-c:v", "png", "-f", "image2pipe"]).unwrap();
+        assert_eq!(plain(&png("rgb24")), Some(1));
+        assert_eq!(plain(&png("gray")), Some(1));
+        assert_eq!(plain(&png("rgba")), None);
+        if let Some(w) = picture(
+            src,
+            &["-pix_fmt", "yuv420p", "-c:v", "libwebp", "-f", "image2pipe"],
+        ) {
+            assert_eq!(plain(&w), Some(1));
+            let clear = [
+                "-pix_fmt",
+                "yuva420p",
+                "-c:v",
+                "libwebp",
+                "-f",
+                "image2pipe",
+            ];
+            let seen = picture("color=red@0.5:s=300x200,format=yuva420p", &clear).unwrap();
+            assert_eq!(plain(&seen), None);
+        }
+        assert_eq!(plain(b""), None);
+        assert_eq!(plain(b"GIF89a and so on, which moves"), None);
+        assert_eq!(plain(&jpeg[..20]), None);
+    }
+
+    /// needs an ffmpeg that writes AVIF on PATH; does nothing without it
+    #[tokio::test]
+    async fn makes_them_lighter() {
+        let all = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output();
+        if !all.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("libaom-av1")) {
             return;
         }
+        let Some(raw) = picture(
+            "testsrc2=s=1600x2300,noise=alls=12",
+            &["-q:v", "2", "-f", "mjpeg"],
+        ) else {
+            return;
+        };
         let dir = std::env::temp_dir().join(format!("hs-light-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p = Pictures {
@@ -581,14 +745,34 @@ mod tests {
             turns: Semaphore::new(2),
             made: AtomicU32::new(0),
         };
-        let a = p.make("abc-1080", &raw, 1080, false).await.expect("made");
+        // (width, height) in an AVIF file: its "ispe" box
+        let size = |b: &[u8]| {
+            let at = b.windows(4).position(|w| w == b"ispe").unwrap() + 8;
+            let n = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
+            (n(at), n(at + 4))
+        };
+        let a = p.make("abc", &raw, 1080, What::Page).await.expect("made");
         assert!(a.len() * 2 < raw.len(), "{} {}", a.len(), raw.len());
         assert_eq!(&a[4..12], b"ftypavif");
+        assert_eq!(size(&a), (1080, 1553));
         // kept
-        assert_eq!(p.make("abc-1080", &raw, 1080, false).await, Some(a.clone()));
-        // made again from what is small already: the original stays, and that is remembered
-        assert_eq!(p.make("abd-1080", &a, 1080, false).await, None);
-        assert!(dir.join("ab/abd-1080.avif").exists());
+        assert_eq!(p.make("abc", &raw, 1080, What::Page).await, Some(a.clone()));
+        // a photo keeps what is needed to look closely, and is upright
+        let photo = p
+            .make("abp", &with_exif(&raw, 6), 1080, What::Photo)
+            .await
+            .expect("made");
+        assert_eq!(size(&photo), (2160, 1503));
+        let cover = p.make("abq", &raw, 1080, What::Cover).await.expect("made");
+        assert_eq!(size(&cover), (486, 699));
+        // what gains nothing stays, and that is remembered
+        let poor = picture(
+            "testsrc2=s=1000x1000,noise=alls=80",
+            &["-q:v", "31", "-f", "mjpeg"],
+        )
+        .unwrap();
+        assert_eq!(p.make("abd", &poor, 1080, What::Page).await, None);
+        assert_eq!(std::fs::metadata(dir.join("ab/abd.avif")).unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

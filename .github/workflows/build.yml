@@ -213,7 +213,7 @@ jobs:
         working-directory: launcher
         shell: pwsh
         run: |
-          cargo test --locked -- email sites pack calls
+          cargo test --locked -- email sites pack calls line pictures web
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version

@@ -404,8 +404,51 @@ pub fn office(dir: PathBuf) -> Handler {
 }
 
 // ------------------------------------------------------------------------------------- pdf
+/// a file that is there only packed (the parts of PdfCraft's program)
+async fn packed_only(req: &Req, packed: &Path) -> Resp {
+    let takes = req
+        .headers()
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|e| e.trim().starts_with("br")));
+    if !takes {
+        // a page over plain http: browsers offer brotli on https only
+        let p = packed.to_path_buf();
+        let whole = tokio::task::spawn_blocking(move || {
+            let raw = std::fs::read(p).ok()?;
+            let mut out = Vec::new();
+            brotli::BrotliDecompress(&mut &raw[..], &mut out).ok()?;
+            Some(out)
+        })
+        .await;
+        return match whole {
+            Ok(Some(b)) => {
+                let mut r = hyper::Response::new(full(b));
+                set(&mut r, "content-type", "application/octet-stream");
+                r
+            }
+            _ => text(StatusCode::INTERNAL_SERVER_ERROR, "read error"),
+        };
+    }
+    let mut r = send_file(
+        req.headers(),
+        req.method(),
+        packed,
+        FileOpts {
+            content_type: Some("application/octet-stream"),
+            gzip: false,
+            ..Default::default()
+        },
+    )
+    .await;
+    set(&mut r, "content-encoding", "br");
+    set(&mut r, "vary", "Accept-Encoding");
+    r
+}
+
 pub fn pdf(dir: PathBuf) -> Handler {
-    let hashed = Arc::new(regex_lite::Regex::new(r"-[0-9a-f]{8,}(_bg)?\.(js|wasm)$").unwrap());
+    let hashed =
+        Arc::new(regex_lite::Regex::new(r"-[0-9a-f]{8,}(_bg)?\.(js|wasm|wasm\.\d+)$").unwrap());
     h(move |req, _ctx| {
         let dir = dir.clone();
         let hashed = hashed.clone();
@@ -422,8 +465,14 @@ pub fn pdf(dir: PathBuf) -> Handler {
                 }
                 Some(f) => {
                     let f = if is_dir(&f) { f.join("index.html") } else { f };
-                    if is_file(&f) {
-                        let mut r = file(&req, &f).await;
+                    let packed = PathBuf::from(format!("{}.br", f.display()));
+                    let part = !is_file(&f) && is_file(&packed);
+                    if part || is_file(&f) {
+                        let mut r = if part {
+                            packed_only(&req, &packed).await
+                        } else {
+                            file(&req, &f).await
+                        };
                         set(
                             &mut r,
                             "cache-control",
@@ -450,19 +499,20 @@ pub fn pdf(dir: PathBuf) -> Handler {
 // ------------------------------------------------------------------------------------- plain proxies
 /// an app behind its own port, started on first use; `proto` is what the app is told the browser used.
 /// Files under /assets/ that are named by their content stay with the browser: Suwayomi has it ask again about each of
-/// its 70 whenever the library is opened.
+/// its 70 whenever the library is opened, FileBrowser sends its scripts anew every day.
 pub fn proxied(svc: Arc<Service>, proto: &'static str, harden: bool) -> Handler {
     h(move |req, ctx| {
         let svc = svc.clone();
         async move {
-            let keep =
-                req.uri().path().starts_with("/assets/") && named_by_content(req.uri().path());
+            let path = req.uri().path();
+            let keep = (path.starts_with("/assets/") || path.starts_with("/public/static/assets/"))
+                && named_by_content(path);
             let mut r = proxy_to(&svc, req, &ctx, proto).await;
             if keep
                 && matches!(r.status(), StatusCode::OK | StatusCode::NOT_MODIFIED)
                 && r.headers()
                     .get(header::CACHE_CONTROL)
-                    .is_none_or(|v| v == "max-age=0")
+                    .is_none_or(|v| v == "max-age=0" || v == "public, max-age=86400")
             {
                 set(&mut r, "cache-control", FOREVER);
             }
@@ -471,6 +521,28 @@ pub fn proxied(svc: Arc<Service>, proto: &'static str, harden: bool) -> Handler 
             }
             r
         }
+    })
+}
+
+/// The Files app with its icons in the one weight that it uses: 450 KB instead of 3.8 MB, which took the line of a
+/// phone for half a minute (build.py, part_tools).
+pub fn files(inner: Handler, dir: PathBuf) -> Handler {
+    let icons = dir.join("material-symbols.woff2");
+    Arc::new(move |req, ctx| {
+        let mine = req.uri().path().ends_with("/fonts/material-symbols.woff2");
+        if !mine || req.method() != Method::GET || !is_file(&icons) {
+            return inner(req, ctx);
+        }
+        let icons = icons.clone();
+        Box::pin(async move {
+            let mut r = file(&req, &icons).await;
+            set(
+                &mut r,
+                "cache-control",
+                "public, max-age=604800, stale-while-revalidate=31536000",
+            );
+            r
+        })
     })
 }
 
