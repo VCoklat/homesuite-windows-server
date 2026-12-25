@@ -7,6 +7,8 @@ less fetched ahead. Settings > Playback turns it off, and a quality picked in th
 that video. With the data saver on, the smallest of the formats the device plays equally well is taken
 (VP9 or AV1 where its chip decodes them) instead of the largest.
 
+Home opens with the videos that stood there last time, while the new ones are fetched.
+
 Each change names the exact text it replaces, so a TubeHaus version that changed it fails loudly.
 Usage: patch_web.py <tubehaus web folder>
 """
@@ -30,7 +32,25 @@ FIXES = {
          "} catch { }\n"
          "// nothing set in this browser yet: the server's defaults"),
     ],
+    "y/pages.js": [
+        # Home shows what stood there last time until today's videos have come (YouTube's answers take seconds)
+        ("  box.innerHTML = skel();\n  await state.libReady;\n  const later = [];",
+         "  const before = chip === \"all\" && !incognito.on ? remember(local.get(\"hs.home\", [])) : [];\n"
+         "  box.innerHTML = before.map((v) => card(v)).join(\"\") || skel();\n"
+         "  await state.libReady;\n  const later = [];"),
+        ("  if (!alive()) return;\n  box.innerHTML = \"\";\n  if (!pool.length) {\n    box.outerHTML = chip === \"recent\"",
+         "  if (!alive()) return;\n"
+         "  if (chip === \"all\" && pool.length && !incognito.on) local.set(\"hs.home\", pool.slice(0, 24));\n"
+         "  if (before.length && pool.length && scrollY > 200) {\n"
+         "    // somebody is looking through them already: today's come below\n"
+         "    const seen = new Set(before.map((v) => v.id));\n"
+         "    pool = pool.filter((v) => !seen.has(v.id));\n"
+         "  } else box.innerHTML = \"\";\n"
+         "  if (!pool.length && !before.length) {\n    box.outerHTML = chip === \"recent\""),
+    ],
     "y/player.js": [
+        # from the address that browsers keep (launcher/src/sites.rs)
+        ("    s.src = \"/y/lib/shaka-player.compiled.js\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
         ("      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || b.bandwidth - a.bandwidth);",
          "      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) ||\n"
          "      (settings.dataSaver ? (a.videoBandwidth || 0) - (b.videoBandwidth || 0) : 0) || b.bandwidth - a.bandwidth);"),

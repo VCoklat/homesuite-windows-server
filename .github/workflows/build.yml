@@ -207,6 +207,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-Item target/release/HomeSuite-Server.exe | Select-Object Name, Length
 
+      # among them: passwords of mail accounts are kept with Windows' own encryption
+      - name: Test the launcher's parts
+        working-directory: launcher
+        shell: pwsh
+        run: |
+          cargo test --locked -- email sites pack
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
       # and build line stay the same
       - name: Cached tuwunel.exe
@@ -324,6 +332,8 @@ jobs:
         run: |
           $env:CGO_ENABLED = "1"
           $env:GOTOOLCHAIN = "auto"
+          python ../build/gomuks/patch_gomuks.py --server .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           # the page was built once in the web job
           Remove-Item -Recurse -Force web/dist -ErrorAction SilentlyContinue
           Copy-Item -Recurse ../web-dist/gomuks-src/web/dist web/dist
@@ -706,6 +716,7 @@ jobs:
             (cd bridges-src/$src && go build -tags goolm -ldflags "-s -w -X main.Tag=${tags[$src]}" -o ../../bridges/$name ./cmd/$name)
           done
           python3 build/tubehaus/patch_yarr.py yarr-src
+          python3 build/gomuks/patch_gomuks.py --server gomuks-src
           rm -rf gomuks-src/web/dist && cp -r web-dist/gomuks-src/web/dist gomuks-src/web/dist
           (cd gomuks-src && go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks ./cmd/gomuks)
           (cd yarr-src && npm ci --no-audit --no-fund && go generate ./src/assets && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr ./cmd/yarr)

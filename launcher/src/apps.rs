@@ -195,6 +195,13 @@ pub fn chat(e: &Env) -> Option<Chat> {
         }
     }
 
+    if let Some(spec) = email(e, &cdir, &asdir, &server_name, hport) {
+        bridges.push(spec);
+        bots.push(format!(
+            "@emailbot:{server_name} (login, for Gmail and Yahoo)"
+        ));
+    }
+
     let hs_cfg = cdir.join("tuwunel.toml");
     let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
     let _ = fs::write(
@@ -460,7 +467,59 @@ fn bridge(
     })
 }
 
-fn double_puppet(asdir: &Path, wa_cfg: &Path, server_name: &str) -> Result<(), String> {
+/// Gmail, Yahoo and other mail in the chat (src/email): this program again, as a process of its own
+fn email(e: &Env, cdir: &Path, asdir: &Path, server_name: &str, hport: u16) -> Option<Spec> {
+    if !e.cfg.on("CHAT_EMAIL_ENABLE") {
+        return None;
+    }
+    let port = e.cfg.port("CHAT_EMAIL_PORT", 9418);
+    if port_busy(port) {
+        say!("launcher", "port {port} is already in use: email in the chat skipped; set CHAT_EMAIL_PORT in homesuite.env");
+        return None;
+    }
+    let program = std::env::current_exe().ok()?;
+    let reg = asdir.join("email.yaml");
+    // its tokens stay, the rest follows the settings
+    let old = |k: &str| crate::email::token(&reg, k).unwrap_or_else(|| random_token(32));
+    let re = server_name.replace('.', "\\.");
+    let text = format!(
+        "id: email\nurl: http://127.0.0.1:{port}\nas_token: {}\nhs_token: {}\nsender_localpart: emailbot\n\
+         rate_limited: false\nreceive_ephemeral: true\nde.sorunome.msc2409.push_ephemeral: true\nnamespaces:\n    users:\n\
+         \x20       - regex: '^@emailbot:{re}$'\n          exclusive: true\n        - regex: '^@email_.*:{re}$'\n          exclusive: true\n",
+        old("as_token"),
+        old("hs_token")
+    );
+    if fs::read_to_string(&reg).ok().as_deref() != Some(text.as_str()) {
+        fs::write(&reg, text).ok()?;
+    }
+    if let Err(err) = puppet_token(asdir, server_name) {
+        say!(
+            "launcher",
+            "email: double puppeting not set up ({err}); accept its chats as invites instead"
+        );
+    }
+    Some(Spec {
+        name: "email".into(),
+        label: "Email in the chat".into(),
+        program,
+        args: vec![
+            "--email".into(),
+            cdir.into(),
+            port.to_string().into(),
+            hport.to_string().into(),
+        ],
+        env: vec![],
+        cwd: cdir.to_path_buf(),
+        port,
+        health: Some("/hs-email/health".into()),
+        start_timeout: Duration::from_secs(60),
+        prepare: None,
+        stop: None,
+    })
+}
+
+/// the token with which a bridge acts as the person on this server (made once)
+fn puppet_token(asdir: &Path, server_name: &str) -> Result<String, String> {
     let dp_reg = asdir.join("doublepuppet.yaml");
     if !dp_reg.exists() {
         let re = server_name.replace('.', "\\.");
@@ -475,12 +534,11 @@ fn double_puppet(asdir: &Path, wa_cfg: &Path, server_name: &str) -> Result<(), S
         )
         .map_err(|e| e.to_string())?;
     }
-    let reg = fs::read_to_string(&dp_reg).map_err(|e| e.to_string())?;
-    let tok = reg
-        .lines()
-        .find_map(|l| l.strip_prefix("as_token:"))
-        .map(|s| s.trim().to_string())
-        .ok_or("no as_token")?;
+    crate::email::token(&dp_reg, "as_token").ok_or("no as_token".into())
+}
+
+fn double_puppet(asdir: &Path, wa_cfg: &Path, server_name: &str) -> Result<(), String> {
+    let tok = puppet_token(asdir, server_name)?;
     let want = format!("as_token:{tok}");
     let text = fs::read_to_string(wa_cfg).map_err(|e| e.to_string())?;
     if text.contains(&want) {

@@ -2,7 +2,7 @@ HomeSuite Server untuk Windows
 ==============================
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
-  Chat (WhatsApp dan Instagram di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
+  Chat (WhatsApp, Instagram, dan email di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
   Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
   iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
@@ -58,7 +58,7 @@ dan dibuka saat offline. Sertifikatnya dibuat oleh PC ini, jadi tiap perangkat p
     lagi sertifikatnya, atau salin data\caddy\pki dari folder lama sebelum start pertama. Tanda
     sertifikat belum dipercaya: Chat "Failed to connect".
 
-CHAT WHATSAPP DAN INSTAGRAM
+CHAT: WHATSAPP, INSTAGRAM, DAN EMAIL
 Chat di 9401 memakai gomuks: halamannya ringan (sinkron, enkripsi dan pencarian dikerjakan PC),
 tampilan mirip WhatsApp, untuk SATU akun Chat.
 1. Daftar akun (sekali): https://<IP-PC>:9401/hs-register. Token pendaftaran ada di jendela hitam
@@ -66,16 +66,62 @@ tampilan mirip WhatsApp, untuk SATU akun Chat.
 2. Buka https://<IP-PC>:9401. Masuk halaman gomuks: user homesuite, kata sandi di
    data\chat\gomuks\web-password.txt. Lalu masuk akun Chat: User ID @nama:home.lan, Homeserver URL
    http://127.0.0.1:9411, kata sandi akun. Klik "Set up encryption" dan simpan recovery key-nya.
-3. Klik ikon + (buat chat), pilih chat langsung, undang @whatsappbot:home.lan, lalu kirim:  login qr
-   Di HP: WhatsApp > Perangkat tertaut > Tautkan perangkat > pindai QR-nya.
-4. Instagram sama: undang @instagrambot:home.lan, kirim  login android  lalu username dan kata
-   sandi Instagram (ditolak? kirim  login instagram  dan tempel cookies sesuai petunjuk bot).
-Ganti home.lan bila Anda mengubah CHAT_SERVER_NAME.
-Daftar chat: filter Semua / Belum dibaca / Grup / Berbintang / Diarsipkan di atas daftar. Klik
-kanan sebuah chat (tekan lama di HP) untuk Sematkan, Bintangi, Arsipkan, Bisukan, atau Tandai belum
-dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan. Panggilan suara/video WhatsApp
-tidak bisa diteruskan oleh bridge; notifikasi panggilan masuk tetap muncul sebagai pesan.
-Pesan dikirim ke HP dalam bentuk terkompres (Settings > Low bandwidth mode, menyala sejak awal).
+3. Tekan + (Chat baru) > WhatsApp. Di laptop bot mengirim gambar QR; di HP: WhatsApp > Perangkat tertaut >
+   Tautkan perangkat > pindai QR-nya. Kalau Chat dibuka di HP itu sendiri, bot menanyakan nomor lalu
+   memberi kode yang diketik di WhatsApp (Tautkan dengan nomor telepon).
+4. Instagram: + > Instagram, lalu jawab pertanyaan bot (username dan kata sandi Instagram). Ditolak? Kirim
+   login instagram  dan tempel cookies sesuai petunjuk bot.
+5. Email: + > Email. Lihat "EMAIL DI CHAT" di bawah.
+(Cara lama tetap bisa: chat langsung ke @whatsappbot:home.lan, @instagrambot:home.lan, atau
+@emailbot:home.lan, lalu kirim  login qr ,  login android , atau  login . Ganti home.lan bila Anda mengubah
+CHAT_SERVER_NAME.)
+
+Chat ke nomor atau alamat baru: + lalu tulis nomor WhatsApp (0812... dibaca sebagai nomor Indonesia; negara
+lain awali dengan +) atau alamat email.
+Daftar chat: filter Semua / Belum dibaca / WhatsApp / Instagram / Email / Grup / Berbintang /
+Diarsipkan di atas daftar (di HP digeser ke samping). Angka di filter = jumlah chat yang ada isi
+barunya. Klik kanan sebuah chat (tekan lama di HP) untuk Sematkan, Bintangi, Arsipkan, Bisukan, atau
+Tandai belum dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan. Panggilan suara/video
+WhatsApp tidak bisa diteruskan oleh bridge; notifikasi panggilan masuk tetap muncul sebagai pesan.
+Pengaturan: tekan foto profil di kiri atas.
+
+NOTIFIKASI DI HP WALAU CHAT DITUTUP
+Pengaturan > "Notifikasi di perangkat ini". Pesan baru datang lewat layanan push browser (isinya terenkripsi,
+hanya bisa dibuka perangkat itu), jadi HP tidak perlu menjaga sambungan dan baterainya hemat. Satu
+notifikasi per chat; ketuk untuk membuka chatnya. PC ini harus terhubung ke internet.
+Di Brave nyalakan dulu: Setelan > Privasi > "Gunakan layanan Google untuk pesan push".
+
+Di data seluler, foto baru diunduh setelah diketuk.
+Cepat dibuka dan tahan putus: halaman Chat, daftar chat, dan pesan terakhir dari 40 chat yang dibuka
+disimpan di perangkat, jadi langsung tampil lalu pesan baru menyusul. Saat tidak ada sambungan hanya
+muncul garis kecil "Menyambungkan..."; chat tetap bisa dibaca dan ditulis. Pesan yang ditulis menunggu
+(ikon jam) dan terkirim sendiri begitu tersambung, juga bila browser sempat ditutup. Untuk ini
+sertifikat harus sudah dipasang, atau Chat dibuka lewat Tailscale.
+Memakai perangkat pinjaman? Pengaturan > "Hapus Chat dari perangkat ini" membuang semua pesan yang tersimpan,
+notifikasi, dan tanda masuk dari perangkat itu saja. (Logout di Pengaturan lengkap mengeluarkan akun Chat
+dari SEMUA perangkat.)
+
+EMAIL DI CHAT
+Gmail, Yahoo, dan email lain (IMAP) masuk ke Chat, di filter Email. Satu chat per pengirim.
+1. Buat "sandi aplikasi" (sandi biasa tidak diterima oleh Gmail dan Yahoo):
+     Gmail: nyalakan Verifikasi 2 Langkah, lalu buka https://myaccount.google.com/apppasswords
+     Yahoo: Info akun > Keamanan > Buat sandi aplikasi
+2. Di Chat tekan + > Email. Bot Email memberi tautan; buka, lalu isi alamat dan sandi aplikasi di halaman itu.
+   Untuk akun kedua kirim  login  ke Bot Email.
+3. Pilih email berapa hari ke belakang yang ikut dimasukkan (0, 3, 7, atau 30 hari).
+Memakainya:
+  - Membalas: tulis saja di chatnya. Email dikirim setelah 8 detik, jadi masih bisa dihapus atau
+    diperbaiki. Tanda "terkirim" muncul bila sudah keluar. Balas satu pesan tertentu = membalas email itu.
+  - Balas ke semua: awali dengan  !semua
+  - Email baru ke orang itu: baris pertama  Subjek: ...
+  - Email baru ke alamat lain: tekan + lalu tulis alamatnya (atau kirim ke Bot Email  tulis nama@contoh.com ).
+  - Lampiran dan "Buka email aslinya" ada di bawah pesannya. Gambar dari internet di email baru dimuat
+    kalau Anda menekannya, supaya pengirim tidak tahu kapan email dibuka.
+  - Sudah dibaca di Chat = sudah dibaca di Gmail/Yahoo, dan sebaliknya.
+  - Buletin dan promosi masuk tanpa bunyi.
+  - Perintah lain untuk Bot Email:  daftar  (akun yang tersambung),  logout alamat@contoh.com
+Sandi aplikasi disimpan terenkripsi di PC ini (data\chat\email). Email dibaca langsung dari Gmail/Yahoo
+oleh PC ini, tanpa layanan lain. Matikan: CHAT_EMAIL_ENABLE=0 di homesuite.env.
 
 APLIKASI HOMESUITE (SATU APLIKASI UNTUK SEMUA)
 https://<IP-PC>:9408 adalah halaman awal yang bisa dipasang sebagai aplikasi (Instal aplikasi di
@@ -88,7 +134,7 @@ kolom alamat, atau menu ⋮ > Instal aplikasi di HP). Setelah dipasang:
 Aplikasi per aplikasi (Office, PDF, Pemutar) tetap bisa dipasang terpisah seperti sebelumnya.
 
 SAAT SERVER MATI (OFFLINE)
-Halaman awal, Office, PDF, dan Pemutar tetap terbuka di perangkat yang sudah pernah membukanya, baik
+Halaman awal, Chat (pesan terakhir), Office, PDF, dan Pemutar tetap terbuka di perangkat yang sudah pernah membukanya, baik
 HomeSuite ditutup, PC-nya dimatikan, maupun perangkatnya tidak ada internet. Syaratnya:
   1. Buka tiap aplikasi sekali saat server menyala, juga sekali sesudah HomeSuite diperbarui. Di
      Office tunggu sampai tulisan di bawah halaman berubah menjadi "Siap dipakai offline" (sekitar
@@ -155,6 +201,8 @@ Pengaturan TubeHaus ada di halaman pengaturannya; beberapa juga di homesuite.env
 Di HP, "Penghemat data" menyala sejak awal: video paling tinggi 480p, dengan format terkecil yang
 didukung chip HP. Kualitas yang dipilih saat menonton tetap berlaku untuk video itu; matikan
 seterusnya di Setelan > Putar > Penghemat data.
+Beranda langsung menampilkan video dari kunjungan terakhir, lalu diganti yang baru setelah YouTube
+menjawab.
 Login "basic": TUBEHAUS_AUTH=basic, TUBEHAUS_USER, dan TUBEHAUS_PASSWORD_HASH dari
   HomeSuite-Server.exe --hash-password
 

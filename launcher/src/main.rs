@@ -4,6 +4,7 @@
 //! with its own local certificates), backs everything up and fetches updates.
 mod apps;
 mod backup;
+mod email;
 mod media;
 mod pack;
 mod precompress;
@@ -74,6 +75,11 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    // the email part of the chat: this program again, started by itself
+    let own: Vec<String> = std::env::args().skip(1).collect();
+    if own.first().is_some_and(|a| a == "--email") {
+        return ExitCode::from(email::main(&own[1..]) as u8);
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {
@@ -420,6 +426,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         Some(chat) => {
             let mut svcs: Vec<Arc<Service>> = chat.specs.into_iter().map(Service::new).collect();
             let matrix = svcs[0].clone();
+            let email = svcs.iter().find(|s| s.spec.name == "email").cloned();
             services.append(&mut svcs);
             let client = apps::gomuks(&env).map(Service::new);
             if let Some(c) = &client {
@@ -430,7 +437,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                sites::chat(matrix, client),
+                sites::chat(matrix, client, email),
                 "https"
             );
             let _ = (chat.hs_port, chat.server_name);

@@ -1,0 +1,637 @@
+/* HomeSuite: the chat laid out like WhatsApp, for fingers as well as for a mouse. build/gomuks/patch_gomuks.py
+   puts this file into gomuks' page; the colours are whatsapp.css, which Settings > Custom CSS can change. */
+
+/* ------------------------------------------------------------------ the list of chats, over the full width */
+#root div.room-list-wrapper {
+	grid-template:
+		"profile  search"   var(--window-top-margin)
+		"profile  search"   3.5rem
+		"roomlist roomlist" 1fr
+		/ auto    1fr;
+
+	/* the filters above the list do the same, with words */
+	> div.space-bar, > div.blank {
+		display: none;
+	}
+
+	> div.profile-switcher {
+		display: flex;
+		align-items: center;
+		padding: var(--window-top-margin) 0 0 .5rem;
+		background: var(--room-list-search-background-overlay);
+
+		> div.profile-switcher-item {
+			border-radius: 50%;
+			display: flex;
+
+			> img.avatar {
+				width: 2.5rem;
+				height: 2.5rem;
+			}
+		}
+	}
+
+	@container left-panel (max-width: 8rem) {
+		> div.profile-switcher, > div.room-list > div.hs-filters {
+			display: none;
+		}
+	}
+}
+
+#root div.room-search-wrapper > input {
+	font-size: 1rem;
+}
+
+#root div.room-list > div.hs-filters {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: .35rem;
+	padding: .25rem .75rem .5rem;
+	background-color: var(--room-list-background-overlay);
+
+	> button {
+		flex: none;
+		border: none;
+		border-radius: 1.25rem;
+		font: inherit;
+		font-size: .85rem;
+		cursor: pointer;
+		color: var(--text-color);
+		background-color: var(--light-hover-color);
+		padding: .3rem .7rem;
+		line-height: 1.25rem;
+		white-space: nowrap;
+
+		&:hover {
+			background-color: var(--room-list-entry-selected-color);
+		}
+
+		&.active {
+			color: var(--inverted-text-color);
+			background-color: var(--primary-color-dark);
+		}
+
+		/* a mouse finds out what a picture means, fingers need the word */
+		> svg {
+			width: 1.25rem;
+			height: 1.25rem;
+			fill: currentColor;
+
+			+ span {
+				display: none;
+			}
+		}
+	}
+
+	/* fingers: one row that slides, with larger buttons */
+	@media (pointer: coarse) {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overscroll-behavior-x: contain;
+		scrollbar-width: none;
+
+		gap: .5rem;
+
+		> button {
+			padding: .45rem .9rem;
+			font-size: .9rem;
+
+			> svg {
+				display: none;
+
+				+ span {
+					display: inline;
+				}
+			}
+		}
+	}
+}
+
+#root div.room-entry {
+	> div.room-name {
+		font-weight: 500;
+	}
+
+	&.has-unreads > div.room-entry-timestamp {
+		color: var(--primary-color-dark);
+		font-weight: 600;
+	}
+
+	&.active {
+		@media screen and (max-width: 45rem) {
+			background-color: unset;
+		}
+	}
+
+	@media (pointer: coarse) {
+		--room-list-entry-height: 4rem;
+	}
+}
+
+/* ------------------------------------------------------------------ messages: yours on the right, with the time next to them */
+#root div.timeline-event {
+	&.own-event:not(.small-event, .small-thread-message, .edit-history-event) {
+		grid-template:
+			"cmc   cmc  cmc"     0
+			"reply reply empty"  auto
+			"time  content status" auto
+			/ minmax(2.75rem, 1fr) fit-content(65ch) var(--timeline-status-size);
+
+		> div.sender-avatar, > div.event-sender-and-time > :not(.event-time) {
+			display: none;
+		}
+
+		> div.event-sender-and-time, > div.event-time-only {
+			display: flex;
+			grid-area: time;
+			justify-self: end;
+			align-self: end;
+			max-height: none;
+			margin: 0 .4rem .2rem 0;
+		}
+
+		> div.event-content {
+			justify-self: end;
+			margin-top: 0;
+		}
+
+		&:not(.same-sender) {
+			margin-top: calc(var(--timeline-message-gap) / 2);
+		}
+	}
+
+	> div.event-content {
+		max-width: min(65ch, 100%);
+	}
+}
+
+/* a chat with one person: nobody needs to read their name above every message */
+#root div.room-view.hs-direct div.timeline-event:not(.own-event, .small-event, .small-thread-message, .edit-history-event) {
+	grid-template:
+		"cmc     cmc  cmc"     0
+		"reply   reply empty"  auto
+		"content time status"  auto
+		/ fit-content(65ch) minmax(2.75rem, 1fr) var(--timeline-status-size);
+
+	> div.sender-avatar, > div.event-sender-and-time > :not(.event-time) {
+		display: none;
+	}
+
+	> div.event-sender-and-time, > div.event-time-only {
+		display: flex;
+		grid-area: time;
+		align-self: end;
+		max-height: none;
+		margin: 0 0 .2rem .4rem;
+	}
+
+	> div.event-content {
+		margin-top: 0;
+	}
+
+	&:not(.same-sender) {
+		margin-top: calc(var(--timeline-message-gap) / 2);
+	}
+}
+
+/* what happened to the chat itself (a new name, a new picture): small, in the middle */
+#root div.timeline-event.small-event:not(.hidden-event) {
+	grid-template:
+		"cmc     empty"  0
+		"content status" auto
+		/ 1fr    var(--timeline-status-size);
+
+	> div.sender-avatar, > div.event-time-only {
+		display: none;
+	}
+
+	> div.event-content {
+		justify-self: center;
+		background: none;
+		box-shadow: none;
+		text-align: center;
+		font-size: .8rem;
+		color: var(--secondary-text-color);
+	}
+}
+
+#root div.date-separator {
+	font-size: .8rem;
+	color: var(--secondary-text-color);
+}
+
+/* ------------------------------------------------------------------ phones: room for the words */
+@media screen and (max-width: 45rem) {
+	:root {
+		--timeline-horizontal-padding: .6rem;
+		--timeline-status-size: 1.5rem;
+	}
+
+	#root div.message-composer {
+		border-radius: 1.4rem;
+		margin-inline: .5rem;
+
+		> div.input-area {
+			> textarea {
+				font-size: 1rem;
+				padding: .8rem .25rem;
+			}
+
+			> button {
+				height: 2.5rem;
+				width: 2.5rem;
+				padding: .5rem;
+				flex: none;
+			}
+
+			/* they are behind + */
+			> button.hs-more-only {
+				display: none;
+			}
+		}
+	}
+
+	/* the menu of a message or a chat: large enough to hit */
+	#root div.context-menu > button {
+		min-height: 2.75rem;
+	}
+}
+
+/* fingers leave no pointer behind */
+@media (hover: none) {
+	#root div.room-header button:not(:active), #root div.room-search-wrapper button:not(:active),
+	#root div.message-composer button:not(:active), #root div.hs-mail-bar button:not(:active) {
+		background-color: transparent;
+	}
+}
+
+#root div.room-header button, #root div.room-search-wrapper > button, #root div.message-composer > div.input-area > button {
+	border-radius: 50%;
+}
+
+/* tools for people who write chat programs */
+#root div.room-header button.hs-expert, #root div.context-menu button.hs-expert {
+	display: none;
+}
+
+/* ------------------------------------------------------------------ mails */
+/* shop mails and remarks are silent messages: still well readable */
+#root div.message-text.notice-message {
+	opacity: .9;
+}
+
+#root div.message-text a[href^="/hs-email/"] {
+	display: inline-flex;
+	align-items: center;
+	max-width: 100%;
+	box-sizing: border-box;
+	margin: .25rem .25rem .1rem 0;
+	padding: .4rem .8rem;
+	border-radius: 1.2rem;
+	font-size: .9rem;
+	line-height: 1.3;
+	text-decoration: none;
+	color: var(--primary-color-dark);
+	background-color: color-mix(in srgb, var(--primary-color) 14%, transparent);
+
+	&:hover {
+		background-color: color-mix(in srgb, var(--primary-color) 24%, transparent);
+	}
+
+	@media (pointer: coarse) {
+		padding: .6rem 1rem;
+	}
+}
+
+#root div.overlay.modal > div.modal-box.hs-mail {
+	width: 100%;
+	height: 100%;
+	max-width: min(60rem, 96vw);
+	max-height: 94vh;
+	padding: 0;
+
+	@media screen and (max-width: 45rem) {
+		max-width: 100%;
+		max-height: 100%;
+		border-radius: 0;
+		padding-top: var(--window-top-margin);
+	}
+
+	> div.modal-box-inner {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+
+		> div.hs-mail-bar {
+			display: flex;
+			align-items: center;
+			gap: .5rem;
+			padding: .25rem .5rem;
+
+			> button {
+				display: flex;
+				align-items: center;
+				gap: .4rem;
+				min-height: 2.75rem;
+				padding: 0 .75rem;
+				border-radius: 1.4rem;
+				color: inherit;
+			}
+
+			> a {
+				margin-left: auto;
+				padding: .6rem .75rem;
+				color: var(--primary-color-dark);
+				text-decoration: none;
+			}
+		}
+
+		> iframe {
+			flex: 1;
+			width: 100%;
+			border: none;
+		}
+	}
+}
+
+/* ---- while there is no connection (ui/ConnectionBar.tsx): a small line over the page, which stays usable */
+button.hs-connection {
+	position: fixed;
+	z-index: 90;
+	top: calc(var(--window-top-margin, 0px) + env(safe-area-inset-top, 0px) + 3.75rem);
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+	max-width: calc(100vw - 2rem);
+	height: auto;
+	padding: .35rem .85rem;
+	border: 1px solid var(--border-color);
+	border-radius: 1rem;
+	background-color: var(--background-color);
+	color: var(--text-color);
+	font-size: .8125rem;
+	line-height: 1.25rem;
+	white-space: nowrap;
+	box-shadow: 0 1px 6px rgb(0 0 0 / .18);
+	cursor: pointer;
+
+	> span.dot {
+		width: .5rem;
+		height: .5rem;
+		border-radius: 50%;
+		background-color: #f0a020;
+	}
+}
+
+/* the first moment of a start: words only if it takes longer */
+div.pre-main.waiting-to-connect {
+	background-color: var(--background-color);
+
+	> * {
+		animation: hs-late .2s .8s both;
+	}
+}
+
+@keyframes hs-late {
+	from {
+		opacity: 0;
+	}
+}
+
+/* ------------------------------------------------------------------ + : who to write to, and the accounts to connect */
+#root div.overlay.modal > div.modal-box.hs-new-chat-box {
+	width: min(26rem, 100%);
+	max-width: calc(100vw - 1.5rem);
+	max-height: calc(100dvh - 2rem);
+	padding: .5rem;
+	box-sizing: border-box;
+
+	> div.modal-box-inner {
+		width: 100%;
+		box-sizing: border-box;
+	}
+}
+
+#root div.hs-new-chat {
+	display: flex;
+	flex-direction: column;
+	gap: .5rem;
+	padding: 1rem;
+
+	h3, h4 {
+		margin: 0;
+	}
+
+	h4 {
+		margin-top: .75rem;
+	}
+
+	> form {
+		display: flex;
+		gap: .5rem;
+
+		> input {
+			flex: 1;
+			min-width: 0;
+			padding: .75rem 1rem;
+			font-size: 1rem;
+			border: 1px solid var(--border-color);
+			border-radius: 1.5rem;
+			outline: none;
+			background: var(--background-color);
+			color: inherit;
+
+			&:focus {
+				border-color: var(--primary-color);
+			}
+		}
+
+		> button {
+			padding: 0 1.1rem;
+			border-radius: 1.5rem;
+			background-color: var(--primary-color);
+			color: var(--inverted-text-color, #fff);
+
+			&:disabled {
+				opacity: .5;
+			}
+		}
+	}
+
+	.hint, .reason {
+		font-size: .85rem;
+		overflow-wrap: anywhere;
+	}
+
+	.hint {
+		color: var(--secondary-text-color);
+	}
+
+	> button.account {
+		display: grid;
+		grid-template: "mark name" auto "mark hint" auto / 2.75rem 1fr;
+		column-gap: .75rem;
+		align-items: center;
+		text-align: start;
+		padding: .5rem;
+		min-height: 3.5rem;
+
+		> .mark {
+			grid-area: mark;
+			width: 2.5rem;
+			height: 2.5rem;
+			line-height: 2.5rem;
+			border-radius: 50%;
+			color: #fff;
+			font-weight: 600;
+			text-align: center;
+		}
+
+		> .name {
+			grid-area: name;
+			font-weight: 600;
+		}
+
+		> .hint {
+			grid-area: hint;
+		}
+	}
+
+	> button.more {
+		align-self: start;
+		padding: .5rem;
+		color: var(--secondary-text-color);
+	}
+}
+
+/* ------------------------------------------------------------------ the plain settings, and the offer of notifications */
+#root div.overlay.modal > div.modal-box.hs-easy-settings-box {
+	width: min(30rem, 100%);
+	max-width: calc(100vw - 1.5rem);
+	max-height: calc(100dvh - 2rem);
+	padding: .5rem;
+	box-sizing: border-box;
+
+	> div.modal-box-inner {
+		width: 100%;
+		box-sizing: border-box;
+	}
+}
+
+#root div.hs-easy-settings {
+	display: flex;
+	flex-direction: column;
+	padding: .5rem 1rem;
+
+	.hint {
+		font-size: .85rem;
+		font-weight: 400;
+		color: var(--secondary-text-color);
+		overflow-wrap: anywhere;
+	}
+
+	> div.person {
+		display: flex;
+		align-items: center;
+		gap: .75rem;
+		padding: .5rem 0 1rem;
+
+		> img.avatar {
+			width: 3rem;
+			height: 3rem;
+		}
+	}
+
+	> label.row {
+		display: grid;
+		grid-template: "name control" auto "hint control" auto / 1fr auto;
+		align-items: center;
+		column-gap: 1rem;
+		min-height: 3rem;
+		padding: .5rem 0;
+		border-top: 1px solid var(--border-color);
+		cursor: pointer;
+
+		> .name {
+			grid-area: name;
+		}
+
+		> .hint {
+			grid-area: hint;
+		}
+
+		> input, > select {
+			grid-area: control;
+		}
+
+		> select {
+			padding: .5rem;
+			border: 1px solid var(--border-color);
+			border-radius: .5rem;
+			background: var(--background-color);
+			color: inherit;
+			font: inherit;
+		}
+	}
+
+	> button.line {
+		justify-content: start;
+		text-align: start;
+		min-height: 3rem;
+		padding: .5rem 0;
+		border-top: 1px solid var(--border-color);
+		border-radius: 0;
+
+		&.danger {
+			color: var(--error-color);
+		}
+	}
+}
+
+/* gomuks' own settings, on a phone: over the whole width, the table can be moved sideways */
+@media screen and (max-width: 45rem) {
+	#root div.overlay.modal > div.modal-box.settings-view-box {
+		width: 100%;
+		max-width: 100%;
+		height: calc(100dvh - 4rem);
+		max-height: none;
+		margin-top: auto;
+		border-radius: 1rem 1rem 0 0;
+
+		> div.settings-view {
+			width: 100%;
+		}
+	}
+}
+
+#root div.hs-offer {
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+	margin: .25rem .75rem .5rem;
+	padding: .5rem .5rem .5rem .85rem;
+	border: 1px solid var(--border-color);
+	border-radius: .75rem;
+	font-size: .9rem;
+
+	> span {
+		flex: 1;
+	}
+
+	> button.yes {
+		padding: .5rem .9rem;
+		border-radius: 1.25rem;
+		background-color: var(--primary-color);
+		color: var(--inverted-text-color, #fff);
+	}
+
+	> button.no {
+		padding: .4rem;
+	}
+}

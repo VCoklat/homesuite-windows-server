@@ -36,7 +36,7 @@ fn get(url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> 
     Ok(buf)
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

@@ -44,7 +44,7 @@ fn gzip_bytes(raw: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// brotli: some 15-25% smaller than gzip for scripts; every browser of the last years takes it
-fn brotli_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+pub fn brotli_bytes(raw: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(raw.len() / 4);
     let params = brotli::enc::BrotliEncoderParams {
         quality: 9,

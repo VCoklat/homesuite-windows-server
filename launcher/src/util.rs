@@ -78,6 +78,30 @@ pub fn local_hm() -> (u32, u32) {
     )
 }
 
+/// minutes this PC's clock is ahead of UTC
+pub fn local_offset() -> i64 {
+    #[cfg(windows)]
+    {
+        let t = timestamp();
+        let n = |r: std::ops::Range<usize>| t[r].parse::<i64>().unwrap_or(0);
+        let day = (now_secs() as i64).div_euclid(86400);
+        let days = (day - 1..=day + 1)
+            .find(|&d| date_of(d) == t[..10])
+            .unwrap_or(day);
+        let local = days * 1440 + n(11..13) * 60 + n(14..16);
+        // time zones go by quarters of an hour
+        let diff = local - (now_secs() as i64).div_euclid(60);
+        return (diff as f64 / 15.0).round() as i64 * 15;
+    }
+    #[cfg(unix)]
+    unsafe {
+        let now = now_secs() as libc::time_t;
+        let mut t = std::mem::zeroed();
+        libc::localtime_r(&now, &mut t);
+        return t.tm_gmtoff as i64 / 60;
+    }
+}
+
 /// days since 1970-01-01 as "YYYY-MM-DD"
 pub fn date_of(days: i64) -> String {
     let (y, m, d) = civil(days);

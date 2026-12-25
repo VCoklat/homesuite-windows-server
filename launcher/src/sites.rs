@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hyper::header::{self, HeaderValue};
-use hyper::{Method, StatusCode};
+use hyper::{Method, Response, StatusCode};
+use sha2::{Digest, Sha256};
 
 use crate::proc::Service;
+use crate::update::hex;
 use crate::web::*;
 
 fn common(r: &mut Resp) {
@@ -78,6 +80,26 @@ pub fn with_tube(inner: Handler, port: u16) -> Handler {
             r
         })
     })
+}
+
+/// for files whose address changes with their content
+const FOREVER: &str = "max-age=31536000, immutable";
+
+/// main-Bd3_xK9a.js: named by its content, as the tools that build web pages do
+fn named_by_content(path: &str) -> bool {
+    let Some((stem, ext)) = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')) else {
+        return false;
+    };
+    let hash = stem.len().checked_sub(8).and_then(|i| stem.get(i..));
+    matches!(
+        ext,
+        "js" | "css" | "woff2" | "woff" | "svg" | "png" | "webp"
+    ) && stem.len() > 9
+        && stem.as_bytes()[stem.len() - 9] == b'-'
+        && hash.is_some_and(|h| {
+            h.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
 }
 
 fn accepts_html(req: &Req) -> bool {
@@ -181,7 +203,7 @@ fn status_json(p: &Portal) -> String {
 /// came again each time the chat was opened.
 fn chat_keep(path: &str) -> Option<&'static str> {
     if path.starts_with("/assets/") {
-        return Some("max-age=31536000, immutable");
+        return Some(FOREVER);
     }
     let rest = path == "/gomuks.png"
         || ["/sounds/", "/images/", "/_gomuks/codeblock/"]
@@ -190,10 +212,15 @@ fn chat_keep(path: &str) -> Option<&'static str> {
     rest.then_some("max-age=604800")
 }
 
-pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
+pub fn chat(
+    matrix: Arc<Service>,
+    client: Option<Arc<Service>>,
+    email: Option<Arc<Service>>,
+) -> Handler {
     h(move |mut req, ctx| {
         let matrix = matrix.clone();
         let client = client.clone();
+        let email = email.clone();
         async move {
             let path = req.uri().path().to_string();
             let host = host_of(&req);
@@ -206,10 +233,27 @@ pub fn chat(matrix: Arc<Service>, client: Option<Arc<Service>>) -> Handler {
                 );
                 set(&mut r, "access-control-allow-origin", "*");
                 r
+            } else if let Some(e) = email.filter(|_| path.starts_with("/hs-email/")) {
+                // where an email account is connected, and mails as they were sent
+                return proxy_to(&e, req, &ctx, "https").await;
             } else if path == "/hs-register" {
                 // a new Chat account (with the registration token); gomuks only signs in
                 let mut r = html(StatusCode::OK, include_str!("../../web/chat/register.html"));
                 set(&mut r, "cache-control", "no-cache");
+                r
+            } else if path == "/hs-lupakan" {
+                // "Hapus Chat dari perangkat ini" (web/gomuks/src/ui/EasySettings.tsx): the sign-in goes too, which
+                // the page itself cannot remove
+                let mut r = html(
+                    StatusCode::OK,
+                    include_str!("../../web/chat/forgotten.html"),
+                );
+                set(&mut r, "cache-control", "no-store");
+                set(
+                    &mut r,
+                    "clear-site-data",
+                    "\"cache\", \"cookies\", \"storage\"",
+                );
                 r
             } else if let Some(c) = client {
                 let keep = chat_keep(&path);
@@ -367,12 +411,24 @@ pub fn pdf(dir: PathBuf) -> Handler {
 }
 
 // ------------------------------------------------------------------------------------- plain proxies
-/// an app behind its own port, started on first use; `proto` is what the app is told the browser used
+/// an app behind its own port, started on first use; `proto` is what the app is told the browser used.
+/// Files under /assets/ that are named by their content stay with the browser: Suwayomi has it ask again about each of
+/// its 70 whenever the library is opened.
 pub fn proxied(svc: Arc<Service>, proto: &'static str, harden: bool) -> Handler {
     h(move |req, ctx| {
         let svc = svc.clone();
         async move {
+            let keep =
+                req.uri().path().starts_with("/assets/") && named_by_content(req.uri().path());
             let mut r = proxy_to(&svc, req, &ctx, proto).await;
+            if keep
+                && matches!(r.status(), StatusCode::OK | StatusCode::NOT_MODIFIED)
+                && r.headers()
+                    .get(header::CACHE_CONTROL)
+                    .is_none_or(|v| v == "max-age=0")
+            {
+                set(&mut r, "cache-control", FOREVER);
+            }
             if harden {
                 common(&mut r);
             }
@@ -393,13 +449,124 @@ pub enum TubeAuth {
     },
 }
 
+/// TubeHaus' page as it is sent. Its 35 files had to be asked about one round after another each time it was opened
+/// (each names the next ones), two seconds on mobile data before anything showed. Now they have an address that
+/// changes with them, /y/~<tag>/, so browsers keep them, and the page names all it needs at the start.
+struct TubePage {
+    tag: String,
+    etag: String,
+    html: Vec<u8>,
+    br: Option<Vec<u8>>,
+}
+
+impl TubePage {
+    fn new(web: &Path) -> Option<TubePage> {
+        let page = std::fs::read_to_string(web.join("index.html")).ok()?;
+        // what the scripts name at their top is needed before the first line of them runs
+        let mut parts = vec!["i18n.js".to_string(), "main.js".to_string()];
+        let mut sum = Sha256::new();
+        sum.update(&page);
+        let mut i = 0;
+        while i < parts.len() {
+            let text = std::fs::read_to_string(web.join("y").join(&parts[i])).ok()?;
+            for (at, from) in text.match_indices("from \"./") {
+                let rest = &text[at + from.len()..];
+                let Some(name) = rest.split('"').next().filter(|n| n.ends_with(".js")) else {
+                    continue;
+                };
+                if !name.contains('/') && !parts.iter().any(|p| p == name) {
+                    parts.push(name.to_string());
+                }
+            }
+            i += 1;
+        }
+        // any changed file changes the address of all
+        let mut files = Vec::new();
+        let mut dirs = vec![web.join("y")];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).ok()?.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() {
+                    dirs.push(e.path());
+                } else if !matches!(
+                    e.path().extension().and_then(|x| x.to_str()),
+                    Some("br" | "gz")
+                ) {
+                    files.push(e.path());
+                }
+            }
+        }
+        files.sort();
+        for f in &files {
+            sum.update(std::fs::read(f).ok()?);
+        }
+        let tag = hex(&sum.finalize()[..6]);
+        let mut early: String = parts
+            .iter()
+            .map(|p| format!("<link rel=\"modulepreload\" href=\"/y/~{tag}/{p}\">\n"))
+            .collect();
+        // the first three questions to the server, asked while the scripts load
+        for api in ["/api/p/health", "/api/p/auth/me", "/api/p/yt/lib"] {
+            early.push_str(&format!(
+                "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"{api}\">\n"
+            ));
+        }
+        let html = page
+            .replace("/y/main.js?v=__V__", "/y/main.js")
+            .replace("?v=__V__\"", "\"")
+            .replace("\"/y/", &format!("\"/y/~{tag}/"))
+            .replacen("</head>", &format!("{early}</head>"), 1)
+            .into_bytes();
+        Some(TubePage {
+            etag: format!("\"{tag}\""),
+            br: crate::precompress::brotli_bytes(&html),
+            tag,
+            html,
+        })
+    }
+
+    fn send(&self, req: &Req) -> Resp {
+        let has = |name: header::HeaderName, what: &str| {
+            req.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| {
+                    v.split(',')
+                        .any(|t| t.trim().trim_start_matches("W/").starts_with(what))
+                })
+        };
+        let mut r = if has(header::IF_NONE_MATCH, &self.etag) {
+            let mut r = Response::new(empty());
+            *r.status_mut() = StatusCode::NOT_MODIFIED;
+            r
+        } else if let Some(br) = self
+            .br
+            .as_ref()
+            .filter(|_| has(header::ACCEPT_ENCODING, "br"))
+        {
+            let mut r = Response::new(full(br.clone()));
+            set(&mut r, "content-encoding", "br");
+            r
+        } else {
+            Response::new(full(self.html.clone()))
+        };
+        set(&mut r, "content-type", "text/html; charset=utf-8");
+        set(&mut r, "vary", "Accept-Encoding");
+        set(&mut r, "etag", &self.etag);
+        set(&mut r, "cache-control", "no-cache");
+        r
+    }
+}
+
 pub fn tubehaus(web: PathBuf, server: Arc<Service>, auth: TubeAuth) -> Handler {
+    let page = Arc::new(TubePage::new(&web));
     h(move |req, ctx| {
         let web = web.clone();
         let server = server.clone();
         let auth = auth.clone();
+        let page = page.clone();
         async move {
-            let mut r = tube_inner(req, ctx, &web, &server, &auth).await;
+            let mut r = tube_inner(req, ctx, &web, &server, &auth, page.as_ref().as_ref()).await;
             set(&mut r, "referrer-policy", "same-origin");
             set(&mut r, "x-content-type-options", "nosniff");
             set(
@@ -420,6 +587,7 @@ async fn tube_inner(
     web: &Path,
     server: &Arc<Service>,
     auth: &TubeAuth,
+    page: Option<&TubePage>,
 ) -> Resp {
     let path = req.uri().path().to_string();
     match auth {
@@ -496,16 +664,26 @@ async fn tube_inner(
         return text(StatusCode::OK, "User-agent: *\nDisallow: /\n");
     }
     if let Some(rest) = path.strip_prefix("/y/") {
+        // /y/~<tag>/main.js: kept for good, unless a page from before an update asks for it
+        let (tag, rest) = match rest.strip_prefix('~').and_then(|r| r.split_once('/')) {
+            Some((tag, rest)) => (Some(tag), rest),
+            None => (None, rest),
+        };
+        let keep = tag.is_some_and(|t| page.is_some_and(|p| p.tag == t));
         return match resolve(&web.join("y"), rest) {
             Some(f) if is_file(&f) => {
                 let mut r = file(&req, &f).await;
-                set(&mut r, "cache-control", "no-cache");
+                let how_long = if keep { FOREVER } else { "no-cache" };
+                set(&mut r, "cache-control", how_long);
                 r
             }
             _ => text(StatusCode::NOT_FOUND, "not found"),
         };
     }
     if is_page(&req, &path) {
+        if let Some(p) = page {
+            return p.send(&req);
+        }
         let mut r = file(&req, &web.join("index.html")).await;
         set(&mut r, "cache-control", "no-cache");
         return r;
@@ -617,4 +795,67 @@ pub fn player(dir: PathBuf, media: Arc<crate::media::Media>) -> Handler {
 #[allow(dead_code)]
 fn _hv(s: &str) -> HeaderValue {
     HeaderValue::from_str(s).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_that_change_with_the_content() {
+        for yes in [
+            "/assets/index-BD8EcPZF.js",
+            "/assets/index-TZrNw7dA.css",
+            "/assets/usePress-CwskegA8.js",
+            "/assets/a-b_c-DTazDQ-v.js",
+        ] {
+            assert!(named_by_content(yes), "{yes}");
+        }
+        for no in [
+            "/registerSW.js",
+            "/assets/logo.png",
+            "/assets/web-app-manifest-192x192.png",
+            "/assets/index.js",
+            "/assets/",
+            "/assets/é-ééééé.js",
+        ] {
+            assert!(!named_by_content(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn tubehaus_page_names_what_it_needs() {
+        let d = std::env::temp_dir().join(format!("hs-tube-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("y/lang")).unwrap();
+        let w = |n: &str, t: &str| std::fs::write(d.join(n), t).unwrap();
+        w("index.html", "<head><link rel=\"stylesheet\" href=\"/y/app.css?v=__V__\"></head><script type=\"module\">import(\"/y/i18n.js\").then(() => import(\"/y/main.js?v=__V__\"))</script>");
+        w("y/i18n.js", "export const a = 1;");
+        w(
+            "y/main.js",
+            "import { a } from \"./core.js\";\nimport * as P from \"./pages.js\";",
+        );
+        w("y/core.js", "import { b } from \"./i18n.js\";");
+        w(
+            "y/pages.js",
+            "export { c } from \"./core.js\";\nconst l = await import(\"./late.js\");",
+        );
+        w("y/late.js", "");
+        w("y/app.css", "");
+        let p = TubePage::new(&d).unwrap();
+        let html = String::from_utf8(p.html.clone()).unwrap();
+        let at = format!("/y/~{}/", p.tag);
+        for part in ["i18n.js", "main.js", "core.js", "pages.js"] {
+            assert_eq!(
+                html.matches(&format!("href=\"{at}{part}\"")).count(),
+                1,
+                "{part}"
+            );
+        }
+        assert!(html.contains(&format!("import(\"{at}main.js\")")));
+        assert!(html.contains(&format!("href=\"{at}app.css\"")));
+        assert!(!html.contains("late.js") && !html.contains("__V__"));
+        w("y/late.js", "changed");
+        assert_ne!(TubePage::new(&d).unwrap().tag, p.tag);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

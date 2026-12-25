@@ -5,7 +5,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 | App | Port | Isi |
 |---|---|---|
 | Halaman awal | 9400 (http) | link ke semua app, status, sertifikat untuk HP, tombol backup |
-| **Chat** | 9401 | WhatsApp dan Instagram di server sendiri: [gomuks](https://github.com/gomuks/gomuks) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) dan mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
+| **Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) di server sendiri: [gomuks](https://github.com/gomuks/gomuks) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) dan mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
 | **Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (ONLYOFFICE di browser), offline dengan font-nya |
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |
@@ -29,6 +29,10 @@ Supaya ringan:
 - Satu web server, satu sertifikat, satu Python, satu halaman awal; file web dikompres sekali saja.
 - Hemat data di HP: pesan chat dan halaman semua app dikirim terkompres, file yang tidak berubah tidak dikirim
   ulang, dan TubeHaus di HP mulai dengan penghemat data (paling tinggi 480p).
+- Cepat dibuka: Chat, TubeHaus, dan Manga menyimpan filenya di perangkat, jadi tidak bertanya ke server lagi untuk
+  tiap file; Chat dan beranda TubeHaus menampilkan isi terakhir sambil mengambil yang baru.
+- Hemat baterai: Chat memberi tanda hidup tiap 4 menit (dulu tiap 15 detik) dan memutus sambungan bila tidak dilihat
+  selama satu menit di HP, supaya radio HP bisa istirahat.
 - Halaman awal, Office, PDF, dan Pemutar tetap terbuka saat server mati, juga bila PC-nya tidak menjawab sama
   sekali ([`web/pwa/silent.js`](web/pwa/silent.js)); tiap rilis diuji begitu di Chrome (`build/offline-check.mjs`).
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
@@ -47,12 +51,22 @@ Chat memakai gomuks: sinkron, enkripsi dan pencarian dikerjakan di PC, jadi hala
 HomeSuite ada di [`build/gomuks/patch_gomuks.py`](build/gomuks/patch_gomuks.py) dan
 [`web/gomuks/whatsapp.css`](web/gomuks/whatsapp.css), diterapkan saat build di atas versi di `UPSTREAM.env`:
 
-- Filter Semua / Belum dibaca / Grup / Berbintang / Diarsipkan di atas daftar chat.
+- Filter Semua / Belum dibaca / WhatsApp / Instagram / Email / Grup / Berbintang / Diarsipkan di atas daftar chat.
+- Tata letak untuk HP dan laptop ([`web/gomuks/homesuite.css`](web/gomuks/homesuite.css)), kata-kata utama dalam
+  bahasa Indonesia, tanpa baris teknis di antara pesan.
+- **+** cukup diisi nomor WhatsApp atau alamat email, dan menyambungkan akun; Pengaturan sederhana di foto profil.
+- Notifikasi di HP walau browser ditutup, lewat web push gomuks (terenkripsi), satu per chat.
+- Langsung terbuka dari simpanan di perangkat, juga tanpa sambungan; pesan yang ditulis saat terputus antre lalu terkirim
+  sekali ([`web/gomuks/src/api`](web/gomuks/src/api): `hsclient.ts` sambungan, `warm.ts` simpanan, `outbox.ts` antrean).
 - Klik kanan (tekan lama di HP): **Sematkan** (tag `m.favourite`, selalu di atas), **Bintangi**
   (`u.starred`), **Arsipkan** (`u.archived`, sama dengan Cinny HomeSuite dulu, jadi arsip lama tetap
   terbaca), Bisukan, Tandai belum dibaca.
 - Warna dan bubble mirip WhatsApp, terang dan gelap.
 - Daftar akun baru: `/hs-register` di port Chat.
+
+Email ([`launcher/src/email`](launcher/src/email)) adalah bridge sendiri di dalam launcher: IMAP IDLE dan SMTP, satu chat
+per pengirim, dua arah (balasan, lampiran, status dibaca). Dibuat sendiri karena matrimail kehilangan email yang datang
+saat ia terputus dan membuat satu chat per utas. Akun disambungkan lewat **+** > Email (`@emailbot`).
 
 Panggilan: panggilan WhatsApp tidak bisa diteruskan oleh bridge mana pun (WhatsApp tidak membuka
 panggilan untuk perangkat tertaut pihak ketiga). Panggilan antar akun Matrix (Element Call + LiveKit)
