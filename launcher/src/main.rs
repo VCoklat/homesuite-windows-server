@@ -88,6 +88,11 @@ fn main() -> ExitCode {
     if own.first().is_some_and(|a| a == "--email") {
         return ExitCode::from(email::main(&own[1..]) as u8);
     }
+    if let [a, pid] = &own[..] {
+        if a == "--ctrl-c" {
+            return ExitCode::from(proc::ctrl_c(pid.parse().unwrap_or(0)) as u8);
+        }
+    }
     if own.first().is_some_and(|a| a == "--asisten-uji") {
         return ExitCode::from(asisten::trial(&own[1..]) as u8);
     }
@@ -805,7 +810,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             )
         });
     }
-    let _ = tokio::signal::ctrl_c().await;
+    end_wanted().await;
     say!("launcher", "stopping");
     let all: Vec<_> = services
         .iter()
@@ -819,6 +824,37 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     }
     let _ = Phase::Stopped;
     code
+}
+
+/// Ctrl+C, the window's X (Windows gives a program some five seconds then), or the computer going off
+async fn end_wanted() {
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows;
+        if let (Ok(mut x), Ok(mut off), Ok(mut out)) = (
+            windows::ctrl_close(),
+            windows::ctrl_shutdown(),
+            windows::ctrl_logoff(),
+        ) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = x.recv() => {}
+                _ = off.recv() => {}
+                _ = out.recv() => {}
+            }
+            return;
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn open_browser(url: &str) {

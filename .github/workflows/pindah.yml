@@ -80,6 +80,10 @@ jobs:
           Write-Host "update: $([int]$t.TotalSeconds) s"
           Get-Content C:\lama\HomeSuite-Server\VERSIONS.txt -TotalCount 1
           if ($code) { exit 1 }
+          # what is newer than 0.8.1 came too
+          foreach ($p in "apps/game/index.html") {
+            if (-not (Test-Path "C:/lama/HomeSuite-Server/$p")) { Write-Host "::error::the update brought no $p"; exit 1 }
+          }
           ./build/hs.ps1 start C:\lama\HomeSuite-Server
           python build/move-check.py wait
           python build/move-check.py check C:\lama\HomeSuite-Server C:\lama\notes.json

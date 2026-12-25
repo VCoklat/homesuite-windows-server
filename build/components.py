@@ -34,6 +34,9 @@ PARTS = [
     ("whisper", [r"bin/whisper"]),
     ("docs", [r"[^/]+\.(txt|cmd|ps1|example|md)", r"LICENSES"]),
 ]
+# Parts that came after 0.8.1. An update adds nothing that a folder never had (the Lite package has no manga reader on
+# purpose), so each of these brings a file along that every folder has: for the update it is there already.
+LATER = {"game": "Hotspot.cmd"}
 SKIP = re.compile(r"^(data|backups|homesuite\.env|components\.json|\.update)$|\.gz$|/\.precompressed$")
 
 
@@ -74,6 +77,9 @@ def main():
         if not part:
             sys.exit(f"{rel}: in no part (add it to PARTS in build/components.py)")
         groups.setdefault(part, []).append(rel)
+    for part, known in LATER.items():
+        if part in groups and os.path.isfile(os.path.join(root, known)):
+            groups[part].append(known)
     comps = []
     for name, _ in PARTS:
         paths = groups.get(name)

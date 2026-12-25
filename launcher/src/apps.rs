@@ -1204,6 +1204,6 @@ pub fn manga(e: &Env) -> Option<Spec> {
         health: Some("/".into()),
         start_timeout: Duration::from_secs(240),
         prepare: None,
-        stop: None,
+        stop: Some(Box::new(crate::proc::ask_to_end)),
     })
 }

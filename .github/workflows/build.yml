@@ -548,6 +548,9 @@ jobs:
           for ($i = 0; $i -lt 300; $i++) { $st = Invoke-RestMethod http://127.0.0.1:9400/status.json; if (-not $st.backup.running) { break }; Start-Sleep 1 }
           Write-Host "backup: $($st.backup | ConvertTo-Json -Compress)"
           if (-not $st.backup.file -or $st.backup.error) { Write-Host "::error::the backup failed"; $ok = $false }
+          # Java closes its database itself before the copy is made
+          Get-Content "$root/data/logs/homesuite.log" | Select-String "close(d)? by itself" | ForEach-Object { Write-Host $_ }
+          if (Select-String -Path "$root/data/logs/homesuite.log" -Pattern "did not close by itself" -Quiet) { Write-Host "::warning::an app had to be killed" }
           else {
             Write-Host "in the backup: $((Get-ChildItem $st.backup.file | Select-Object -ExpandProperty Name) -join ' ')"
             foreach ($need in "chat/whatsapp", "chat/instagram", "rss/yarr.db") { if (-not (Test-Path (Join-Path $st.backup.file $need))) { Write-Host "::error::$need is not in the backup"; $ok = $false } }

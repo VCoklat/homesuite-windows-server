@@ -43,8 +43,8 @@ pub struct Spec {
     pub health: Option<String>,
     pub start_timeout: Duration,
     pub prepare: Option<Box<dyn Fn() -> Result<(), String> + Send + Sync>>,
-    /// asks the app to close by itself before it is killed (none needs it now)
-    pub stop: Option<Box<dyn Fn() + Send + Sync>>,
+    /// asks the app (its process id) to close by itself before it is killed
+    pub stop: Option<Box<dyn Fn(u32) + Send + Sync>>,
 }
 
 pub struct Service {
@@ -121,7 +121,7 @@ impl Service {
         self.stopping_all.store(true, Ordering::SeqCst);
         self.stop();
         let mut rx = self.phase_tx.subscribe();
-        let wait = if self.spec.stop.is_some() { 100 } else { 15 };
+        let wait = if self.spec.stop.is_some() { 30 } else { 15 };
         let _ = tokio::time::timeout(Duration::from_secs(wait), async {
             while *rx.borrow_and_update() != Phase::Stopped {
                 if rx.changed().await.is_err() {
@@ -239,18 +239,31 @@ impl Service {
         }
     }
 
-    /// runs the app's own way of closing (if it has one) and gives it a minute to exit
+    /// runs the app's own way of closing (if it has one) and gives it a little time to exit
     async fn soft_stop(self: &Arc<Self>, child: &mut tokio::process::Child) {
         if self.spec.stop.is_none() {
             return;
         }
         let s = self.clone();
-        let ask = tokio::task::spawn_blocking(move || (s.spec.stop.as_ref().unwrap())());
-        let _ = tokio::time::timeout(Duration::from_secs(90), async {
+        let pid = self.pid.load(Ordering::SeqCst) as u32;
+        let begun = std::time::Instant::now();
+        let ask = tokio::task::spawn_blocking(move || (s.spec.stop.as_ref().unwrap())(pid));
+        let done = tokio::time::timeout(Duration::from_secs(20), async {
             let _ = ask.await;
             let _ = child.wait().await;
         })
         .await;
+        say!(
+            "launcher",
+            "{} {} after {:.1} s",
+            self.spec.label,
+            if done.is_ok() {
+                "closed by itself"
+            } else {
+                "did not close by itself: ended"
+            },
+            begun.elapsed().as_secs_f32()
+        );
     }
 
     fn spawn(&self) -> std::io::Result<(tokio::process::Child, Killer)> {
@@ -347,6 +360,50 @@ async fn pump(tag: String, r: impl AsyncRead + Unpin) {
         if !line.is_empty() {
             crate::util::say(&tag, line);
         }
+    }
+}
+
+/// Asks a program to end by itself, as Ctrl+C in its window would: Java then closes its database, which otherwise loses
+/// what was written in the last second. On Windows only a process in the program's own (unseen) console can do that:
+/// this program once more, for a moment.
+pub fn ask_to_end(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    if let Ok(me) = std::env::current_exe() {
+        let _ = crate::util::hidden_command(me)
+            .args(["--ctrl-c", &pid.to_string()])
+            .status();
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+}
+
+/// `--ctrl-c <process>`
+pub fn ctrl_c(pid: u32) -> i32 {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Console::{
+            AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
+            CTRL_C_EVENT,
+        };
+        FreeConsole();
+        if AttachConsole(pid) == 0 {
+            return 1;
+        }
+        SetConsoleCtrlHandler(None, 1);
+        let ok = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
+        std::thread::sleep(Duration::from_millis(200));
+        FreeConsole();
+        return i32::from(ok == 0);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        1
     }
 }
 
