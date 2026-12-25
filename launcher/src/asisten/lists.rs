@@ -1,0 +1,631 @@
+//! What the assistant keeps: plans, places to go, chances, things to do; what it knows about the person; its settings.
+//! All in data\asisten\asisten.json, readable and part of every backup.
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::dates::{self, At};
+use super::read::{alike, Found, What};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    #[default]
+    #[serde(rename = "jadwal")]
+    Plan,
+    #[serde(rename = "tempat")]
+    Place,
+    #[serde(rename = "peluang")]
+    Chance,
+    #[serde(rename = "tugas")]
+    Task,
+}
+
+impl Kind {
+    pub fn read(s: &str) -> Option<Kind> {
+        Some(match s {
+            "jadwal" => Kind::Plan,
+            "tempat" => Kind::Place,
+            "peluang" => Kind::Chance,
+            "tugas" => Kind::Task,
+            _ => return None,
+        })
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Plan => "jadwal",
+            Kind::Place => "tempat",
+            Kind::Chance => "peluang",
+            Kind::Task => "tugas",
+        }
+    }
+}
+
+/// the message it was found in
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub room: String,
+    pub event: String,
+    pub chat: String,
+    pub who: String,
+    pub text: String,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Item {
+    pub id: String,
+    pub kind: Kind,
+    pub title: String,
+    /// "2026-12-25", "19:00"; empty: not said
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub time: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub until_date: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub until_time: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub due: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub place: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub who: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub link: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    /// "", "selesai", "batal"
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+    pub made: i64,
+    pub changed: i64,
+    /// the person wrote or changed it: a chat does not change it any more
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hand: bool,
+    /// which reminders went out
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reminded: Vec<String>,
+}
+
+impl Item {
+    pub fn open(&self) -> bool {
+        self.state.is_empty()
+    }
+
+    /// for the model
+    pub fn line(&self) -> String {
+        let mut s = format!("{} \"{}\"", self.kind.word(), self.title);
+        let mut add = |before: &str, x: &str| {
+            if !x.is_empty() {
+                s.push_str(&format!("{before}{x}"));
+            }
+        };
+        add(" ", &self.date);
+        add(" ", &self.time);
+        add(" sampai ", &self.until_date);
+        add(" sampai ", &self.until_time);
+        add(", batas ", &self.due);
+        add(", di ", &self.place);
+        add(", dengan ", &self.who);
+        add(", klien ", &self.client);
+        s
+    }
+
+    /// for the person: "Makan malam di Braga · Sab 26 Des, 19.00 (besok)"
+    pub fn human(&self, today: i64) -> String {
+        let mut s = self.title.clone();
+        if let Some(d) = dates::day_of(&self.date) {
+            s.push_str(&format!(" · {}", dates::short(d)));
+            if let Some(u) = dates::day_of(&self.until_date) {
+                s.push_str(&format!(" sampai {}", dates::short(u)));
+            }
+            if !self.time.is_empty() {
+                s.push_str(&format!(", {}", self.time.replace(':', ".")));
+                if !self.until_time.is_empty() {
+                    s.push_str(&format!("–{}", self.until_time.replace(':', ".")));
+                }
+            }
+            s.push_str(&format!(" ({})", dates::away(d, today)));
+        }
+        if let Some(d) = dates::day_of(&self.due) {
+            s.push_str(&format!(
+                " · batas {} ({})",
+                dates::short(d),
+                dates::away(d, today)
+            ));
+        }
+        if !self.place.is_empty()
+            && !self
+                .title
+                .to_lowercase()
+                .contains(&self.place.to_lowercase())
+        {
+            s.push_str(&format!(" · {}", self.place));
+        }
+        s
+    }
+
+    pub fn start(&self) -> Option<At> {
+        Some(At {
+            day: dates::day_of(&self.date)?,
+            min: dates::minutes(&self.time).unwrap_or(0),
+        })
+    }
+
+    /// the day that matters for it
+    pub fn day(&self) -> Option<i64> {
+        let of = |s: &str| dates::day_of(s);
+        match self.kind {
+            Kind::Chance | Kind::Task => of(&self.due).or(of(&self.date)),
+            _ => of(&self.date),
+        }
+    }
+
+    /// what is said about it now fills and changes what was known
+    fn take(&mut self, n: &Item, all: bool) -> bool {
+        let was = self.clone();
+        for (mine, new) in [
+            (&mut self.date, &n.date),
+            (&mut self.time, &n.time),
+            (&mut self.until_date, &n.until_date),
+            (&mut self.until_time, &n.until_time),
+            (&mut self.due, &n.due),
+            (&mut self.place, &n.place),
+            (&mut self.who, &n.who),
+            (&mut self.link, &n.link),
+            (&mut self.note, &n.note),
+        ] {
+            if !new.is_empty() && (all || mine.is_empty()) {
+                *mine = new.clone();
+            }
+        }
+        if all && !n.title.is_empty() && alike(&was.title, &n.title) < 0.5 {
+            self.title = n.title.clone();
+        }
+        if (&was.date, &was.time, &was.due) != (&self.date, &self.time, &self.due) {
+            self.reminded.clear();
+        }
+        *self != was
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memory {
+    pub id: String,
+    pub text: String,
+    pub at: i64,
+    /// "kamu": said to be remembered; "obrolan": noticed in a talk with the assistant
+    pub from: String,
+}
+
+/// how one chat is treated
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chat {
+    pub name: String,
+    /// read by itself; nothing: as the setting for all says
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read: Option<bool>,
+    /// "", "pasangan", "kerja"
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client: String,
+    /// a talk with the assistant that stays here: no web, no online model, nothing remembered
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// a talk with the assistant that goes to this online model; empty: the one on this PC
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mind: String,
+}
+
+/// a service on the internet that the person has a key for
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Online {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub model: String,
+    /// locked (email::state::lock)
+    pub key: String,
+    /// may what is known about the person go there?
+    pub knows: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// whose assistant it is (@dedy:home.lan), and what it calls them
+    pub owner: String,
+    pub name: String,
+    /// which chats it reads by itself: "", "pilihan", "semua"
+    pub reads: String,
+    pub chats: BTreeMap<String, Chat>,
+    /// "06:30", or nothing
+    pub morning: String,
+    /// this many minutes before a plan
+    pub before: i64,
+    /// tells about what it noted
+    pub tells: bool,
+    /// the model on this PC, and a file of one's own
+    pub model: String,
+    pub online: Vec<Online>,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            owner: String::new(),
+            name: String::new(),
+            reads: String::new(),
+            chats: BTreeMap::new(),
+            morning: "06:30".into(),
+            before: 60,
+            tells: true,
+            model: String::new(),
+            online: vec![],
+        }
+    }
+}
+
+/// one day's work with one client, in a sentence or two
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Work {
+    pub client: String,
+    pub day: String,
+    pub text: String,
+    pub room: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Data {
+    pub settings: Settings,
+    pub items: Vec<Item>,
+    pub memory: Vec<Memory>,
+    pub work: Vec<Work>,
+    /// where the reading of the chats is, and the talk with the person
+    pub since: String,
+    pub home: String,
+    /// the last morning that was told about
+    pub morning: String,
+}
+
+/// what became of something that was found
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Added(String),
+    Changed(String),
+    Cancelled(String),
+}
+
+impl Data {
+    pub fn load(file: &Path) -> Data {
+        let Ok(b) = std::fs::read(file) else {
+            return Data::default();
+        };
+        match serde_json::from_slice(&b) {
+            Ok(d) => d,
+            Err(e) => {
+                // never written over: a person can still look into it
+                println!("{}: {e}", file.display());
+                let _ = std::fs::rename(file, file.with_extension("rusak.json"));
+                Data::default()
+            }
+        }
+    }
+
+    pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        let tmp = file.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        std::fs::rename(&tmp, file)
+    }
+
+    pub fn new_id(&self) -> String {
+        use rand::Rng;
+        let mut r = rand::thread_rng();
+        loop {
+            // no letters that look like numbers
+            let id: String = (0..4)
+                .map(|_| b"abcdefghjkmnpqrstuvwxyz23456789"[r.gen_range(0..31)] as char)
+                .collect();
+            if !self.items.iter().any(|i| i.id == id) && !self.memory.iter().any(|m| m.id == id) {
+                return id;
+            }
+        }
+    }
+
+    pub fn item(&mut self, id: &str) -> Option<&mut Item> {
+        self.items.iter_mut().find(|i| i.id == id)
+    }
+
+    pub fn chat(&self, room: &str) -> Chat {
+        self.settings.chats.get(room).cloned().unwrap_or_default()
+    }
+
+    pub fn may_read(&self, room: &str) -> bool {
+        let c = self.settings.chats.get(room);
+        match c.and_then(|c| c.read) {
+            Some(r) => r && !self.settings.reads.is_empty(),
+            None => self.settings.reads == "semua",
+        }
+    }
+
+    /// what was found in a chat goes into the lists
+    pub fn put(&mut self, f: Found, src: Source, client: &str, now: i64) -> Option<Change> {
+        if f.what != What::New {
+            let i = self.item(&f.id)?;
+            if f.what == What::Cancel {
+                if !i.open() {
+                    return None;
+                }
+                i.state = "batal".into();
+                i.changed = now;
+                return Some(Change::Cancelled(f.id));
+            }
+            if i.hand && i.changed > src.at || !i.take(&f.item, true) {
+                return None;
+            }
+            i.changed = now;
+            return Some(Change::Changed(f.id));
+        }
+        // the same thing again, perhaps from another chat
+        let n = &f.item;
+        let same = |i: &Item| {
+            let free = |a: &str, b: &str| a.is_empty() || b.is_empty() || a == b;
+            i.kind == n.kind
+                && free(&i.date, &n.date)
+                && free(&i.due, &n.due)
+                && (alike(&i.title, &n.title) > 0.6
+                    && (!n.date.is_empty() || !n.due.is_empty() || n.kind != Kind::Plan)
+                    || !n.link.is_empty() && i.link == n.link
+                    || n.kind == Kind::Plan
+                        && !n.date.is_empty()
+                        && (&i.date, &i.time) == (&n.date, &n.time)
+                        && !n.time.is_empty()
+                        && i.source.as_ref().is_some_and(|s| s.room == src.room))
+        };
+        if let Some(i) = self.items.iter_mut().rev().find(|i| same(i)) {
+            // crossed off by the person: it does not come back
+            if !i.open() || !i.take(n, false) {
+                return None;
+            }
+            i.changed = now;
+            return Some(Change::Changed(i.id.clone()));
+        }
+        let id = self.new_id();
+        self.items.push(Item {
+            id: id.clone(),
+            source: Some(src),
+            client: client.into(),
+            made: now,
+            changed: now,
+            ..f.item
+        });
+        Some(Change::Added(id))
+    }
+
+    /// what is to be said now about what comes, each once
+    pub fn reminders(&mut self, now: At) -> Vec<(Item, String)> {
+        let before = self.settings.before;
+        let mut out = vec![];
+        for i in self.items.iter_mut().filter(|i| i.open()) {
+            let mut due: Vec<(&str, i64, i64, String)> = vec![];
+            if i.kind == Kind::Plan {
+                if let Some(s) = i.start() {
+                    let evening = (s.day - 1) * 1440 + 19 * 60;
+                    due.push(("malam", evening, evening + 240, "Besok".into()));
+                    if !i.time.is_empty() && before > 0 {
+                        let left = s.total() - now.total();
+                        let say = if left >= 90 {
+                            format!("{} jam lagi", (left as f64 / 60.0).round())
+                        } else {
+                            format!("{left} menit lagi")
+                        };
+                        due.push(("jam", s.total() - before, s.total(), say));
+                    }
+                }
+            } else if let Some(d) = dates::day_of(&i.due) {
+                for (k, n, say) in [
+                    ("h3", 3, "Batasnya 3 hari lagi"),
+                    ("h1", 1, "Batasnya besok"),
+                ] {
+                    let at = (d - n) * 1440 + 9 * 60;
+                    due.push((k, at, at + 720, say.into()));
+                }
+            }
+            for (key, from, until, say) in due {
+                if !(from..until).contains(&now.total()) || i.reminded.iter().any(|r| r == key) {
+                    continue;
+                }
+                i.reminded.push(key.into());
+                // written down only just now: it is not news
+                if At::ms(i.made).total() < from - 30 {
+                    out.push((i.clone(), say));
+                }
+            }
+        }
+        out
+    }
+
+    /// open items whose day is in [from, to], in order
+    pub fn between(&self, from: i64, to: i64) -> Vec<&Item> {
+        let mut l: Vec<&Item> = self
+            .items
+            .iter()
+            .filter(|i| i.open())
+            .filter(|i| {
+                i.day().is_some_and(|d| {
+                    let end = dates::day_of(&i.until_date).unwrap_or(d);
+                    d <= to && end >= from
+                })
+            })
+            .collect();
+        l.sort_by_key(|i| (i.day(), i.time.clone()));
+        l
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(kind: Kind, title: &str, date: &str, time: &str) -> Found {
+        Found {
+            what: What::New,
+            id: String::new(),
+            item: Item {
+                kind,
+                title: title.into(),
+                date: date.into(),
+                time: time.into(),
+                ..Item::default()
+            },
+            lines: vec![0],
+        }
+    }
+
+    #[test]
+    fn found_things_are_kept_once() {
+        let mut d = Data::default();
+        let src = Source {
+            room: "!a".into(),
+            ..Source::default()
+        };
+        let Some(Change::Added(id)) = d.put(
+            found(
+                Kind::Plan,
+                "Rapat proposal dengan Pak Andi",
+                "2026-12-28",
+                "",
+            ),
+            src.clone(),
+            "",
+            1,
+        ) else {
+            panic!()
+        };
+        // told again, with the time
+        assert_eq!(
+            d.put(
+                found(Kind::Plan, "Rapat proposal", "2026-12-28", "10:00"),
+                src.clone(),
+                "",
+                2
+            ),
+            Some(Change::Changed(id.clone()))
+        );
+        assert_eq!(d.item(&id).unwrap().time, "10:00");
+        assert_eq!(
+            d.put(
+                found(Kind::Plan, "Rapat proposal", "2026-12-28", "10:00"),
+                src.clone(),
+                "",
+                3
+            ),
+            None
+        );
+        // another day is another plan
+        assert!(matches!(
+            d.put(
+                found(Kind::Plan, "Rapat proposal", "2027-01-04", "10:00"),
+                src.clone(),
+                "",
+                4
+            ),
+            Some(Change::Added(_))
+        ));
+        // moved, then cancelled
+        let mut f = found(Kind::Plan, "", "2026-12-29", "");
+        f.what = What::Change;
+        f.id = id.clone();
+        assert_eq!(
+            d.put(f.clone(), src.clone(), "", 5),
+            Some(Change::Changed(id.clone()))
+        );
+        assert_eq!(
+            d.item(&id).unwrap().line(),
+            "jadwal \"Rapat proposal dengan Pak Andi\" 2026-12-29 10:00"
+        );
+        f.what = What::Cancel;
+        assert_eq!(
+            d.put(f, src.clone(), "", 6),
+            Some(Change::Cancelled(id.clone()))
+        );
+        // it does not come back by itself
+        assert_eq!(
+            d.put(
+                found(Kind::Plan, "Rapat proposal", "2026-12-29", "10:00"),
+                src,
+                "",
+                7
+            ),
+            None
+        );
+        assert_eq!(d.items.len(), 2);
+    }
+
+    #[test]
+    fn reminders_come_once_and_in_time() {
+        let mut d = Data::default();
+        let at = |s: &str| At::read(s).unwrap();
+        let day = |s: &str| (at(s).total() - crate::util::local_offset()) * 60_000;
+        d.put(
+            found(Kind::Plan, "Demo", "2026-12-28", "10:00"),
+            Source::default(),
+            "",
+            day("2026-12-25 09:00"),
+        );
+        let mut l = found(Kind::Chance, "Lomba esai", "", "");
+        l.item.due = "2026-12-31".into();
+        d.put(l, Source::default(), "", day("2026-12-25 09:00"));
+        let mut say = |s: &str| {
+            d.reminders(at(s))
+                .into_iter()
+                .map(|(i, w)| format!("{}: {w}", i.title))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        assert_eq!(say("2026-12-27 18:59"), "");
+        assert_eq!(say("2026-12-27 19:01"), "Demo: Besok");
+        assert_eq!(say("2026-12-27 19:02"), "");
+        assert_eq!(
+            say("2026-12-28 09:10"),
+            "Demo: 50 menit lagi; Lomba esai: Batasnya 3 hari lagi"
+        );
+        // the PC was off when it was due
+        assert_eq!(say("2026-12-30 22:00"), "");
+        assert_eq!(say("2026-12-28 10:10"), "");
+    }
+
+    #[test]
+    fn which_chats_are_read() {
+        let mut d = Data::default();
+        assert!(!d.may_read("!a"));
+        d.settings.chats.insert(
+            "!a".into(),
+            Chat {
+                read: Some(true),
+                ..Chat::default()
+            },
+        );
+        assert!(!d.may_read("!a"));
+        d.settings.reads = "pilihan".into();
+        assert!(d.may_read("!a") && !d.may_read("!b"));
+        d.settings.reads = "semua".into();
+        d.settings.chats.get_mut("!a").unwrap().read = Some(false);
+        assert!(!d.may_read("!a") && d.may_read("!b"));
+    }
+}

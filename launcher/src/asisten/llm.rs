@@ -1,0 +1,325 @@
+//! A language model, spoken to in the way that llama-server on this PC and the services on the internet have in common
+//! (OpenAI's chat completions). The answer always comes piece by piece, so it can be shown while it grows, and stopped.
+use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mind {
+    /// up to and without /chat/completions
+    pub url: String,
+    pub key: String,
+    pub model: String,
+    /// on this PC: nothing leaves it
+    pub local: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Said {
+    pub text: String,
+    pub calls: Vec<Call>,
+    /// the room ran out before it had finished
+    pub cut: bool,
+    pub tokens: u64,
+    /// tokens a second: written, and read
+    pub speed: f64,
+    pub reading: f64,
+}
+
+pub enum Bit<'a> {
+    Text(&'a str),
+    /// it thinks (some services tell)
+    Thinking,
+}
+
+/// `body` without model and stream. Blocks; `stop` ends it early.
+pub fn ask(
+    mind: &Mind,
+    mut body: Value,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(Bit),
+) -> Result<Said, String> {
+    body["model"] = json!(mind.model);
+    body["stream"] = json!(true);
+    if mind.local {
+        body["cache_prompt"] = json!(true);
+    } else {
+        body["stream_options"] = json!({"include_usage": true});
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        // a model on a processor alone reads a long text for minutes before it says a word
+        .timeout_read(Duration::from_secs(if mind.local { 900 } else { 120 }))
+        .try_proxy_from_env(!mind.local)
+        .build();
+    let mut r = agent
+        .post(&format!(
+            "{}/chat/completions",
+            mind.url.trim_end_matches('/')
+        ))
+        .set("content-type", "application/json")
+        .set("accept", "text/event-stream");
+    if !mind.key.is_empty() {
+        r = r.set("authorization", &format!("Bearer {}", mind.key));
+    }
+    let start = Instant::now();
+    let r = match r.send_string(&body.to_string()) {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            let said = r.into_string().unwrap_or_default();
+            let v: Value = serde_json::from_str(&said).unwrap_or(Value::Null);
+            // Google wraps it in a list
+            let v = if v.is_array() { v[0].clone() } else { v };
+            let why = v["error"]["message"]
+                .as_str()
+                .or(v["error"].as_str())
+                .or(v["message"].as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| said.chars().take(200).collect());
+            return Err(format!("{code} {why}"));
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut said = Said::default();
+    let mut calls: Vec<(String, String, String)> = vec![];
+    let mut first: Option<Instant> = None;
+    let mut bits = 0u64;
+    let mut read = |line: &str, said: &mut Said| -> Result<bool, String> {
+        let Some(d) = line.strip_prefix("data:") else {
+            return Ok(true);
+        };
+        let d = d.trim();
+        if d == "[DONE]" {
+            return Ok(false);
+        }
+        let v: Value = serde_json::from_str(d).map_err(|e| format!("{e}: {d:.80}"))?;
+        if let Some(e) = v.get("error") {
+            return Err(e["message"].as_str().unwrap_or("unknown").to_string());
+        }
+        let c = &v["choices"][0];
+        let delta = &c["delta"];
+        if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+            first.get_or_insert_with(Instant::now);
+            bits += 1;
+            said.text.push_str(t);
+            on(Bit::Text(t));
+        } else if delta["reasoning_content"].is_string() || delta["reasoning"].is_string() {
+            first.get_or_insert_with(Instant::now);
+            bits += 1;
+            on(Bit::Thinking);
+        }
+        for t in delta["tool_calls"].as_array().into_iter().flatten() {
+            first.get_or_insert_with(Instant::now);
+            bits += 1;
+            let i = t["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
+            while calls.len() <= i.min(15) {
+                calls.push(Default::default());
+            }
+            let c = &mut calls[i.min(15)];
+            if let Some(id) = t["id"].as_str().filter(|s| !s.is_empty()) {
+                c.0 = id.into();
+            }
+            if let Some(n) = t["function"]["name"].as_str() {
+                c.1.push_str(n);
+            }
+            match &t["function"]["arguments"] {
+                Value::String(a) => c.2.push_str(a),
+                Value::Null => {}
+                a => c.2.push_str(&a.to_string()),
+            }
+        }
+        if c["finish_reason"] == "length" {
+            said.cut = true;
+        }
+        if let Some(n) = v["usage"]["completion_tokens"].as_u64() {
+            said.tokens = n;
+        }
+        let t = &v["timings"];
+        if let Some(s) = t["predicted_per_second"].as_f64() {
+            said.speed = s;
+            said.reading = t["prompt_per_second"].as_f64().unwrap_or(0.0);
+            said.tokens = t["predicted_n"].as_u64().unwrap_or(said.tokens);
+        }
+        Ok(true)
+    };
+    let mut from = BufReader::new(r.into_reader());
+    let mut line = String::new();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        line.clear();
+        match from.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                if !read(line.trim_end(), &mut said)? {
+                    break;
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    if said.tokens == 0 {
+        said.tokens = bits;
+    }
+    if said.speed == 0.0 {
+        let writing = first.unwrap_or(start).elapsed().as_secs_f64().max(0.001);
+        said.speed = said.tokens as f64 / writing;
+    }
+    said.calls = calls
+        .into_iter()
+        .filter(|c| !c.1.is_empty())
+        .enumerate()
+        .map(|(i, (id, name, args))| Call {
+            id: if id.is_empty() {
+                format!("call_{i}")
+            } else {
+                id
+            },
+            name,
+            args: serde_json::from_str(&args).unwrap_or(json!({})),
+        })
+        .collect();
+    Ok(said)
+}
+
+/// an answer in a given form. The server here holds the model to it; elsewhere it is asked for, and looked for.
+pub fn fill(
+    mind: &Mind,
+    messages: Value,
+    name: &str,
+    form: &Value,
+    most: u32,
+    stop: &AtomicBool,
+) -> Result<(Value, Said), String> {
+    let mut body = json!({
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": most,
+        "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": true, "schema": form}},
+    });
+    if mind.local {
+        body["chat_template_kwargs"] = json!({"enable_thinking": false});
+    }
+    let said = ask(mind, body, stop, &mut |_| {})?;
+    let v = object_in(&said.text).ok_or_else(|| {
+        if said.cut {
+            "its answer was cut off".to_string()
+        } else {
+            format!("no JSON in {:.120}", said.text)
+        }
+    })?;
+    Ok((v, said))
+}
+
+/// the first JSON object in a text that may have more around it
+pub fn object_in(s: &str) -> Option<Value> {
+    let mut from = 0;
+    while let Some(i) = s[from..].find('{') {
+        let mut d = serde_json::Deserializer::from_str(&s[from + i..]).into_iter::<Value>();
+        if let Some(Ok(v)) = d.next() {
+            return Some(v);
+        }
+        from += i + 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// a server that says this once
+    fn says(events: &'static [&'static str]) -> (Mind, std::thread::JoinHandle<String>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        let t = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut b = vec![0u8; 65536];
+            let mut got = String::new();
+            loop {
+                let n = c.read(&mut b).unwrap();
+                got.push_str(&String::from_utf8_lossy(&b[..n]));
+                if n == 0 || got.contains("\r\n\r\n") && got.trim_end().ends_with('}') {
+                    break;
+                }
+            }
+            let _ = c.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+            );
+            for e in events {
+                let _ = c.write_all(format!("data: {e}\n\n").as_bytes());
+            }
+            got
+        });
+        (
+            Mind {
+                url,
+                key: "k".into(),
+                model: "m".into(),
+                local: true,
+            },
+            t,
+        )
+    }
+
+    #[test]
+    fn words_and_calls_come_in_pieces() {
+        let (m, t) = says(&[
+            r#"{"choices":[{"delta":{"role":"assistant","content":null}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Se"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"lamat"}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a1","function":{"name":"cari","arguments":"{\"kata\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"nasi\"}"}}]},"finish_reason":"tool_calls"}]}"#,
+            r#"{"choices":[],"timings":{"predicted_n":12,"predicted_per_second":21.5,"prompt_per_second":300.0}}"#,
+            "[DONE]",
+        ]);
+        let mut seen = String::new();
+        let s = ask(
+            &m,
+            json!({"messages": []}),
+            &AtomicBool::new(false),
+            &mut |b| {
+                if let Bit::Text(t) = b {
+                    seen.push_str(t)
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!((s.text.as_str(), seen.as_str()), ("Selamat", "Selamat"));
+        assert_eq!(
+            s.calls,
+            [Call {
+                id: "a1".into(),
+                name: "cari".into(),
+                args: json!({"kata": "nasi"})
+            }]
+        );
+        assert_eq!((s.tokens, s.speed), (12, 21.5));
+        let asked = t.join().unwrap();
+        assert!(
+            asked.contains("Bearer k") && asked.contains("\"stream\":true"),
+            "{asked}"
+        );
+    }
+
+    #[test]
+    fn an_object_among_words() {
+        assert_eq!(
+            object_in("Ini:\n```json\n{\"a\": [1, 2]}\n```"),
+            Some(json!({"a": [1, 2]}))
+        );
+        assert_eq!(object_in("{ rusak {\"b\":1} "), Some(json!({"b": 1})));
+        assert_eq!(object_in("tidak ada"), None);
+    }
+}

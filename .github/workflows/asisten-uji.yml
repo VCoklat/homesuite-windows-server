@@ -1,0 +1,84 @@
+# Which model reads and helps best in Indonesian? Runs the assistant's own words, tools and checks against the models
+# named in build/asisten/uji.txt, whenever something in build/asisten changes. Nothing here goes into a release.
+name: asisten-uji
+
+on:
+  push:
+    branches: [main]
+    paths: ["build/asisten/**", ".github/workflows/asisten-uji.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  siapkan:
+    runs-on: ubuntu-latest
+    outputs:
+      models: ${{ steps.m.outputs.models }}
+      engine: ${{ steps.m.outputs.engine }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - id: m
+        run: |
+          # name, then the addresses of its files
+          python3 - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json
+          rows = [l.split() for l in open("build/asisten/uji.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]
+          print("engine=" + next(r[1] for r in rows if r[0] == "mesin"))
+          print("models=" + json.dumps([{"name": r[0], "files": " ".join(r[1:])} for r in rows if r[0] != "mesin"]))
+          PY
+      - name: The launcher, for its trial
+        working-directory: launcher
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v6
+        with:
+          name: launcher
+          path: launcher/target/release/HomeSuite-Server
+          retention-days: 1
+
+  uji:
+    needs: siapkan
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJson(needs.siapkan.outputs.models) }}
+    name: ${{ matrix.model.name }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: launcher
+      - name: Engine and model
+        env:
+          ENGINE: ${{ needs.siapkan.outputs.engine }}
+          FILES: ${{ matrix.model.files }}
+        run: |
+          nproc; free -g | head -2; grep -m1 "model name" /proc/cpuinfo; df -h . | tail -1
+          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
+          mkdir model
+          for f in $FILES; do curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"; done
+          ls -la model
+          sudo apt-get install -y -qq fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
+      - name: Start it
+        run: |
+          bin=$(find . -name llama-server -type f | head -1)
+          main=$(ls model/*.gguf | grep -vi mmproj | head -1); eye=$(ls model/*.gguf | grep -i mmproj | head -1 || true)
+          nohup "$bin" -m "$main" ${eye:+--mmproj "$eye"} --host 127.0.0.1 --port 8080 -c 16384 -np 1 -t 4 --jinja > server.log 2>&1 &
+          for i in $(seq 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done
+          curl -s http://127.0.0.1:8080/health; grep -iE "error|warn|KV|n_ctx|chat template" server.log | head -20 || true
+      - name: Reading chats
+        run: |
+          chmod +x HomeSuite-Server; python3 build/asisten/kasus.py > kasus.json
+          ./HomeSuite-Server --asisten-uji http://127.0.0.1:8080/v1 kasus.json --semua || true
+      - name: Questions, tools, a picture
+        if: always()
+        run: python3 build/asisten/tanya.py http://127.0.0.1:8080/v1 || true
+      - name: What the engine said
+        if: always()
+        run: tail -40 server.log

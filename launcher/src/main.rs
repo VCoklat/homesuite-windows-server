@@ -3,6 +3,7 @@
 //! whole front: it starts the apps (most only when first opened), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
 mod apps;
+mod asisten;
 mod backup;
 mod calls;
 mod email;
@@ -86,6 +87,9 @@ fn main() -> ExitCode {
     let own: Vec<String> = std::env::args().skip(1).collect();
     if own.first().is_some_and(|a| a == "--email") {
         return ExitCode::from(email::main(&own[1..]) as u8);
+    }
+    if own.first().is_some_and(|a| a == "--asisten-uji") {
+        return ExitCode::from(asisten::trial(&own[1..]) as u8);
     }
     let args = match parse_args() {
         Ok(a) => a,
