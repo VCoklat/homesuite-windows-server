@@ -667,6 +667,20 @@ pub async fn subrequest<B>(
     client().request(out).await.ok()
 }
 
+/// what an app on this PC answers with 200, whole; None: something else, or more than `max` bytes
+pub async fn fetch(uri: &str, cookie: Option<HeaderValue>, max: usize) -> Option<Bytes> {
+    let mut b = Request::builder().method(Method::GET).uri(uri);
+    if let Some(c) = cookie {
+        b = b.header(header::COOKIE, c);
+    }
+    let r = client().request(b.body(empty()).ok()?).await.ok()?;
+    if r.status() != StatusCode::OK {
+        return None;
+    }
+    let body = http_body_util::Limited::new(r.into_body(), max);
+    Some(body.collect().await.ok()?.to_bytes())
+}
+
 pub fn incoming_to_resp(r: Response<Incoming>) -> Resp {
     let (mut parts, body) = r.into_parts();
     strip_hop(&mut parts.headers);

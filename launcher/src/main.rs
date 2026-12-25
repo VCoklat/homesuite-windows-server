@@ -8,6 +8,7 @@ mod calls;
 mod email;
 mod media;
 mod pack;
+mod pictures;
 mod precompress;
 mod proc;
 mod sites;
@@ -425,6 +426,12 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         }};
     }
 
+    let pictures = pictures::Pictures::new(&cfg, env.bin("ffmpeg"), &data);
+    let light = |inner: web::Handler, reader: Option<u16>| match &pictures {
+        Some(p) => p.light(inner, reader),
+        None => inner,
+    };
+
     // ---- chat: always running (WhatsApp keeps arriving)
     match apps::chat(&env) {
         Some(chat) => {
@@ -441,7 +448,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                sites::chat(matrix, client, email, chat.calls),
+                light(sites::chat(matrix, client, email, chat.calls), None),
                 "https",
                 chat.calls.map(|port| port + 1)
             );
@@ -494,7 +501,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Cari",
             any(lan, p("SEARCH_PORT", 9404)),
             Some(tls_cfg.clone()),
-            sites::proxied(s, "https", true),
+            light(sites::proxied(s, "https", true), None),
             "https"
         );
     } else {
@@ -547,7 +554,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "TubeHaus",
             any(cfg.on("TUBEHAUS_LAN"), tube_port),
             None,
-            sites::tubehaus(root.join("tubehaus/web"), s, auth),
+            light(sites::tubehaus(root.join("tubehaus/web"), s, auth), None),
             "http"
         );
     } else {
@@ -562,7 +569,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Reddit",
             any(cfg.on("REDLIB_LAN"), reddit_port),
             None,
-            sites::proxied(s, "http", false),
+            light(sites::proxied(s, "http", false), None),
             "http"
         );
     } else {
@@ -600,6 +607,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         ports.insert("files".into(), 0.into());
     }
     if let Some(spec) = apps::manga(&env) {
+        let manga_port = spec.port;
         let s = Service::new(spec);
         services.push(s.clone());
         site!(
@@ -607,7 +615,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Manga",
             any(cfg.on("MANGA_LAN"), p("MANGA_PORT", 4567)),
             None,
-            sites::proxied(s, "http", false),
+            light(sites::proxied(s, "http", false), Some(manga_port)),
             "http"
         );
     } else {
@@ -627,6 +635,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         backup: backup.clone(),
         services: services.clone(),
     });
+    let portal = light(portal, None);
     if let Err(e) = web::listen(any(true, portal_port), None, portal.clone(), None).await {
         say!("launcher", "port {portal_port}: {e}");
         fatal = true;

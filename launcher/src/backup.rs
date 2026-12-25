@@ -42,7 +42,7 @@ pub fn excluded(rel: &str) -> bool {
     let top = first2.first().copied().unwrap_or("");
     let two = first2.get(1).copied().unwrap_or("");
     let three = first2.get(2).copied().unwrap_or("");
-    matches!(top, "logs" | "player" | "backup-tmp")
+    matches!(top, "logs" | "player" | "backup-tmp" | "pictures")
         || (top == "home" && matches!(three, "Temp" | ".cache"))
         || (top == "tubehaus" && matches!(two, "dl" | "sabr" | "deno" | "tmp"))
         || (top == "files" && two == "cache")
