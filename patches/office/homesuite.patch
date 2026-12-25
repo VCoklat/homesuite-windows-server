@@ -1,22 +1,25 @@
-From e06bfd7e875ccf103c6416f7fe4509dcbfe85371 Mon Sep 17 00:00:00 2001
+From 7276d4d6856f8f234e6d3a66ec510b8b51853a80 Mon Sep 17 00:00:00 2001
 From: HomeSuite <homesuite@localhost>
-Date: Fri, 4 Dec 2026 12:45:40 +0000
-Subject: [PATCH] HomeSuite: offline for every editor, every Office format,
- open with the installed app
+Date: Fri, 25 Dec 2026 03:10:00 +0000
+Subject: [PATCH] HomeSuite: offline for every editor (also after one was used,
+ and with a server that never answers), every Office format, open with the
+ installed app
 
 ---
  bin/locale-fill.mjs                        |   2 +-
- index.ts                                   |  41 +++++++-
+ index.ts                                   |  41 +++++-
  lib/document.ts                            |   5 +-
+ lib/onlyoffice/guards/brand.ts             |   2 +-
  lib/open-file.ts                           |   5 +-
- lib/save-target.ts                         |   8 ++
- packages/shared/src/document-utils.ts      |  42 ++++++---
- packages/shared/src/i18n.ts                |  51 +---------
+ lib/save-target.ts                         |   8 +
+ packages/shared/src/document-utils.ts      |  42 ++++--
+ packages/shared/src/i18n.ts                |  51 +------
  public/open-local.js                       |   5 +-
  public/sdkjs/common/wasm/x2t/x2t_helper.js |   9 +-
- public/sw.js                               | 104 +++++++++++++++++----
+ public/sw-register.js                      |  57 ++++++++
+ public/sw.js                               | 162 +++++++++++++++++----
  src/layouts/AppLayout.astro                |   2 +
- 11 files changed, 191 insertions(+), 83 deletions(-)
+ 13 files changed, 299 insertions(+), 92 deletions(-)
 
 diff --git a/bin/locale-fill.mjs b/bin/locale-fill.mjs
 index 17fbde7..b928969 100644
@@ -127,6 +130,19 @@ index d931eea..78848dd 100644
  fileInput.style.display = 'none';
  document.body.appendChild(fileInput);
  
+diff --git a/lib/onlyoffice/guards/brand.ts b/lib/onlyoffice/guards/brand.ts
+index 3567765..63c9c42 100644
+--- a/lib/onlyoffice/guards/brand.ts
++++ b/lib/onlyoffice/guards/brand.ts
+@@ -29,7 +29,7 @@ import { isEmbedMode } from '../../embed-mode';
+ const BRAND_ID = 'oo-home-brand';
+ const STYLE_ID = 'oo-home-brand-css';
+ /** Same asset and lockup as the app bar's brand on /home and /history. */
+-const LOGO_URL = 'https://hosted.inled.es/cdn/insuite.svg';
++const LOGO_URL = '/hs/office.svg'; // HomeSuite: our own, so that nothing is asked of the internet
+ 
+ /**
+  * The vendor mark's own box is 86x20 (`#header-logo i`). 65x15 is that same
 diff --git a/lib/open-file.ts b/lib/open-file.ts
 index c7bb032..173ec77 100644
 --- a/lib/open-file.ts
@@ -345,11 +361,82 @@ index b336e0d..5d5c048 100644
          };
  
          this.WORKING_DIRS = [
+diff --git a/public/sw-register.js b/public/sw-register.js
+index a01a8e3..71e2d03 100644
+--- a/public/sw-register.js
++++ b/public/sw-register.js
+@@ -150,9 +150,66 @@
+ 
+   global.__createSwUpdater = createSwUpdater;
+ 
++  /**
++   * HomeSuite: says how far the offline copy is until it is complete (public/sw.js, offline-pack.json).
++   * Nothing is shown when it already was.
++   */
++  function showOfflinePack(nav) {
++    var box = null;
++    var unanswered = 0;
++    function say(text) {
++      if (!box) {
++        box = global.document.createElement('div');
++        box.setAttribute('role', 'status');
++        box.style.cssText =
++          'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;padding:8px 14px;border-radius:18px;' +
++          'background:#1f2937;color:#fff;font:14px/1.3 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.3);max-width:90vw;text-align:center';
++        global.document.body.appendChild(box);
++      }
++      box.textContent = text;
++    }
++    function ask() {
++      var worker = nav.serviceWorker.controller;
++      if (worker) {
++        var channel = new MessageChannel();
++        channel.port1.onmessage = function (event) {
++          var pack = event.data || {};
++          if (typeof pack.left !== 'number') {
++            unanswered += 1;
++          } else if (pack.full) {
++            say('Penyimpanan di perangkat ini penuh, jadi mode offline belum lengkap');
++            return;
++          } else if (pack.left > 0) {
++            say(
++              'Menyiapkan mode offline: ' +
++                Math.floor(100 - (pack.left * 100) / pack.total) +
++                '%. Jangan ditutup dulu.',
++            );
++          } else {
++            if (box) {
++              say('Siap dipakai offline');
++              global.setTimeout(function () {
++                box.remove();
++              }, 5000);
++            }
++            return;
++          }
++          if (unanswered < 40) global.setTimeout(ask, 1500);
++        };
++        worker.postMessage({ type: 'OFFLINE_PACK' }, [channel.port2]);
++      } else if ((unanswered += 1) < 40) {
++        global.setTimeout(ask, 1500);
++      }
++    }
++    ask();
++    // asks the browser not to throw the copy away when the device runs low on space (no question to the user)
++    if (nav.storage && nav.storage.persist) nav.storage.persist().catch(function () {});
++  }
++
+   if (global.navigator && 'serviceWorker' in global.navigator) {
+     global.addEventListener('load', function () {
+       void createSwUpdater(global.navigator).start();
++      showOfflinePack(global.navigator);
+     });
+   }
+ })(window);
 diff --git a/public/sw.js b/public/sw.js
-index 6aee9d9..9fb6f98 100644
+index 6aee9d9..1542f3d 100644
 --- a/public/sw.js
 +++ b/public/sw.js
-@@ -19,7 +19,16 @@ const CORE_CACHE = `document-editor-core-${CACHE_VERSION}`;
+@@ -19,7 +19,18 @@ const CORE_CACHE = `document-editor-core-${CACHE_VERSION}`;
  const RUNTIME_CACHE = `document-editor-runtime-${VENDOR_VERSION}`;
  const RUNTIME_PREFIX = 'document-editor-runtime-';
  
@@ -364,10 +451,12 @@ index 6aee9d9..9fb6f98 100644
 +  './manifest.json',
 +  './img/64.png',
 +];
++
++/* __SILENT__ */
  
  // Unhashed but deploy-coupled: stable filenames whose *content* changes every deploy.
  // Mirrors the group public/_headers pins to `Cache-Control: no-cache` — keep the two in sync.
-@@ -42,7 +51,7 @@ const DEPLOY_COUPLED = /^\/(?:sw-register|open-local|landing-prefetch|history-re
+@@ -42,7 +53,7 @@ const DEPLOY_COUPLED = /^\/(?:sw-register|open-local|landing-prefetch|history-re
  // and on-demand font duplication a single session in one language never
  // touches -- a full proportional scale-up would over-reserve. Starting
  // estimate, not a measured figure; tune against real session traces.
@@ -376,7 +465,16 @@ index 6aee9d9..9fb6f98 100644
  
  // The trees bin/build.sh hashes into VENDOR_VERSION, i.e. everything the
  // runtime cache is named after and exists to keep. Everything ELSE in there
-@@ -279,6 +288,8 @@ self.addEventListener('activate', (event) => {
+@@ -198,6 +209,8 @@ self.addEventListener('message', (event) => {
+   if (event.data && event.data.type === 'SKIP_WAITING') {
+     self.skipWaiting();
+   }
++  // HomeSuite
++  if (event.data && event.data.type === 'OFFLINE_PACK') tellPackState(event);
+   // What this worker controls, for the landing page's promotion decision:
+   // activation deletes this build's caches, and the window that cannot survive
+   // that is an editor -- it may have a document open, and it is deliberately
+@@ -279,6 +292,8 @@ self.addEventListener('activate', (event) => {
        .then(() => pruneAppAssets(RUNTIME_CACHE)),
    );
    self.clients.claim();
@@ -385,21 +483,27 @@ index 6aee9d9..9fb6f98 100644
  });
  
  // Fetch event: Strategy-based resource handling
-@@ -309,7 +320,11 @@ self.addEventListener('fetch', (event) => {
+@@ -309,7 +324,13 @@ self.addEventListener('fetch', (event) => {
    //
    // Must stay AHEAD of the vendor branch below, which would otherwise claim
    // /sdkjs/common/spell/ along with the rest of the tree.
 -  if (url.pathname.includes('/sdkjs/common/spell/')) return;
 +  if (url.pathname.includes('/sdkjs/common/spell/')) {
-+    // HomeSuite: still untouched online; offline, the copy from the offline pack
-+    if (!self.navigator.onLine) event.respondWith(matchOffline(event.request, false, true));
++    // HomeSuite: still untouched while the server answers; else the copy from the offline pack
++    if (hsSilent || !self.navigator.onLine) {
++      event.respondWith(matchOffline(event.request, false, true).then((hit) => hit || fetch(event.request)));
++    }
 +    return;
 +  }
  
    // 4b. The vendored editor, served cache-first: the network is consulted only
    // when the entry is missing, so a warm cache puts nothing on the wire.
-@@ -337,18 +352,22 @@ self.addEventListener('fetch', (event) => {
+@@ -335,20 +356,28 @@ self.addEventListener('fetch', (event) => {
+       caches
+         .open(RUNTIME_CACHE)
          .then((cache) => cache.match(event.request))
++        // the pack stored these without the loader's query string (?_dc=, ?lang=...)
++        .then((cached) => cached || packCopy(event.request))
          .then((cached) => {
            if (cached) return cached;
 -          return fetch(event.request).then((networkResponse) => {
@@ -414,11 +518,9 @@ index 6aee9d9..9fb6f98 100644
 -            }
 -            return networkResponse;
 -          });
-+          // offline: the pack stored these without the loader's query string (?_dc=, ?lang=...)
-+          const offline = () => matchOffline(event.request, false, true).then((hit) => hit || Response.error());
-+          return fetch(event.request)
-+            .catch(offline)
-+            .then((networkResponse) => {
++          return hsServerOr(
++            event,
++            fetch(event.request).then((networkResponse) => {
 +              if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
 +                // waitUntil, not fire-and-forget: respondWith settles as soon as the
 +                // response is handed over, and a worker with no outstanding work may
@@ -429,11 +531,15 @@ index 6aee9d9..9fb6f98 100644
 +                event.waitUntil(putInRuntimeCache(event.request, networkResponse.clone()));
 +              }
 +              return networkResponse;
-+            });
++            }),
++            Promise.resolve(),
++          ).then((res) =>
++            res.type === 'error' ? matchOffline(event.request, false, true).then((hit) => hit || res) : res,
++          );
          }),
      );
      return;
-@@ -370,6 +389,9 @@ self.addEventListener('fetch', (event) => {
+@@ -370,35 +399,38 @@ self.addEventListener('fetch', (event) => {
    // Same strategy as HTML: these files must match the HTML of the current deploy.
    const isNetworkFirst = isHtml || DEPLOY_COUPLED.test(url.pathname);
  
@@ -443,62 +549,115 @@ index 6aee9d9..9fb6f98 100644
    if (isNetworkFirst) {
      // Strategy: Network-First for HTML/navigation and for deploy-coupled assets.
      // `cache: 'no-cache'` forces revalidation with the server instead of
-@@ -388,11 +410,11 @@ self.addEventListener('fetch', (event) => {
-             return networkResponse;
+     // accepting a possibly-stale HTTP-cache copy — a stale HTML references
+     // hashed assets that no longer exist after a deploy (the exact broken
+     // state this rewrite fixes). Offline still falls back to the SW cache.
++    // HomeSuite: so it does when the server gives another status, or does not answer.
+     event.respondWith(
+-      fetch(event.request, { cache: 'no-cache' })
+-        .then((networkResponse) => {
++      hsServerOr(
++        event,
++        fetch(event.request, { cache: 'no-cache' }).then((networkResponse) => {
+           // If network is ok, cache and return
+           if (networkResponse && networkResponse.status === 200) {
+             const responseToCache = networkResponse.clone();
+             // waitUntil for the same reason as the branches above: nothing else
+             // keeps the worker alive once the response has been handed over.
+             event.waitUntil(caches.open(CORE_CACHE).then((cache) => cache.put(event.request, responseToCache)));
+-            return networkResponse;
            }
-           // If status is not 200, try cache
+-          // If status is not 200, try cache
 -          return caches.match(event.request).then((cached) => cached || networkResponse);
-+          return matchOffline(event.request, isHtml).then((cached) => cached || networkResponse);
-         })
-         .catch(() => {
-           // If fetch fails (offline), try cache
+-        })
+-        .catch(() => {
+-          // If fetch fails (offline), try cache
 -          return caches.match(event.request);
-+          return matchOffline(event.request, isHtml);
++          return networkResponse;
          }),
++        matchOffline(event.request, isHtml),
++      ),
      );
    } else {
-@@ -438,3 +460,51 @@ self.addEventListener('fetch', (event) => {
+     // Strategy: Stale-While-Revalidate for other static assets (JS, CSS, Images)
+     event.respondWith(
+       caches.match(event.request).then((cachedResponse) => {
++        // HomeSuite: a hashed name never changes its content, and a silent server need not be asked
++        if (cachedResponse && (isHashedAsset || hsSilent)) return cachedResponse;
+         // `cache: 'no-cache'` on the revalidation too: without it this fetch can be served
+         // from the browser's HTTP cache, so the "revalidate" half of stale-while-revalidate
+         // never actually reaches the server and the entry can never converge.
+@@ -433,8 +465,88 @@ self.addEventListener('fetch', (event) => {
+             return cachedResponse;
+           });
+ 
+-        return cachedResponse || fetchPromise;
++        return (
++          cachedResponse ||
++          (hsSilent ? Promise.race([fetchPromise, hsWait(HS_PATIENCE).then(() => Response.error())]) : fetchPromise)
++        );
+       }),
      );
    }
  });
 +
 +// ---- HomeSuite: offline for every editor, not only the ones already opened once
++// Vendor files are asked for with cache-busting queries and sometimes a doubled slash (themes//themes.js); the
++// offline pack stores them by their plain name.
++const plainName = (request) => {
++  const url = new URL(request.url);
++  return url.origin + url.pathname.replace(/\/{2,}/g, '/');
++};
++const packCopy = (request) => caches.open(RUNTIME_CACHE).then((cache) => cache.match(plainName(request)));
++
 +// A page URL carries ?new= / ?saved= / ?open=; offline, any cached copy of that page will do.
-+// Vendor files are asked for with cache-busting queries and sometimes a doubled slash (themes//themes.js).
 +const matchOffline = (request, isHtml, isVendor) => {
 +  if (!isVendor) {
 +    return caches
 +      .match(request)
 +      .then((hit) => hit || (isHtml ? caches.match(request, { ignoreSearch: true }) : undefined));
 +  }
-+  const url = new URL(request.url);
-+  return caches.match(url.origin + url.pathname.replace(/\/{2,}/g, '/'), { ignoreSearch: true });
++  return packCopy(request).then((hit) => hit || caches.match(plainName(request), { ignoreSearch: true }));
 +};
 +
 +// offline-pack.json (written by the HomeSuite build): the app shell plus every editor's engine, interface and
 +// the fonts a new document uses. Fetched in the background, a few at a time, skipping what is already cached;
 +// a worker stopped halfway simply carries on at the next visit.
 +let warming = null;
++let warmedAt = 0;
++// How far it is, for the home page: { left, total, full }. Null until the list was compared with the caches.
++let packState = null;
++const fetchWithin = (url, ms) => {
++  const stop = new AbortController();
++  const timer = setTimeout(() => stop.abort(), ms);
++  return fetch(url, { cache: 'no-cache', signal: stop.signal }).finally(() => clearTimeout(timer));
++};
 +const warmOfflinePack = () => {
 +  if (warming) return warming;
-+  warming = fetch('/offline-pack.json', { cache: 'no-cache' })
++  if (packState && !packState.left) return Promise.resolve();
++  warming = fetchWithin('/offline-pack.json', 20000)
 +    .then((r) => (r.ok ? r.json() : null))
 +    .then(async (pack) => {
 +      if (!pack || !Array.isArray(pack.files)) return;
 +      const [core, runtime] = await Promise.all([caches.open(CORE_CACHE), caches.open(RUNTIME_CACHE)]);
-+      const todo = [];
-+      for (const path of pack.files) {
-+        const cache = VENDOR_ASSET.test(path) ? runtime : core;
-+        if (!(await cache.match(path))) todo.push([cache, path]);
-+      }
++      const have = new Set((await Promise.all([core.keys(), runtime.keys()])).flat().map((request) => request.url));
++      const todo = pack.files.filter((path) => !have.has(new URL(path, self.location.origin).href));
++      const state = (packState = { left: todo.length, total: pack.files.length, full: false });
 +      const next = async () => {
-+        for (let item = todo.shift(); item; item = todo.shift()) {
++        for (let path = todo.shift(); path; path = todo.shift()) {
++          let res;
 +          try {
-+            const res = await fetch(item[1], { cache: 'no-cache' });
-+            if (res.ok) await item[0].put(item[1], res);
++            res = await fetchWithin(path, 60000);
 +          } catch {
-+            return; // offline or storage full: try again on a later visit
++            return; // the server is gone: again on a later visit
 +          }
++          try {
++            if (res.ok) await (VENDOR_ASSET.test(path) ? runtime : core).put(path, res);
++          } catch {
++            state.full = true; // no room on this device
++            return;
++          }
++          state.left -= 1;
 +        }
 +      };
 +      await Promise.all([next(), next(), next(), next()]);
@@ -506,8 +665,17 @@ index 6aee9d9..9fb6f98 100644
 +    .catch(() => {})
 +    .finally(() => {
 +      warming = null;
++      warmedAt = Date.now();
 +    });
 +  return warming;
++};
++
++// The home page asks (OFFLINE_PACK) while the pack is incomplete, which also keeps this worker alive meanwhile.
++const tellPackState = (event) => {
++  const port = event.ports && event.ports[0];
++  const again = !packState || (packState.left && !packState.full && Date.now() - warmedAt > 15000);
++  if (warming || again) event.waitUntil(warmOfflinePack());
++  if (port) port.postMessage({ type: 'OFFLINE_PACK', ...packState });
 +};
 diff --git a/src/layouts/AppLayout.astro b/src/layouts/AppLayout.astro
 index f44d542..86a5b7e 100644

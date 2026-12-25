@@ -87,6 +87,19 @@ kolom alamat, atau menu ⋮ > Instal aplikasi di HP). Setelah dipasang:
   - iPhone/iPad: Safari belum mendukung "Bagikan ke" untuk aplikasi web.
 Aplikasi per aplikasi (Office, PDF, Pemutar) tetap bisa dipasang terpisah seperti sebelumnya.
 
+SAAT SERVER MATI (OFFLINE)
+Halaman awal, Office, PDF, dan Pemutar tetap terbuka di perangkat yang sudah pernah membukanya, baik
+HomeSuite ditutup, PC-nya dimatikan, maupun perangkatnya tidak ada internet. Syaratnya:
+  1. Buka tiap aplikasi sekali saat server menyala, juga sekali sesudah HomeSuite diperbarui. Di
+     Office tunggu sampai tulisan di bawah halaman berubah menjadi "Siap dipakai offline" (sekitar
+     70 MB, sekali saja).
+  2. Sertifikat HomeSuite sudah dipasang di perangkat itu, atau dibuka lewat Tailscale. Tanpa itu
+     browser tidak mau menyimpan aplikasi untuk offline.
+Kalau PC-nya mati, pembukaan pertama menunggu jawaban 2,5 detik dulu; berikutnya langsung. Pemutar
+hanya bisa mengubah format yang tidak didukung browser (AVI, WMV, ...) selama server menyala.
+Brave: jangan pakai "Hapus data saat menutup" untuk alamat HomeSuite, karena itu juga menghapus
+simpanan offline-nya.
+
 OFFICE DAN PDF
 Office dan PDF berjalan sepenuhnya di browser: file dibuka dari perangkat Anda dan tidak dikirim
 ke server. Setelah halaman Office dibuka sekali, semua editornya dan font-nya diunduh di latar

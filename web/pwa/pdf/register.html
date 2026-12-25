@@ -42,5 +42,6 @@
       }
       if ('serviceWorker' in navigator) {
         addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+        navigator.storage?.persist?.().catch(() => {}); // the copy for offline is not thrown away when space runs low
       }
     </script>

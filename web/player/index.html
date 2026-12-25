@@ -290,7 +290,10 @@ function tryNative(it, at) {
 }
 let serverOk = null;
 async function serverUp() {
-  try { const r = await fetch('api/ping', { cache: 'no-store' }); serverOk = r.ok; } catch (e) { serverOk = false; }
+  // a PC that is off never answers, so the wait has an end
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 6000);
+  try { const r = await fetch('api/ping', { cache: 'no-store', signal: stop.signal }); serverOk = r.ok; } catch (e) { serverOk = false; }
+  clearTimeout(timer);
   return serverOk;
 }
 function upload(it) {
@@ -527,6 +530,7 @@ if ('launchQueue' in window) {
 addEventListener('beforeunload', saveSpot);
 document.addEventListener('visibilitychange', () => document.hidden && saveSpot());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.().catch(() => {}); // the copy for offline is not thrown away when space runs low
 render();
 
 // online: YouTube (TubeHaus) is offered here; offline this stays a plain player

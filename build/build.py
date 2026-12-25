@@ -361,20 +361,44 @@ def jlink_manga(swdir, jdk, record):
     print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
 
 
+def finish_worker(path, **values):
+    """Fills in a service worker's __NAME__ places and web/pwa/silent.js. What comes out must really be a worker that
+    answers offline: once this wrote an empty file, and the player could not be opened with the server off."""
+    s = open(path, encoding="utf-8").read()
+    values["/* __SILENT__ */"] = open(os.path.join(REPO, "web", "pwa", "silent.js"), encoding="utf-8").read()
+    for place, value in values.items():
+        place = place if place.startswith("/*") else f"__{place}__"
+        if s.count(place) != 1:
+            sys.exit(f"{path}: expected one {place}, found {s.count(place)}")
+        s = s.replace(place, value)
+    if "respondWith(" not in s or "hsServerOr(" not in s:
+        sys.exit(f"{path}: does not answer offline")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(s)
+
+
 def part_player(out):
     dest = os.path.join(out, "apps", "player")
     copytree(os.path.join(REPO, "web", "player"), dest)
     icons(os.path.join(dest, "hs"), "player")
     ver = hashlib.sha256(open(os.path.join(dest, "index.html"), "rb").read()).hexdigest()[:12]
-    sw = os.path.join(dest, "sw.js")
-    open(sw, "w", encoding="utf-8").write(open(sw, encoding="utf-8").read().replace("'__VERSION__'", json.dumps(ver)))
-
+    finish_worker(os.path.join(dest, "sw.js"), VERSION=ver)
 
 
 def part_portal(out):
     dest = os.path.join(out, "apps", "portal")
     copytree(os.path.join(REPO, "web", "portal"), dest)
     icons(os.path.join(dest, "icons"), "chat", "office", "pdf", "search", "home", "player", "tube", "reddit", "rss", "files", "manga")
+    files = {}
+    for base, _, fs in os.walk(dest):
+        for f in fs:
+            p = os.path.join(base, f)
+            rel = "/" + os.path.relpath(p, dest).replace("\\", "/")
+            # of the pictures, those the pages show (the others are for installing)
+            if rel != "/sw.js" and (not rel.startswith("/icons/") or rel.endswith(".svg") or rel == "/icons/home-192.png"):
+                files["/" + rel[1:].removesuffix("index.html")] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+    finish_worker(os.path.join(dest, "sw.js"), FILES=json.dumps(sorted([*files, "/ports.json"]), indent=1),
+                  VERSION=hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12])
 
 
 OFFICE_EXTS = {
@@ -454,7 +478,7 @@ def trim_office(dest):
 
 def write_office_pack(dest):
     """offline-pack.json: what the service worker fetches in the background so every editor opens offline."""
-    files = ["/", "/home", "/editor", "/history", "/manifest.json"]
+    files = ["/", "/home", "/editor", "/history", "/manifest.json", "/hs-receive"]
     # the pages' own bundles, followed import by import; the opt-in AI panel (6 MB, online only) stays out
     adir = os.path.join(dest, "assets")
     ref = re.compile(r"([A-Za-z0-9_.-]+\.[A-Za-z0-9_-]{8}\.(?:js|css|woff2))")
@@ -527,6 +551,27 @@ def part_office(out, v, args, record):
                 changed += 1
     print(f"  office: cleaned {changed} pages", flush=True)
     trim_office(dest)
+    # The editors register a worker of their own, an empty one, in place of the one that keeps Office working offline:
+    # after one document, the app could not be opened with the server off. They no longer do; and pages of an older
+    # version, still kept on a device, get the real one under that name.
+    own = re.compile(r"\s*<script>\s*\+function registerServiceWorker\(\).*?</script>", re.S)
+    left = 0
+    for base, _, files in os.walk(os.path.join(dest, "web-apps")):
+        for f in files:
+            if f.endswith(".html"):
+                p = os.path.join(base, f)
+                s = open(p, encoding="utf-8").read()
+                s2, n = own.subn("", s)
+                if "serviceWorker.register(" in s2:
+                    sys.exit(f"{p}: still registers a service worker; part_office needs updating")
+                if n:
+                    with open(p, "w", encoding="utf-8", newline="") as o:
+                        o.write(s2)
+                    left += n
+    print(f"  office: {left} editor pages registered an empty service worker, taken out", flush=True)
+    with open(os.path.join(dest, "document_editor_service_worker.js"), "w", encoding="utf-8") as o:
+        o.write('// HomeSuite: what older pages of the editors ask for; the same worker as the rest of Office\nimportScripts("/sw.js");\n')
+    finish_worker(os.path.join(dest, "sw.js"))
     write_office_pack(dest)
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))
@@ -576,9 +621,9 @@ def part_pdf(out, v, record):
             files.append(rel)
     files.sort()
     ver = hashlib.sha256("".join(f"{f}:{os.path.getsize(os.path.join(dest, f[1:]))}" for f in files).encode()).hexdigest()[:12]
-    sw = open(os.path.join(pwa, "sw.js"), encoding="utf-8").read()
-    sw = sw.replace("'__VERSION__'", json.dumps(ver)).replace("__PRECACHE__", json.dumps(files, indent=1))
-    open(os.path.join(dest, "sw.js"), "w", encoding="utf-8").write(sw)
+    files.append("/hs-receive")  # the launcher's: takes the files that the HomeSuite app hands over
+    shutil.copyfile(os.path.join(pwa, "sw.js"), os.path.join(dest, "sw.js"))
+    finish_worker(os.path.join(dest, "sw.js"), VERSION=ver, PRECACHE=json.dumps(files, indent=1))
     record["pdfcraft"] = pv
 
 
@@ -592,6 +637,7 @@ def part_search(out, v, args, record):
     if "HomeSuite" not in s:
         s += open(os.path.join(REPO, "web", "pwa", "search", "sw-offline.js"), encoding="utf-8").read()
         open(sw, "w", encoding="utf-8").write(s)
+        finish_worker(sw)
     man = os.path.join(dest, "src", "public", "favicon", "site.webmanifest")
     m = json.load(open(man, encoding="utf-8"))
     m.update(short_name="Cari", id="/")

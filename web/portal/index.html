@@ -25,6 +25,9 @@
   .app b { display:block; font-size:16px; }
   .app span { color:var(--muted); font-size:13px; }
   .app.off { opacity:.45; pointer-events:none; }
+  .away .app:not([data-offline]) { opacity:.45; }
+  #away { display:none; margin:0 0 18px; }
+  .away #away { display:block; }
   .app i { display:block; font-style:normal; font-size:12px; color:var(--muted); }
   .app i.ready { color:var(--accent); }
   button.btn { border:0; font:inherit; cursor:pointer; }
@@ -44,11 +47,13 @@
   <h1><img src="/icons/home.svg" alt="">HomeSuite</h1>
   <p class="sub">Chat, office, PDF, video, YouTube, manga, dan lainnya di server Anda sendiri. Semua aplikasi bisa dipasang di HP sebagai aplikasi (PWA) dan tetap bisa dibuka saat offline.</p>
 
+  <p class="card" id="away">Server HomeSuite sedang tidak menjawab: PC-nya mati, atau perangkat ini di luar jaringannya. <b>Office, PDF, dan Pemutar tetap bisa dipakai</b> di perangkat yang sudah pernah membukanya.</p>
+
   <div class="apps" id="apps">
     <a class="app" data-app="chat" data-svc="matrix"><img src="/icons/chat.svg" alt=""><div><b>Chat</b><span>WhatsApp di server sendiri</span><i></i></div></a>
-    <a class="app" data-app="office"><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span><i></i></div></a>
-    <a class="app" data-app="pdf"><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span><i></i></div></a>
-    <a class="app" data-app="player"><img src="/icons/player.svg" alt=""><div><b>Pemutar</b><span>Video, musik dan YouTube</span><i></i></div></a>
+    <a class="app" data-app="office" data-offline><img src="/icons/office.svg" alt=""><div><b>Office</b><span>Word, Excel, PowerPoint</span><i></i></div></a>
+    <a class="app" data-app="pdf" data-offline><img src="/icons/pdf.svg" alt=""><div><b>PDF</b><span>Baca dan edit PDF</span><i></i></div></a>
+    <a class="app" data-app="player" data-offline><img src="/icons/player.svg" alt=""><div><b>Pemutar</b><span>Video, musik dan YouTube</span><i></i></div></a>
     <a class="app" data-app="search" data-svc="search"><img src="/icons/search.svg" alt=""><div><b>Cari</b><span>Mesin pencari tanpa pelacakan</span><i></i></div></a>
     <a class="app" data-app="reddit" data-svc="reddit" data-http><img src="/icons/reddit.svg" alt=""><div><b>Reddit</b><span>Reddit tanpa pelacakan</span><i></i></div></a>
     <a class="app" data-app="rss" data-svc="rss" data-http><img src="/icons/rss.svg" alt=""><div><b>RSS</b><span>Berita dan blog</span><i></i></div></a>
@@ -136,7 +141,11 @@
   function when(t) { return t || ''; }
   async function status() {
     try {
-      const s = await (await fetch('/status.json', { cache: 'no-store' })).json();
+      // a PC that is off never answers, so the wait has an end
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 6000);
+      const s = await (await fetch('/status.json', { cache: 'no-store', signal: stop.signal })).json();
+      clearTimeout(timer);
+      document.body.classList.remove('away');
       for (const app of s.apps) {
         const card = document.querySelector('.app[data-svc="' + app.name + '"] i');
         if (!card) continue;
@@ -149,7 +158,11 @@
       el.textContent = text + ' Folder: ' + b.dir;
       btn.hidden = !local; btn.disabled = b.running;
       setTimeout(status, b.running ? 2000 : 15000);
-    } catch (e) { setTimeout(status, 15000); }
+    } catch (e) {
+      document.body.classList.add('away');
+      document.querySelectorAll('.app[data-svc] i').forEach(i => { i.textContent = ''; });
+      setTimeout(status, 15000);
+    }
   }
   if (!local) document.getElementById('bhint').insertAdjacentHTML('afterbegin', 'Tombol backup muncul di halaman ini saat dibuka di PC server (http://localhost:9400). ');
   document.getElementById('bnow').onclick = async () => {
@@ -158,7 +171,10 @@
     status();
   };
   status();
-  if (location.protocol === 'https:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.storage?.persist?.().catch(() => {}); // the copy for offline is not thrown away when space runs low
+  }
 </script>
 </body>
 </html>

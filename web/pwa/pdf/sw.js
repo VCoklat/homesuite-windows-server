@@ -4,6 +4,8 @@ const PRECACHE = __PRECACHE__;
 const CACHE = 'pdfcraft-' + VERSION;
 const RUNTIME = 'pdfcraft-runtime';
 
+/* __SILENT__ */
+
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
@@ -33,19 +35,22 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
+  if (req.mode === 'navigate') {
+    // the page itself: the server first so an update shows, the kept copy when it does not answer
+    const page = url.pathname === '/hs-receive' ? url.pathname : '/index.html';
+    const cache = caches.open(CACHE);
+    const asking = fetch(req).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        event.waitUntil(cache.then((c) => c.put(page, copy)));
+      }
+      return res;
+    });
+    return event.respondWith(hsServerOr(event, asking, cache.then((c) => c.match(page))));
+  }
   const path = url.pathname === '/' ? '/index.html' : url.pathname;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    if (req.mode === 'navigate') {
-      // the page itself: network first so an update shows, the cached copy when offline
-      try {
-        const res = await fetch(req);
-        if (res.ok) cache.put('/index.html', res.clone());
-        return res;
-      } catch (e) {
-        return (await cache.match('/index.html')) || Response.error();
-      }
-    }
     const hit = (await cache.match(path)) || (await caches.match(req));
     if (hit) return hit;
     const res = await fetch(req);
