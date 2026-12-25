@@ -4,12 +4,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 static LOG: Mutex<Option<File>> = Mutex::new(None);
+static LOG_AT: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn open_log(path: &Path) {
     if let Some(d) = path.parent() {
@@ -22,7 +23,17 @@ pub fn open_log(path: &Path) {
     {
         let _ = fs::rename(path, path.with_extension("log.old"));
     }
+    let _ = LOG_AT.set(path.to_path_buf());
     *LOG.lock().unwrap() = OpenOptions::new().create(true).append(true).open(path).ok();
+}
+
+/// empties the log and the one before it: something in them should not have been written down
+pub fn forget_log() {
+    if let Some(p) = LOG_AT.get() {
+        // (the log is only open for adding to it, which on Windows does not allow emptying it)
+        let _ = File::create(p);
+        let _ = fs::remove_file(p.with_extension("log.old"));
+    }
 }
 
 /// lets go of the log file (Windows cannot move a folder while a file in it is open)

@@ -81,9 +81,22 @@ lain awali dengan +) atau alamat email.
 Daftar chat: filter Semua / Belum dibaca / WhatsApp / Instagram / Email / Grup / Berbintang /
 Diarsipkan di atas daftar (di HP digeser ke samping). Angka di filter = jumlah chat yang ada isi
 barunya. Klik kanan sebuah chat (tekan lama di HP) untuk Sematkan, Bintangi, Arsipkan, Bisukan, atau
-Tandai belum dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan. Panggilan suara/video
-WhatsApp tidak bisa diteruskan oleh bridge; notifikasi panggilan masuk tetap muncul sebagai pesan.
+Tandai belum dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan.
 Pengaturan: tekan foto profil di kiri atas.
+
+TELEPON WHATSAPP DARI CHAT
+Tekan ikon telepon di kanan atas chat WhatsApp satu orang. Ini telepon WhatsApp sungguhan lewat perangkat
+tertaut: di HP lawan bicara tampil sebagai telepon biasa dari nomor Anda. Izinkan mikrofon saat diminta.
+Telepon masuk berdering di Chat dan di HP; angkat di salah satunya. Dengan notifikasi menyala (lihat di
+bawah), telepon masuk juga muncul saat Chat ditutup: ketuk, lalu Jawab.
+  - Baru telepon suara, satu orang. Telepon video diangkat dengan suara saja. Telepon grup: jawab di HP.
+  - Selama menelepon, chat lain tetap bisa dibuka dan ditulis. Pindah Wi-Fi ke data seluler: tersambung lagi.
+  - Pemakaian data sekitar 0,3 MB per menit.
+  - Tidak ada suara? Kalau HomeSuite dijalankan sebagai layanan, jalankan lagi install-service.ps1
+    (membuka port UDP 9419 di firewall). Tanpa itu suara lewat port Chat.
+  - Bridge WhatsApp bukan aplikasi resmi WhatsApp. Risiko akun dibatasi kecil tetapi ada, sama seperti untuk
+    chat; menelepon banyak nomor asing memperbesarnya. Matikan telepon saja: CHAT_CALLS_ENABLE=0 di
+    homesuite.env.
 
 NOTIFIKASI DI HP WALAU CHAT DITUTUP
 Pengaturan > "Notifikasi di perangkat ini". Pesan baru datang lewat layanan push browser (isinya terenkripsi,
@@ -92,8 +105,9 @@ notifikasi per chat; ketuk untuk membuka chatnya. PC ini harus terhubung ke inte
 Di Brave nyalakan dulu: Setelan > Privasi > "Gunakan layanan Google untuk pesan push".
 
 Di data seluler, foto baru diunduh setelah diketuk.
-Cepat dibuka dan tahan putus: halaman Chat, daftar chat, dan pesan terakhir dari 40 chat yang dibuka
-disimpan di perangkat, jadi langsung tampil lalu pesan baru menyusul. Saat tidak ada sambungan hanya
+Cepat dibuka dan tahan putus: halaman Chat, daftar chat, dan pesan terakhir dari 60 chat disimpan di
+perangkat (juga 20 chat teratas yang belum pernah dibuka di situ), jadi langsung tampil lalu pesan baru
+menyusul. Pesan lama diambil sebelum Anda sampai di atas. Saat tidak ada sambungan hanya
 muncul garis kecil "Menyambungkan..."; chat tetap bisa dibaca dan ditulis. Pesan yang ditulis menunggu
 (ikon jam) dan terkirim sendiri begitu tersambung, juga bila browser sempat ditutup. Untuk ini
 sertifikat harus sudah dipasang, atau Chat dibuka lewat Tailscale.

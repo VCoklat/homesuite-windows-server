@@ -86,6 +86,14 @@ pub struct Chat {
     pub specs: Vec<Spec>,
     pub hs_port: u16,
     pub server_name: String,
+    /// where WhatsApp calls are made: this TCP port on this PC, and the page's sound by UDP
+    pub calls: Option<u16>,
+}
+
+/// None = off
+fn calls_port(cfg: &Cfg) -> Option<u16> {
+    let p = cfg.port("CHAT_CALLS_PORT", 9419);
+    (cfg.on("CHAT_CALLS_ENABLE") && cfg.on("CHAT_WHATSAPP_ENABLE") && p < u16::MAX).then_some(p)
 }
 
 /// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Instagram), always running
@@ -257,6 +265,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         specs,
         hs_port: hport,
         server_name,
+        calls: calls_port(cfg),
     })
 }
 
@@ -446,6 +455,10 @@ fn bridge(
     }
     let mut env = e.base_env("chat");
     env.push(("RUST_LOG_STYLE".into(), "never".into()));
+    if let (true, Some(p)) = (b.key == "WHATSAPP", calls_port(e.cfg)) {
+        env.push(("HOMESUITE_CALLS".into(), format!("127.0.0.1:{p}").into()));
+        env.push(("HOMESUITE_CALLS_SOUND".into(), (p + 1).to_string().into()));
+    }
     Some(Spec {
         name: b.dir.into(),
         label: b.label.into(),
@@ -788,6 +801,77 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
     })
 }
 
+/// What gomuks writes down: at its own setting (debug) every request it makes, with the text of each message sent.
+const QUIET_LOG: &str =
+    "logging:\n    min_level: info\n    writers:\n        - type: stdout\n          format: pretty\n";
+
+/// before 0.8.7 its log held those texts, in a file of its own and in HomeSuite's
+fn quiet_log(conf: &Path, dir: &Path) {
+    let Ok(s) = fs::read_to_string(conf) else {
+        return;
+    };
+    let quiet = without_debug(&s);
+    if quiet != s && fs::write(conf, quiet).is_ok() {
+        let _ = fs::remove_dir_all(dir.join("logs"));
+        forget_log();
+    }
+}
+
+/// the settings with [`QUIET_LOG`] in place of a "logging" part that asks for debug
+fn without_debug(conf: &str) -> String {
+    let mut out = String::new();
+    let mut part = String::new();
+    let mut inside = false;
+    let finish = |part: &mut String, out: &mut String| {
+        out.push_str(if part.contains("min_level: debug") {
+            QUIET_LOG
+        } else {
+            part.as_str()
+        });
+        part.clear();
+    };
+    for line in conf.split_inclusive('\n') {
+        if !line.starts_with([' ', '\t', '\r', '\n']) {
+            if inside {
+                finish(&mut part, &mut out);
+            }
+            inside = line.trim_end() == "logging:";
+        }
+        if inside {
+            part.push_str(line);
+        } else {
+            out.push_str(line);
+        }
+    }
+    if inside {
+        finish(&mut part, &mut out);
+    }
+    out
+}
+
+#[cfg(test)]
+mod chat_logs {
+    #[test]
+    fn gomuks_writes_no_messages_down() {
+        let before = "web:\n    username: a\nlogging:\n    writers:\n        - type: stdout\n        - type: file\n    \
+                      min_level: debug\npush:\n    x: 1\n";
+        let after = super::without_debug(before);
+        assert_eq!(
+            after,
+            format!(
+                "web:\n    username: a\n{}push:\n    x: 1\n",
+                super::QUIET_LOG
+            )
+        );
+        assert_eq!(super::without_debug(&after), after);
+        // at the end of the file, and one that was chosen by hand
+        assert!(super::without_debug("a: 1\nlogging:\n    min_level: debug")
+            .ends_with(super::QUIET_LOG));
+        let own = "logging:\n    min_level: warn\nb: 2\n";
+        assert_eq!(super::without_debug(own), own);
+    }
+}
+
 // ------------------------------------------------------------------------------------------- reddit, rss, files, manga
 /// gomuks: the chat in the browser, with the work (sync, encryption, search) on this PC, so the
 /// page stays light. One Matrix account.
@@ -813,7 +897,7 @@ pub fn gomuks(e: &Env) -> Option<Spec> {
             &conf,
             format!(
                 "web:\n    listen_address: 127.0.0.1:{port}\n    username: {}\n    password_hash: {}\n    origin_patterns: ['*']\n    \
-                 default_preferences:\n        custom_css: {css}\n",
+                 default_preferences:\n        custom_css: {css}\n{QUIET_LOG}",
                 yaml_str(&user),
                 yaml_str(&hash)
             ),
@@ -823,6 +907,7 @@ pub fn gomuks(e: &Env) -> Option<Spec> {
             "chat (gomuks): sign in to the page as {user}, password in data/chat/gomuks/web-password.txt (or CHAT_CLIENT_PASSWORD)"
         );
     }
+    quiet_log(&conf, &dir);
     let mut env = e.base_env("chat");
     env.push(("GOMUKS_ROOT".into(), dir.to_string_lossy().into_owned()));
     Some(Spec {

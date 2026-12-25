@@ -1,0 +1,561 @@
+package hscalls
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/rs/zerolog"
+)
+
+const (
+	// a call goes on for so long after its page went away: a phone changes its network, a page is opened anew
+	alone = 20 * time.Second
+	// so long after it is over the page can still ask why
+	remembered = 2 * time.Minute
+	// nobody answers for so long
+	patience = 60 * time.Second
+	// a call without the page's sound for so long is no call
+	silent = 25 * time.Second
+	// the page may ask for a call that comes in so long before it is here
+	early = 4 * time.Second
+)
+
+// Server is what the chat page talks to, through HomeSuite's launcher, which lets only the signed-in page in.
+type Server struct {
+	log    zerolog.Logger
+	studio *studio
+	port   int
+
+	mu    sync.Mutex
+	lines map[string]Line
+	calls map[string]*session
+}
+
+var (
+	theServer *Server
+	once      sync.Once
+)
+
+// Get starts the server when it is first asked for. It is nil when calls are off.
+func Get(log zerolog.Logger) *Server {
+	once.Do(func() {
+		address := os.Getenv("HOMESUITE_CALLS")
+		if address == "" {
+			return
+		}
+		log = log.With().Str("component", "calls").Logger()
+		server, err := start(log, address, os.Getenv("HOMESUITE_CALLS_SOUND"))
+		if err != nil {
+			log.Err(err).Msg("Calls are off")
+			return
+		}
+		theServer = server
+	})
+	return theServer
+}
+
+func start(log zerolog.Logger, address, sound string) (*Server, error) {
+	inner, err := strconv.Atoi(sound)
+	if err != nil {
+		return nil, errors.New("HOMESUITE_CALLS_SOUND is not a port")
+	}
+	listener, err := net.Listen("tcp4", address)
+	if err != nil {
+		return nil, err
+	}
+	studio, err := newStudio(log, inner)
+	if err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	s := &Server{
+		log: log, studio: studio, port: listener.Addr().(*net.TCPAddr).Port,
+		lines: map[string]Line{}, calls: map[string]*session{},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /hs-call/check", s.check)
+	mux.HandleFunc("GET /hs-call/ws", s.page)
+	if user := os.Getenv("HOMESUITE_CALLS_ECHO"); user != "" {
+		// a line to nobody, for the build's tests
+		line := EchoLine{User: user}
+		s.Add(line)
+		mux.HandleFunc("GET /hs-call/ring-me", func(w http.ResponseWriter, _ *http.Request) {
+			call := NewEchoCall(newID())
+			s.Ring(line, call)
+			answer(w, http.StatusOK, map[string]any{"id": call.ID(), "at": time.Now().UnixMilli()})
+		})
+	}
+	go func() {
+		server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		log.Err(server.Serve(listener)).Msg("Calls stopped")
+	}()
+	log.Info().Str("address", address).Msg("Calls are on")
+	return s, nil
+}
+
+// Add makes a login's line known. The last one of a person counts.
+func (s *Server) Add(line Line) {
+	s.mu.Lock()
+	s.lines[line.Owner()] = line
+	s.mu.Unlock()
+}
+
+// Remove forgets a line, if it is still the one that counts.
+func (s *Server) Remove(line Line) {
+	s.mu.Lock()
+	if s.lines[line.Owner()] == line {
+		delete(s.lines, line.Owner())
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) line(user string) Line {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lines[user]
+}
+
+func answer(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// check: can this chat be called?
+func (s *Server) check(w http.ResponseWriter, r *http.Request) {
+	line := s.line(r.URL.Query().Get("user"))
+	err := ErrNotConnected
+	if line != nil {
+		err = line.Check(r.Context(), r.URL.Query().Get("room"))
+	}
+	if err != nil {
+		answer(w, http.StatusOK, map[string]any{"can": false, "reason": err.Error()})
+		return
+	}
+	answer(w, http.StatusOK, map[string]any{"can": true})
+}
+
+// doorsFor: the launcher knows the addresses of this PC (the one that the page used comes first), and the page's own
+// port, which takes sound too.
+func (s *Server) doorsFor(r *http.Request) doors {
+	to := doors{udp: s.port}
+	for part := range strings.SplitSeq(r.Header.Get("X-HomeSuite-Ways"), ",") {
+		if addr, err := netip.ParseAddr(strings.TrimSpace(part)); err == nil && addr.Is4() {
+			to.ways = append(to.ways, addr.String())
+		}
+	}
+	if len(to.ways) == 0 {
+		to.ways = append(to.ways, "127.0.0.1")
+	}
+	if port, err := strconv.ParseUint(r.Header.Get("X-HomeSuite-Port"), 10, 16); err == nil {
+		to.tcp = int(port)
+	}
+	return to
+}
+
+// find waits a moment for a call that comes in: the message about it may be faster.
+func (s *Server) find(ctx context.Context, user, id string) *session {
+	for end := time.Now().Add(early); ; {
+		s.mu.Lock()
+		call := s.calls[id]
+		s.mu.Unlock()
+		if call != nil && call.user == user {
+			return call
+		} else if call != nil || time.Now().After(end) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+type fromPage struct {
+	Type string `json:"t"`
+	SDP  string `json:"sdp,omitempty"`
+	On   bool   `json:"on,omitempty"`
+}
+
+type toThePage struct {
+	Type   string `json:"t"`
+	ID     string `json:"id,omitempty"`
+	State  State  `json:"state,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	For    int64  `json:"for,omitempty"` // ms since the talking began: clocks differ
+	Video  bool   `json:"video,omitempty"`
+	SDP    string `json:"sdp,omitempty"`
+}
+
+// page is one connection of the page, for one call: a new one (room), or one that is there (id).
+func (s *Server) page(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	user, room, id := query.Get("user"), query.Get("room"), query.Get("id")
+	var call *session
+	if id != "" {
+		if call = s.find(r.Context(), user, id); call == nil {
+			answer(w, http.StatusNotFound, map[string]string{"reason": "unknown"})
+			return
+		}
+	} else if s.line(user) == nil {
+		answer(w, http.StatusConflict, map[string]string{"reason": ErrNotConnected.Error()})
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true}) // the launcher looked at who asks
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(64 << 10)
+	defer func() { _ = conn.CloseNow() }()
+	ctx := r.Context()
+	say := make(chan toThePage, 32)
+	go func() {
+		for {
+			select {
+			case msg := <-say:
+				to, cancel := context.WithTimeout(ctx, 10*time.Second)
+				err := wsjson.Write(to, conn, msg)
+				cancel()
+				if err != nil {
+					_ = conn.CloseNow()
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	if call == nil {
+		call = s.dial(user, room)
+	}
+	leave := call.enter(say)
+	defer leave()
+	to := s.doorsFor(r)
+	for {
+		var msg fromPage
+		if err = wsjson.Read(ctx, conn, &msg); err != nil {
+			return
+		}
+		switch msg.Type {
+		case "offer":
+			sdp, err := call.media.connect(ctx, msg.SDP, to)
+			if err != nil {
+				s.log.Warn().Err(err).Str("call", call.id).Msg("The page's sound cannot be connected")
+				put(say, toThePage{Type: "error", Reason: "sound"})
+				continue
+			}
+			put(say, toThePage{Type: "answer", SDP: sdp})
+		case "accept":
+			call.accept()
+		case "decline":
+			call.end("declined", func(c Call) error { return c.Decline() })
+		case "hangup":
+			call.end("hangup", func(c Call) error { return c.HangUp() })
+		case "mute":
+			call.mute(msg.On)
+		}
+	}
+}
+
+func put(to chan toThePage, msg toThePage) {
+	select {
+	case to <- msg:
+	default: // a page that does not read
+	}
+}
+
+// session is a call and the page (or pages) that show it.
+type session struct {
+	server *Server
+	id     string
+	user   string
+	media  *media
+	cancel context.CancelFunc
+
+	mu     sync.Mutex
+	call   Call
+	state  State
+	reason string
+	since  time.Time
+	video  bool
+	pages  map[chan toThePage]struct{}
+	left   *time.Timer // nobody shows it
+	mutes  *time.Timer // the page has no sound
+	up     bool
+	muted  bool
+}
+
+// waiting: nobody has taken it yet. The caller holds the lock.
+func (c *session) waiting() bool { return c.state == Calling || c.state == Ringing }
+
+func newID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return "hs-" + hex.EncodeToString(b)
+}
+
+func (s *Server) newSession(user, id string, state State) (*session, error) {
+	c := &session{server: s, id: id, user: user, state: state, pages: map[chan toThePage]struct{}{}}
+	media, err := s.studio.newMedia(c.onLink)
+	if err != nil {
+		return nil, err
+	}
+	c.media = media
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls[id] = c
+	return c, nil
+}
+
+// dial shows a new call at once and makes it meanwhile.
+func (s *Server) dial(user, room string) *session {
+	c, err := s.newSession(user, newID(), Calling)
+	if err != nil {
+		s.log.Err(err).Msg("No sound for a new call")
+		c = &session{server: s, id: newID(), user: user, state: Ended, reason: "sound", pages: map[chan toThePage]struct{}{}, media: &media{closed: true}}
+		return c
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	c.cancel = cancel
+	go func() {
+		defer cancel()
+		line := s.line(user)
+		if line == nil {
+			c.over(ErrNotConnected.Error())
+			return
+		}
+		call, err := line.Dial(ctx, room)
+		if err != nil {
+			s.log.Warn().Err(err).Str("call", c.id).Msg("The call cannot be made")
+			c.over(err.Error())
+			return
+		}
+		if !c.take(call) {
+			_ = call.HangUp()
+		}
+	}()
+	return c
+}
+
+// Ring makes an incoming call known. The page learns of it from the message in the chat, and asks for it by its ID.
+func (s *Server) Ring(line Line, call Call) bool {
+	c, err := s.newSession(line.Owner(), call.ID(), Ringing)
+	if err != nil {
+		s.log.Err(err).Msg("No sound for an incoming call")
+		return false
+	}
+	c.take(call)
+	return true
+}
+
+// take is the moment the line has the call.
+func (c *session) take(call Call) bool {
+	video := call.Video()
+	c.mu.Lock()
+	if c.state == Ended {
+		c.mu.Unlock()
+		return false
+	}
+	c.call = call
+	c.video = video
+	muted := c.muted
+	ours := c.cancel != nil
+	c.mu.Unlock()
+	call.Sound(c.media.in, c.media.out)
+	call.OnState(func(state State, reason string) {
+		if state == Ended {
+			c.over(reason)
+		} else {
+			c.become(state)
+		}
+	})
+	if muted {
+		c.mute(true)
+	}
+	time.AfterFunc(patience, func() {
+		c.mu.Lock()
+		waiting := c.waiting()
+		c.mu.Unlock()
+		if waiting && ours {
+			c.end("no-answer", func(call Call) error { return call.HangUp() })
+		} else if waiting {
+			c.end("no-answer", func(call Call) error { return call.Leave() })
+		}
+	})
+	return true
+}
+
+func (c *session) now() toThePage {
+	msg := toThePage{Type: "state", ID: c.id, State: c.state, Reason: c.reason, Video: c.video}
+	if !c.since.IsZero() {
+		msg.For = time.Since(c.since).Milliseconds()
+	}
+	return msg
+}
+
+func (c *session) tell() {
+	msg := c.now()
+	for page := range c.pages {
+		put(page, msg)
+	}
+}
+
+func (c *session) become(state State) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == Ended || c.state == state || c.state == Active {
+		return
+	}
+	c.state = state
+	if state == Active {
+		c.since = time.Now()
+	}
+	if !c.waiting() {
+		c.listen()
+	}
+	c.tell()
+}
+
+// listen: a call that was taken needs the page's sound. The caller holds the lock.
+func (c *session) listen() {
+	if c.up || c.mutes != nil {
+		return
+	}
+	c.mutes = time.AfterFunc(silent, func() {
+		c.end("sound", func(call Call) error { return call.HangUp() })
+	})
+}
+
+// over: the call ended, on whichever side.
+func (c *session) over(reason string) {
+	c.mu.Lock()
+	if c.state == Ended {
+		c.mu.Unlock()
+		return
+	}
+	c.state = Ended
+	c.reason = reason
+	if c.left != nil {
+		c.left.Stop()
+	}
+	if c.mutes != nil {
+		c.mutes.Stop()
+	}
+	c.tell()
+	c.mu.Unlock()
+	c.server.log.Info().Str("call", c.id).Str("reason", reason).Msg("Call over")
+	go c.media.close()
+	time.AfterFunc(remembered, func() {
+		c.server.mu.Lock()
+		delete(c.server.calls, c.id)
+		c.server.mu.Unlock()
+	})
+}
+
+// end is this side's wish.
+func (c *session) end(reason string, how func(Call) error) {
+	c.mu.Lock()
+	call := c.call
+	cancel := c.cancel
+	done := c.state == Ended
+	c.mu.Unlock()
+	if done {
+		return
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if call != nil {
+		if err := how(call); err != nil {
+			c.server.log.Warn().Err(err).Str("call", c.id).Msg("The other side may not have heard that the call is over")
+		}
+	}
+	c.over(reason)
+}
+
+func (c *session) accept() {
+	c.mu.Lock()
+	call := c.call
+	ringing := c.state == Ringing
+	c.mu.Unlock()
+	if call == nil || !ringing {
+		return
+	}
+	c.become(Connecting)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := call.Accept(ctx); err != nil {
+			c.server.log.Err(err).Str("call", c.id).Msg("The call cannot be taken")
+			c.end("failed", func(call Call) error { return call.HangUp() })
+		}
+	}()
+}
+
+func (c *session) mute(on bool) {
+	c.mu.Lock()
+	c.muted = on
+	call := c.call
+	c.mu.Unlock()
+	if call == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := call.Mute(ctx, on); err != nil {
+			c.server.log.Debug().Err(err).Str("call", c.id).Msg("The other side was not told of the microphone")
+		}
+	}()
+}
+
+// enter is a page that shows the call, until the returned function is called.
+func (c *session) enter(page chan toThePage) func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pages[page] = struct{}{}
+	if c.left != nil {
+		c.left.Stop()
+		c.left = nil
+	}
+	put(page, c.now())
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.pages, page)
+		// one that rings here rings elsewhere too: the person may take it on the phone
+		if len(c.pages) == 0 && c.state != Ended && (!c.waiting() || c.cancel != nil) {
+			c.left = time.AfterFunc(alone, func() {
+				c.end("page-gone", func(call Call) error { return call.HangUp() })
+			})
+		}
+	}
+}
+
+// onLink: the page's sound came or went.
+func (c *session) onLink(up bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.up = up
+	if c.mutes != nil {
+		c.mutes.Stop()
+		c.mutes = nil
+	}
+	if !up && c.state != Ended && !c.waiting() {
+		c.listen()
+	}
+}

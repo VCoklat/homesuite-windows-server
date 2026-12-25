@@ -18,10 +18,12 @@ export interface KeptChat {
 
 const DB = "homesuite-chat"
 const STORE = "chats"
-const CHATS = 40
+const CHATS = 60
 const MESSAGES = 40
 
 const chats = new Map<RoomID, KeptChat>()
+/** all that this device keeps can be had with get() */
+export let allRead: Promise<void> = Promise.resolve()
 let db: Promise<IDBDatabase> | undefined
 
 const done = <T>(req: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
@@ -60,7 +62,7 @@ export async function load(first?: RoomID) {
 		console.warn("Kept messages cannot be read", err)
 		return
 	}
-	setTimeout(async () => {
+	allRead = new Promise(resolve => setTimeout(async () => {
 		try {
 			for (const chat of await done<KeptChat[]>((await store("readonly")).getAll())) {
 				if (!chats.has(chat.room_id)) {
@@ -70,10 +72,30 @@ export async function load(first?: RoomID) {
 		} catch (err) {
 			console.warn("Kept messages cannot be read", err)
 		}
-	}, 1500)
+		reading = false
+		resolve()
+	}, 1500))
+	reading = true
 }
 
+let reading = false
+
 export const get = (roomID: RoomID) => chats.get(roomID)
+
+/** a chat that is opened before all of them have been read */
+export async function find(roomID: RoomID): Promise<KeptChat | undefined> {
+	if (reading && !chats.has(roomID)) {
+		try {
+			const chat = await done<KeptChat | undefined>((await store("readonly")).get(roomID))
+			if (chat && !chats.has(roomID)) {
+				chats.set(roomID, chat)
+			}
+		} catch (err) {
+			console.warn("Kept messages cannot be read", err)
+		}
+	}
+	return chats.get(roomID)
+}
 
 /** a chat that is closed, or a page that is put away */
 export async function keep(room: RoomStateStore) {

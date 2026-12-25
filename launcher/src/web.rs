@@ -22,6 +22,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::calls;
 use crate::pack;
 use crate::proc::Service;
 use crate::say;
@@ -35,6 +36,8 @@ pub type Handler = Arc<dyn Fn(Req, Ctx) -> BoxFut + Send + Sync>;
 #[derive(Clone)]
 pub struct Ctx {
     pub remote: SocketAddr,
+    /// the address of this PC that was used
+    pub local: SocketAddr,
     pub https: bool,
 }
 
@@ -102,10 +105,12 @@ pub fn host_of<B>(req: &Request<B>) -> String {
 }
 
 // ------------------------------------------------------------------------------------- listening
+/// `sound`: the port on this PC for the sound of calls (calls.rs), where a page may send it over its own port
 pub async fn listen(
     addr: SocketAddr,
     tls: Option<Arc<rustls::ServerConfig>>,
     handler: Handler,
+    sound: Option<u16>,
 ) -> io::Result<()> {
     let listener = TcpListener::bind(addr).await?;
     let acceptor = tls.map(tokio_rustls::TlsAcceptor::from);
@@ -115,6 +120,7 @@ pub async fn listen(
                 continue;
             };
             let _ = stream.set_nodelay(true);
+            let local = stream.local_addr().unwrap_or(addr);
             let handler = handler.clone();
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
@@ -124,6 +130,7 @@ pub async fn listen(
                             TokioIo::new(stream),
                             Ctx {
                                 remote,
+                                local,
                                 https: false,
                             },
                             handler,
@@ -139,6 +146,7 @@ pub async fn listen(
                                         TokioIo::new(tls),
                                         Ctx {
                                             remote,
+                                            local,
                                             https: true,
                                         },
                                         handler,
@@ -146,12 +154,17 @@ pub async fn listen(
                                     .await
                                 }
                             }
+                            // neither TLS nor http: the length of a packet of sound
+                            Ok(1) if b[0] == 0 && sound.is_some() => {
+                                calls::pass_on(stream, sound.unwrap_or_default()).await
+                            }
                             // plain http on an https port: send the browser to https
                             Ok(1) => {
                                 serve_conn(
                                     TokioIo::new(stream),
                                     Ctx {
                                         remote,
+                                        local,
                                         https: false,
                                     },
                                     to_https(),

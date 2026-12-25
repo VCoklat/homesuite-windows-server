@@ -212,7 +212,7 @@ jobs:
         working-directory: launcher
         shell: pwsh
         run: |
-          cargo test --locked -- email sites pack
+          cargo test --locked -- email sites pack calls
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
@@ -269,11 +269,17 @@ jobs:
           cache-dependency-path: whatsapp-src/go.sum
 
       # goolm: Matrix crypto in pure Go (no libolm); SQLite and WebP need cgo (MinGW is on the runner)
-      - name: Build mautrix-whatsapp.exe (WhatsApp bridge)
+      - name: Build mautrix-whatsapp.exe (WhatsApp bridge, with HomeSuite's calls)
         working-directory: whatsapp-src
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "1"
+          python ../build/whatsapp/patch_whatsapp.py .
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          go mod tidy
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Test(Call|Incoming|Inbound|WithoutUDP)"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $tag = "${{ steps.v.outputs.whatsapp }}"
           go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o mautrix-whatsapp.exe ./cmd/mautrix-whatsapp
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -519,6 +525,11 @@ jobs:
               }
               if ($bot) { Write-Host "bridge bot is there: $($bot.displayname)" } else { Write-Host "::error::@$b never appeared"; $ok = $false }
             }
+            # calls: the bridge listens for the chat page, and only for one that is signed in
+            $call = curl.exe -s "http://127.0.0.1:9419/hs-call/check?user=x&room=y"
+            $door = Get-Url "https://localhost:9401/_gomuks/hs-call/check?user=x&room=y"
+            Write-Host "calls: $call, without a sign-in: $door"
+            if ($call -notmatch "not-connected" -or $door -ne "401") { Write-Host "::error::calls are not there"; $ok = $false }
           } catch { Write-Host "::error::chat check failed: $($_.Exception.Message) $($_.ErrorDetails.Message)"; $ok = $false }
           # Redlib inside the RSS reader needs framing allowed
           $csp = (Invoke-WebRequest http://127.0.0.1:8484/settings -UseBasicParsing).Headers["Content-Security-Policy"]
@@ -708,6 +719,8 @@ jobs:
           CGO_ENABLED: "1"
           GOTOOLCHAIN: auto
         run: |
+          python3 build/whatsapp/patch_whatsapp.py whatsapp-src
+          (cd whatsapp-src && go mod tidy && go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Test(Call|Incoming|Inbound|WithoutUDP)")
           (cd whatsapp-src && go build -tags goolm -ldflags "-s -w -X main.Tag=${{ steps.v.outputs.whatsapp }}" -o mautrix-whatsapp ./cmd/mautrix-whatsapp)
           mkdir -p bridges
           declare -A tags=([meta]=${{ steps.v.outputs.meta }})

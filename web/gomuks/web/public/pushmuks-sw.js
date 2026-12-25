@@ -26,10 +26,13 @@ const show = async (notif, imageAuth) => {
 	const alone = sender.name === room || sender.name.startsWith(`${room} (`)
 	const before = (await registration.getNotifications({ tag: room_id })).at(-1)
 	const lines = [...before?.data?.lines ?? [], alone ? notif.text : `${sender.name}: ${notif.text}`].slice(-LINES)
+	// somebody calls (build/whatsapp): it stays and shakes, unless the phone heard of it too late
+	const rings = notif.text?.startsWith("📞 Panggilan") && Date.now() - notif.timestamp < 50_000
 	await registration.showNotification(room, {
 		tag: room_id,
-		renotify: !!sound,
-		silent: !sound,
+		renotify: !!sound || rings,
+		silent: !sound && !rings,
+		...rings ? { requireInteraction: true, vibrate: [600, 400, 600, 400, 600, 400, 600] } : {},
 		body: lines.join("\n"),
 		timestamp: notif.timestamp,
 		badge: "gomuks-transparent.png",

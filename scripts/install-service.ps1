@@ -38,6 +38,9 @@ Register-ScheduledTask -TaskName "HomeSuite Server" -Action $action -Trigger $tr
 
 Get-NetFirewallRule -DisplayName "HomeSuite Server" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName "HomeSuite Server" -Direction Inbound -Protocol TCP -LocalPort $ports -Action Allow | Out-Null
+# the sound of calls in Chat
+New-NetFirewallRule -DisplayName "HomeSuite Server" -Direction Inbound -Protocol UDP `
+    -LocalPort ([int](Get-EnvValue "CHAT_CALLS_PORT" "9419")) -Action Allow | Out-Null
 
 Start-ScheduledTask -TaskName "HomeSuite Server"
 # trust the local certificate on this PC (made at the first start)

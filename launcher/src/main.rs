@@ -4,6 +4,7 @@
 //! with its own local certificates), backs everything up and fetches updates.
 mod apps;
 mod backup;
+mod calls;
 mod email;
 mod media;
 mod pack;
@@ -395,9 +396,12 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     let mut fatal = false;
 
     macro_rules! site {
-        ($key:expr, $label:expr, $addr:expr, $tls:expr, $handler:expr, $scheme:expr) => {{
+        ($key:expr, $label:expr, $addr:expr, $tls:expr, $handler:expr, $scheme:expr) => {
+            site!($key, $label, $addr, $tls, $handler, $scheme, None)
+        };
+        ($key:expr, $label:expr, $addr:expr, $tls:expr, $handler:expr, $scheme:expr, $sound:expr) => {{
             let addr: SocketAddr = $addr;
-            match web::listen(addr, $tls, $handler).await {
+            match web::listen(addr, $tls, $handler, $sound).await {
                 Ok(()) => {
                     ports.insert($key.into(), addr.port().into());
                     lines.push(format!(
@@ -437,9 +441,19 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
                 "Chat",
                 any(lan, p("CHAT_PORT", 9401)),
                 Some(tls_cfg.clone()),
-                sites::chat(matrix, client, email),
-                "https"
+                sites::chat(matrix, client, email, chat.calls),
+                "https",
+                chat.calls.map(|port| port + 1)
             );
+            if let Some(port) = chat.calls {
+                let addr = any(lan, port);
+                if let Err(e) = calls::relay(addr, port + 1).await {
+                    say!(
+                        "launcher",
+                        "calls: UDP port {port} could not be opened: {e}"
+                    );
+                }
+            }
             let _ = (chat.hs_port, chat.server_name);
         }
         None => {
@@ -613,11 +627,11 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         backup: backup.clone(),
         services: services.clone(),
     });
-    if let Err(e) = web::listen(any(true, portal_port), None, portal.clone()).await {
+    if let Err(e) = web::listen(any(true, portal_port), None, portal.clone(), None).await {
         say!("launcher", "port {portal_port}: {e}");
         fatal = true;
     }
-    match web::listen(any(true, home_port), Some(tls_cfg.clone()), portal).await {
+    match web::listen(any(true, home_port), Some(tls_cfg.clone()), portal, None).await {
         Ok(()) => say!(
             "launcher",
             "HomeSuite app (opens files and links): https://{shown}:{home_port}"

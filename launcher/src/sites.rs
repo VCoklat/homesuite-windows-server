@@ -6,6 +6,7 @@ use hyper::header::{self, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
 
+use crate::calls;
 use crate::proc::Service;
 use crate::update::hex;
 use crate::web::*;
@@ -212,10 +213,28 @@ fn chat_keep(path: &str) -> Option<&'static str> {
     rest.then_some("max-age=604800")
 }
 
+/// a page of this address asks, not another site's in the same browser
+fn same_origin(req: &Req) -> bool {
+    match req.headers().get(header::ORIGIN).map(|o| o.to_str()) {
+        None => true,
+        Some(Ok(o)) => o.split_once("://").map(|(_, h)| h) == Some(host_of(req).as_str()),
+        Some(Err(_)) => false,
+    }
+}
+
+/// gomuks knows who is signed in to the chat page
+async fn signed_in(req: &Req, ctx: &Ctx, gomuks: u16) -> bool {
+    matches!(
+        subrequest(req, ctx, gomuks, "/_gomuks/codeblock/github.css").await,
+        Some(r) if r.status() == StatusCode::OK
+    )
+}
+
 pub fn chat(
     matrix: Arc<Service>,
     client: Option<Arc<Service>>,
     email: Option<Arc<Service>>,
+    calls_port: Option<u16>,
 ) -> Handler {
     h(move |mut req, ctx| {
         let matrix = matrix.clone();
@@ -241,6 +260,24 @@ pub fn chat(
                 let mut r = html(StatusCode::OK, include_str!("../../web/chat/register.html"));
                 set(&mut r, "cache-control", "no-cache");
                 r
+            } else if path.starts_with("/_gomuks/hs-call/") {
+                // calls (build/whatsapp/hscalls): for the page that is signed in, and no other site's. The address
+                // is one of gomuks' because the sign-in is only shown to those
+                let (Some(port), Some(c)) = (calls_port, client) else {
+                    return text(StatusCode::NOT_FOUND, "calls are off");
+                };
+                if !same_origin(&req) || !signed_in(&req, &ctx, c.spec.port).await {
+                    return text(StatusCode::UNAUTHORIZED, "sign in first");
+                }
+                let ways = calls::ways_here(ctx.local).await;
+                if let Ok(v) = HeaderValue::from_str(&ways) {
+                    req.headers_mut().insert("x-homesuite-ways", v);
+                }
+                let here = HeaderValue::from(ctx.local.port());
+                req.headers_mut().insert("x-homesuite-port", here);
+                let to = req.uri().path_and_query().map(|p| p.as_str());
+                let to = to.unwrap_or("/").trim_start_matches("/_gomuks").to_string();
+                return proxy(req, &ctx, port, "https", Some(&to)).await;
             } else if path == "/hs-lupakan" {
                 // "Hapus Chat dari perangkat ini" (web/gomuks/src/ui/EasySettings.tsx): the sign-in goes too, which
                 // the page itself cannot remove

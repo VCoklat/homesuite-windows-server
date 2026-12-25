@@ -8,6 +8,9 @@ Chat web app   gomuks                AGPL-3.0           https://github.com/gomuk
                chats, connection, WhatsApp-style look): build/gomuks/patch_gomuks.py, web/gomuks
 Homeserver     Tuwunel               Apache-2.0         https://github.com/matrix-construct/tuwunel
 WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautrix/whatsapp
+               calls (build/whatsapp): meowcaller (MIT, https://github.com/purpshell/meowcaller, in the version of
+               https://github.com/BERNARDO31P/mautrix-whatsapp-call), Pion WebRTC (MIT), gopus (BSD-3-Clause, Opus
+               in Go, https://github.com/thesyncim/gopus), coder/websocket (ISC)
 Instagram      mautrix-instagram     AGPL-3.0           https://github.com/mautrix/meta
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); HomeSuite removes the visitor

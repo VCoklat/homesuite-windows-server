@@ -205,6 +205,7 @@ async fn serve(dir: &Path, port: u16, hs: u16) -> Result<(), String> {
             let p = p.clone();
             Box::pin(async move { pages::answer(p, req, ctx).await })
         }),
+        None,
     )
     .await
     .map_err(|e| format!("port {port}: {e}"))?;

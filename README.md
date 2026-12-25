@@ -57,7 +57,8 @@ HomeSuite ada di [`build/gomuks/patch_gomuks.py`](build/gomuks/patch_gomuks.py) 
 - **+** cukup diisi nomor WhatsApp atau alamat email, dan menyambungkan akun; Pengaturan sederhana di foto profil.
 - Notifikasi di HP walau browser ditutup, lewat web push gomuks (terenkripsi), satu per chat.
 - Langsung terbuka dari simpanan di perangkat, juga tanpa sambungan; pesan yang ditulis saat terputus antre lalu terkirim
-  sekali ([`web/gomuks/src/api`](web/gomuks/src/api): `hsclient.ts` sambungan, `warm.ts` simpanan, `outbox.ts` antrean).
+  sekali ([`web/gomuks/src/api`](web/gomuks/src/api): `hsclient.ts` sambungan, `warm.ts` simpanan, `prepare.ts` menyiapkan
+  chat teratas sekali per sambungan, `outbox.ts` antrean).
 - Klik kanan (tekan lama di HP): **Sematkan** (tag `m.favourite`, selalu di atas), **Bintangi**
   (`u.starred`), **Arsipkan** (`u.archived`, sama dengan Cinny HomeSuite dulu, jadi arsip lama tetap
   terbaca), Bisukan, Tandai belum dibaca.
@@ -68,9 +69,11 @@ Email ([`launcher/src/email`](launcher/src/email)) adalah bridge sendiri di dala
 per pengirim, dua arah (balasan, lampiran, status dibaca). Dibuat sendiri karena matrimail kehilangan email yang datang
 saat ia terputus dan membuat satu chat per utas. Akun disambungkan lewat **+** > Email (`@emailbot`).
 
-Panggilan: panggilan WhatsApp tidak bisa diteruskan oleh bridge mana pun (WhatsApp tidak membuka
-panggilan untuk perangkat tertaut pihak ketiga). Panggilan antar akun Matrix (Element Call + LiveKit)
-belum disertakan.
+Telepon WhatsApp ([`build/whatsapp`](build/whatsapp)): suara, satu orang, masuk dan keluar, lewat perangkat tertaut
+milik bridge. Halaman Chat berbicara WebRTC (peredam gema browser, Opus 60 ms, ±0,3 MB per menit) dengan paket
+`hscalls` di dalam mautrix-whatsapp; teleponnya sendiri dibuat pustaka [meowcaller](https://github.com/purpshell/meowcaller).
+Suara lewat UDP 9419, atau lewat port Chat kalau UDP tertutup. Tidak resmi, jadi bisa berhenti bekerja bila WhatsApp
+mengubah protokolnya; pesan tidak ikut terganggu. Panggilan antar akun Matrix (Element Call + LiveKit) belum disertakan.
 
 ## Build
 

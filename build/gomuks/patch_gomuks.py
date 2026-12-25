@@ -79,6 +79,8 @@ FIXES = {
          "\t\tif (left) {\n\t\t\twarm.keep(left)\n\t\t}\n"),
         ("\t\t\tfor (const room of this.rooms.values()) {\n\t\t\t\troom.doGarbageCollection()\n\t\t\t}\n",
          "\t\t\tfor (const room of this.rooms.values()) {\n\t\t\t\troom.goStale()\n\t\t\t}\n"),
+        ("\t\t\tconst [de, ds] = room.doGarbageCollection()\n",
+         "\t\t\twarm.keep(room)\n\t\t\tconst [de, ds] = room.doGarbageCollection()\n"),
     ],
     # ---- opens at once and connects quickly (web/gomuks/src/api: hsclient.ts, warm.ts, outbox.ts)
     "web/src/api/client.ts": [
@@ -88,8 +90,10 @@ FIXES = {
          "import { isMobileDevice } from \"@/util/ismobile.ts\"\nimport { CancellablePromise } from \"@/util/promise.ts\"\n"),
         ("import { getTabsAPI } from \"./tabs.ts\"\n", "import { getTabsAPI } from \"./tabs.ts\"\nimport * as warm from \"./warm.ts\"\n"),
         ("import HSClient from \"./hsclient.ts\"\nimport Outbox from \"./outbox.ts\"\n",
-         "import HSClient from \"./hsclient.ts\"\nimport Outbox from \"./outbox.ts\"\nimport { answerWorker, tidyNotifications } from \"./push.ts\"\n"),
-        ("\treadonly store = new StateStore()\n", "\treadonly store = new StateStore()\n\treadonly outbox = new Outbox(this)\n"),
+         "import Calls from \"./calls.ts\"\nimport HSClient from \"./hsclient.ts\"\nimport Outbox from \"./outbox.ts\"\n"
+         "import { keepChanged, prepareChats } from \"./prepare.ts\"\n"
+         "import { answerWorker, tidyNotifications } from \"./push.ts\"\n"),
+        ("\treadonly store = new StateStore()\n", "\treadonly store = new StateStore()\n\treadonly outbox = new Outbox(this)\n\treadonly calls = new Calls(this)\n"),
         ("\t\tthis.rpc.connect.listen(() => {\n\t\t\tthis.initComplete.emit(false)\n\t\t\tthis.store.clearTyping()\n\t\t})\n",
          "\t\tthis.rpc.connect.listen(conn => {\n\t\t\tthis.initComplete.emit(false)\n\t\t\tthis.store.clearTyping()\n"
          "\t\t\tif (conn.connected && this.rpc instanceof HSClient) {\n\t\t\t\tthis.store.connection = this.rpc.connections\n"
@@ -110,6 +114,7 @@ FIXES = {
          "\t#putAway = () => {\n\t\tif (document.visibilityState !== \"hidden\") {\n\t\t\tthis.#tidySoon()\n\t\t\treturn\n\t\t}\n"
          "\t\tconst active = this.store.rooms.get(this.store.activeRoomID ?? \"\")\n"
          "\t\tif (active) {\n\t\t\twarm.keep(active)\n\t\t}\n"
+         "\t\tkeepChanged(this)\n"
          "\t\tthis.store.stateCache?.tryFlush()\n\t}\n\n"
          "\t#tidySoon() {\n\t\tsetTimeout(() => tidyNotifications(this, this.store.activeRoomID as RoomID), 1500)\n\t}\n\n"
          "\t#keepTimer?: ReturnType<typeof setTimeout>\n\n"
@@ -123,10 +128,12 @@ FIXES = {
          "\t/** the messages this device kept at once, the newest as soon as the server answers */\n"
          "\topenChat(room: RoomStateStore) {\n"
          "\t\tconst kept = warm.get(room.roomID)\n"
-         "\t\tif (kept) {\n\t\t\troom.restore(kept)\n\t\t}\n\t\tthis.#tidySoon()\n"
-         "\t\tthis.refreshTimeline(room)\n\t}\n\n"
-         "\tasync refreshTimeline(room: RoomStateStore): Promise<void> {\n"
-         "\t\tif (!room.stale || room.paginating) {\n\t\t\treturn\n\t\t}\n"
+         "\t\tif (kept) {\n\t\t\troom.restore(kept)\n"
+         "\t\t} else if (!room.known) {\n\t\t\twarm.find(room.roomID).then(kept => kept && room.restore(kept))\n\t\t}\n"
+         "\t\tthis.#tidySoon()\n"
+         "\t\tthis.refreshTimeline(room, !room.known)\n\t}\n\n"
+         "\tasync refreshTimeline(room: RoomStateStore, anyway = false): Promise<void> {\n"
+         "\t\tif (!(room.stale || anyway) || room.paginating) {\n\t\t\treturn\n\t\t}\n"
          "\t\troom.paginating = true\n"
          "\t\ttry {\n"
          "\t\t\tconst resp = await this.rpc.paginate(room.roomID, 0, 50)\n"
@@ -150,11 +157,16 @@ FIXES = {
          "\t\t\tthis.state.emit(ev.data)\n"),
         ("\t\t\tthis.initComplete.emit(true)\n\t\t\tthis.store.stateCache?.tryFlush()\n",
          "\t\t\tthis.initComplete.emit(true)\n\t\t\tthis.store.stateCache?.tryFlush()\n\t\t\tthis.outbox.showAll()\n\t\t\tthis.#tidySoon()\n"
+         "\t\t\tthis.calls.resume()\n"
+         "\t\t\tthis.calls.look(this.store.roomList.current.slice(-20).map(entry =>\n"
+         "\t\t\t\t({ roomID: entry.room_id, content: entry.preview_event?.content })))\n"
          "\t\t\tconst active = this.store.rooms.get(this.store.activeRoomID ?? \"\")\n"
-         "\t\t\tif (active?.stale) {\n\t\t\t\tthis.loadRoomStateIfNecessary(active)\n\t\t\t\tthis.refreshTimeline(active)\n\t\t\t}\n"),
+         "\t\t\tif (active?.stale) {\n\t\t\t\tthis.loadRoomStateIfNecessary(active)\n\t\t\t\tthis.refreshTimeline(active)\n\t\t\t}\n"
+         "\t\t\tif (this.rpc instanceof HSClient) {\n\t\t\t\tprepareChats(this)\n\t\t\t}\n"),
         ("\t\t\tthis.store.applySync(ev.data)\n",
          "\t\t\tthis.store.applySync(ev.data)\n"
-         "\t\t\tfor (const room of Object.values(ev.data.rooms ?? {})) {\n\t\t\t\tthis.outbox.arrived(room.events ?? [])\n\t\t\t}\n"
+         "\t\t\tfor (const [roomID, room] of Object.entries(ev.data.rooms ?? {})) {\n\t\t\t\tthis.outbox.arrived(room.events ?? [])\n"
+         "\t\t\t\tthis.calls.look((room.events ?? []).map(({ content }) => ({ roomID: roomID as RoomID, content })))\n\t\t\t}\n"
          "\t\t\tif (ev.data.rooms?.[this.store.activeRoomID ?? \"\"]) {\n\t\t\t\tthis.#keepSoon()\n\t\t\t}\n"),
         ("\t\t\troom.hasMoreHistory = resp.has_more\n\t\t\troom.applyPagination(resp.events, resp.related_events, resp.receipts)\n\t\t} finally {\n\t\t\troom.paginating = false\n\t\t}\n\t}\n\n\tclearState() {\n",
          "\t\t\troom.hasMoreHistory = resp.has_more\n\t\t\troom.applyPagination(resp.events, resp.related_events, resp.receipts)\n\t\t\tthis.#keepSoon()\n\t\t} finally {\n\t\t\troom.paginating = false\n\t\t}\n\t}\n\n\tclearState() {\n"),
@@ -279,7 +291,7 @@ FIXES = {
         ("import RPCClient from \"./api/rpc.ts\"\n", "import HSClient from \"./api/hsclient.ts\"\nimport RPCClient from \"./api/rpc.ts\"\n"),
         ("import WSClient from \"./api/wsclient.ts\"\n", ""),
         ("import ClientContext from \"./ui/ClientContext.ts\"\n",
-         "import ClientContext from \"./ui/ClientContext.ts\"\nimport ConnectionBar from \"./ui/ConnectionBar.tsx\"\n"),
+         "import CallView from \"./ui/CallView.tsx\"\nimport ClientContext from \"./ui/ClientContext.ts\"\nimport ConnectionBar from \"./ui/ConnectionBar.tsx\"\n"),
         # with the chats at hand the connection may come and go: a small line says so, nothing is blocked
         ("\tconst afterConnectError = Boolean(connState?.error && connState.reconnecting && clientState?.is_verified)\n"
          "\tuseEffect(() => {\n\t\tif (afterConnectError) {\n"
@@ -294,7 +306,7 @@ FIXES = {
          "\t\t\t}\n\t\t}\n\t}, [afterConnectError])\n",
          "\tconst afterConnectError = Boolean(clientState?.is_verified)\n"),
         ("\t\t\t\t<MainScreen/>\n\t\t\t</LightboxWrapper>\n\t\t\t{errorOverlay}\n",
-         "\t\t\t\t<MainScreen/>\n\t\t\t</LightboxWrapper>\n\t\t\t<ConnectionBar client={client}/>\n"),
+         "\t\t\t\t<MainScreen/>\n\t\t\t</LightboxWrapper>\n\t\t\t<ConnectionBar client={client}/>\n\t\t\t<CallView client={client}/>\n"),
     ],
     "web/src/util/sound.ts": [
         ("const sounds = new Map<string, HTMLAudioElement>([\n\t[\"sounds/bright.flac\", new Audio(\"sounds/bright.flac\")],\n])",
@@ -451,6 +463,10 @@ FIXES = {
          "\t\t<div className={`room-view ${room.isDirect ? \"hs-direct\" : \"\"}`} onDragEnter={onDragEnter}>\n"),
     ],
     "web/src/ui/roomview/RoomViewHeader.tsx": [
+        ("import MainScreenContext from \"../MainScreenContext.ts\"\n",
+         "import CallButton from \"../CallButton.tsx\"\nimport MainScreenContext from \"../MainScreenContext.ts\"\n"),
+        ("\t\t<div className=\"right-buttons big-screen\">{makeButtons()}</div>\n",
+         "\t\t<CallButton room={room}/>\n\t\t<div className=\"right-buttons big-screen\">{makeButtons()}</div>\n"),
         ("\t\t\t<button\n\t\t\t\tdata-target-panel=\"widgets\"\n",
          "\t\t\t<button\n\t\t\t\tclassName=\"hs-expert\"\n\t\t\t\tdata-target-panel=\"widgets\"\n"),
         ("\t\t\t<button title=\"Open devtools\" ", "\t\t\t<button className=\"hs-expert\" title=\"Open devtools\" "),
@@ -528,7 +544,18 @@ FIXES = {
          "{renderTimelineList(\"timeline\", timeline, room.preferences, { direct: room.isDirect })}"),
         ("\t\t\t&& focused\n\t\t\t&& newestEvent\n", "\t\t\t&& focused\n\t\t\t&& !room.stale\n\t\t\t&& newestEvent\n"),
         ("\t\tif (!topElem || !room.hasMoreHistory) {\n", "\t\tif (!topElem || !room.hasMoreHistory || room.stale) {\n"),
-        ("\t}, [room, room.hasMoreHistory, loadHistory, oldestTimelineRow])\n", "\t}, [room, room.hasMoreHistory, room.stale, loadHistory, oldestTimelineRow])\n"),
+        # older messages come before their end is in sight, once somebody scrolls up
+        ("\tconst [isLoadingHistory, setLoadingHistory] = useState(false)\n",
+         "\tconst [isLoadingHistory, setLoadingHistory] = useState(false)\n\tconst [lookingBack, setLookingBack] = useState(false)\n"),
+        ("\t\troomCtx.scrolledToBottom = timelineView.scrollTop + timelineView.clientHeight + 1 >= timelineView.scrollHeight\n",
+         "\t\troomCtx.scrolledToBottom = timelineView.scrollTop + timelineView.clientHeight + 1 >= timelineView.scrollHeight\n"
+         "\t\tif (!roomCtx.scrolledToBottom && !lookingBack) {\n\t\t\tsetLookingBack(true)\n\t\t}\n"),
+        ("\t\t\tif (entries[0]?.isIntersecting && room.paginationRequestedForRow !== prevOldestTimelineRow.current) {\n",
+         "\t\t\tif (\n\t\t\t\tentries[0]?.isIntersecting && !room.paginating\n"
+         "\t\t\t\t&& room.paginationRequestedForRow !== prevOldestTimelineRow.current\n\t\t\t) {\n"),
+        ("\t\t\trootMargin: \"0px\",\n", "\t\t\trootMargin: lookingBack ? \"400% 0px 0px 0px\" : \"0px\",\n"),
+        ("\t}, [room, room.hasMoreHistory, loadHistory, oldestTimelineRow])\n",
+         "\t}, [room, room.hasMoreHistory, room.stale, loadHistory, oldestTimelineRow, lookingBack])\n"),
     ],
     "web/src/ui/timeline/content/TextMessageBody.tsx": [
         ("import React from \"react\"\nimport { MessageEventContent } from \"@/api/types\"\n",
