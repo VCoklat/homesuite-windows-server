@@ -1,6 +1,7 @@
 //! Backups: the data folder (chats, manga library, TubeHaus, RSS, files settings, certificates, ...)
 //! as a plain folder (`HomeSuite-backup-<date>_<time>`), daily at a set time and on request; and
-//! restore, which moves such a folder into place. Files that are written once and never changed
+//! restore, which moves such a folder into place, or takes over the data of another HomeSuite folder and
+//! leaves that as it is. Files that are written once and never changed
 //! (pictures, videos, archives, the chat database's tables) are hard-linked rather than copied, so
 //! only databases and settings cost time; the apps are stopped just while those are copied, so no
 //! database is caught half-written. `BACKUP_FORMAT=zip` makes one zip file instead, as before.
@@ -17,6 +18,7 @@ use crate::say;
 use crate::util::*;
 
 pub struct Backup {
+    pub root: PathBuf,
     pub data: PathBuf,
     pub dest: PathBuf,
     pub keep: usize,
@@ -48,6 +50,8 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "files" && two == "cache")
         // gomuks' copy of pictures it fetched from the chat server, and its logs
         || (top == "chat" && two == "gomuks" && matches!(three, "cache" | "logs"))
+        // journals whose contents are in the chat server's tables already: hundreds of thousands of little files
+        || (top == "chat" && two == "homeserver" && three.starts_with("archive"))
         || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
         || (top == "code" && matches!(two, "cli" | "cli-data"))
@@ -64,6 +68,7 @@ impl Backup {
             .unwrap_or_else(|| root.join("backups"));
         let keep = cfg.num("BACKUP_KEEP", 7).max(1) as usize;
         Backup {
+            root: root.to_path_buf(),
             data,
             dest,
             keep,
@@ -82,8 +87,8 @@ impl Backup {
         })
     }
 
-    /// starts a backup in the background; false when one is already running
-    pub fn start(self: &Arc<Self>, services: Vec<Arc<Service>>) -> bool {
+    /// starts a backup in the background; false when one is already running. `moving`: for another PC
+    pub fn start(self: &Arc<Self>, services: Vec<Arc<Service>>, moving: bool) -> bool {
         {
             let mut s = self.state.lock().unwrap();
             if s.running {
@@ -92,11 +97,11 @@ impl Backup {
             s.running = true;
         }
         let me = self.clone();
-        tokio::spawn(async move { me.run(services).await });
+        tokio::spawn(async move { me.run(services, moving).await });
         true
     }
 
-    async fn run(self: Arc<Self>, services: Vec<Arc<Service>>) {
+    async fn run(self: Arc<Self>, services: Vec<Arc<Service>>, moving: bool) {
         // a folder backup: what never changes goes first, while the apps run
         let prepared = if self.zip {
             Ok(None)
@@ -104,7 +109,7 @@ impl Backup {
             say!("backup", "starting: the apps keep running for now");
             let (data, dest) = (self.data.clone(), self.dest.clone());
             tokio::task::spawn_blocking(move || {
-                let snap = Snapshot::begin(&data, &dest)?;
+                let snap = Snapshot::begin(&data, &dest, moving)?;
                 snap.copy_lasting();
                 Ok::<_, String>(Some(snap))
             })
@@ -114,7 +119,7 @@ impl Backup {
         };
         let r = match prepared {
             Err(e) => Err(e),
-            Ok(snap) => self.copy_stopped(&services, snap).await,
+            Ok(snap) => self.copy_stopped(&services, snap, moving).await,
         };
         let mut st = self.state.lock().unwrap();
         st.running = false;
@@ -138,6 +143,7 @@ impl Backup {
         &self,
         services: &[Arc<Service>],
         snap: Option<Snapshot>,
+        moving: bool,
     ) -> Result<(PathBuf, u64), String> {
         // an app still opening its database (or upgrading it) is not killed in the middle of it
         for _ in 0..1800 {
@@ -162,10 +168,11 @@ impl Backup {
         let stopped = services.iter().all(|s| s.phase() == Phase::Stopped);
         tokio::time::sleep(Duration::from_millis(500)).await;
         let (data, dest, keep) = (self.data.clone(), self.dest.clone(), self.keep);
+        let env = self.root.join("homesuite.env");
         let r = if stopped {
             tokio::task::spawn_blocking(move || match snap {
-                Some(snap) => snap.finish(keep),
-                None => write_zip(&data, &dest, keep),
+                Some(snap) => snap.finish(keep, &env),
+                None => write_zip(&data, &dest, keep, &env, moving),
             })
             .await
             .map_err(|e| e.to_string())
@@ -181,11 +188,12 @@ impl Backup {
     }
 
     /// makes a backup now, with nothing running (`--backup` while HomeSuite is closed)
-    pub fn make(&self) -> Result<(PathBuf, u64), String> {
+    pub fn make(&self, moving: bool) -> Result<(PathBuf, u64), String> {
+        let env = self.root.join("homesuite.env");
         if self.zip {
-            write_zip(&self.data, &self.dest, self.keep)
+            write_zip(&self.data, &self.dest, self.keep, &env, moving)
         } else {
-            Snapshot::begin(&self.data, &self.dest)?.finish(self.keep)
+            Snapshot::begin(&self.data, &self.dest, moving)?.finish(self.keep, &env)
         }
     }
 
@@ -206,7 +214,7 @@ impl Backup {
                 if plan.due(today, last_day) {
                     last_day = Some(today);
                     self.state.lock().unwrap().last_day = Some(today.to_string());
-                    self.start(services.clone());
+                    self.start(services.clone(), false);
                 }
             }
         });
@@ -322,7 +330,7 @@ fn local_day() -> i64 {
 }
 
 /// "2026-12-05" (or "20261205") as days since 1970-01-01
-fn day_number(date: &str) -> i64 {
+pub fn day_number(date: &str) -> i64 {
     let d: String = date.chars().filter(|c| c.is_ascii_digit()).collect();
     if d.len() < 8 {
         return 0;
@@ -413,10 +421,12 @@ mod tests {
     }
 }
 
-/// HomeSuite-backup-<date>_<time><ext>, with -2, -3… when that minute has one already
-fn new_name(dest: &Path, ext: &str) -> String {
+/// HomeSuite-backup-<date>_<time><ext>, with -2, -3… when that minute has one already; one for another PC
+/// says so in its name, for it holds the mail accounts' passwords
+fn new_name(dest: &Path, ext: &str, moving: bool) -> String {
     let stamp = timestamp().replace([':', ' ', '-'], "");
-    let base = format!("HomeSuite-backup-{}_{}", &stamp[..8], &stamp[8..12]);
+    let what = if moving { "-pindah" } else { "" };
+    let base = format!("HomeSuite-backup-{}_{}{what}", &stamp[..8], &stamp[8..12]);
     let mut name = format!("{base}{ext}");
     let mut n = 1;
     while dest.join(&name).exists() {
@@ -547,7 +557,7 @@ fn list(base: &Path, skip: fn(&str) -> bool) -> (Vec<String>, Vec<String>) {
 }
 
 /// runs `work` for every item, a few at a time (many small files spend their time waiting)
-fn in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+fn in_parallel<'a, T: Sync>(items: &'a [T], work: impl Fn(&'a T) + Sync) {
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..4.min(items.len()) {
@@ -594,13 +604,14 @@ pub struct Snapshot {
     data: PathBuf,
     dest: PathBuf,
     part: PathBuf,
+    moving: bool,
     previous: Option<PathBuf>,
     linked: AtomicUsize,
     copied: AtomicUsize,
 }
 
 impl Snapshot {
-    pub fn begin(data: &Path, dest: &Path) -> Result<Snapshot, String> {
+    pub fn begin(data: &Path, dest: &Path, moving: bool) -> Result<Snapshot, String> {
         fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         // what an interrupted backup left
         for e in fs::read_dir(dest).into_iter().flatten().flatten() {
@@ -614,12 +625,13 @@ impl Snapshot {
             }
         }
         let previous = backups(dest).into_iter().rfind(|p| p.is_dir());
-        let part = dest.join(format!("{}.part", new_name(dest, "")));
+        let part = dest.join(format!("{}.part", new_name(dest, "", moving)));
         fs::create_dir_all(&part).map_err(|e| format!("{}: {e}", part.display()))?;
         Ok(Snapshot {
             data: data.to_path_buf(),
             dest: dest.to_path_buf(),
             part,
+            moving,
             previous,
             linked: AtomicUsize::new(0),
             copied: AtomicUsize::new(0),
@@ -660,8 +672,8 @@ impl Snapshot {
         });
     }
 
-    /// everything else, and what changed meanwhile; only with the apps stopped
-    pub fn finish(self, keep: usize) -> Result<(PathBuf, u64), String> {
+    /// everything else, and what changed meanwhile; only with the apps stopped. The settings (`env`) come along
+    pub fn finish(self, keep: usize, env: &Path) -> Result<(PathBuf, u64), String> {
         let (dirs, files) = list(&self.data, excluded);
         for d in &dirs {
             fs::create_dir_all(self.part.join(d)).map_err(|e| e.to_string())?;
@@ -701,6 +713,18 @@ impl Snapshot {
             self.linked.load(Ordering::Relaxed),
             self.copied.load(Ordering::Relaxed)
         );
+        if env.is_file() {
+            copy_file(env, &self.part.join(ENV)).map_err(|e| format!("{ENV}: {e}"))?;
+        }
+        if self.moving {
+            let mail = self.part.join(MAIL);
+            if let Some(b) = fs::read(&mail)
+                .ok()
+                .and_then(|b| crate::email::state::movable(&b))
+            {
+                fs::write(&mail, b).map_err(|e| format!("{MAIL}: {e}"))?;
+            }
+        }
         let size = list(&self.part, |_| false)
             .1
             .iter()
@@ -715,15 +739,30 @@ impl Snapshot {
     }
 }
 
+/// in a backup, beside the apps' folders
+const ENV: &str = "homesuite.env";
+const MAIL: &str = "chat/email/email.json";
+
 /// writes HomeSuite-backup-<date>_<time>.zip into `dest`, keeping the newest `keep`
-pub fn write_zip(data: &Path, dest: &Path, keep: usize) -> Result<(PathBuf, u64), String> {
+pub fn write_zip(
+    data: &Path,
+    dest: &Path,
+    keep: usize,
+    env: &Path,
+    moving: bool,
+) -> Result<(PathBuf, u64), String> {
     fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
-    let name = new_name(dest, ".zip");
+    let name = new_name(dest, ".zip", moving);
     let tmp = dest.join(format!("{name}.part"));
     let file = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let mut z = zip::ZipWriter::new(BufWriter::with_capacity(1 << 20, file));
     let mut skipped = 0;
-    walk(data, data, &mut z, &mut skipped).map_err(|e| e.to_string())?;
+    walk(data, data, &mut z, &mut skipped, moving).map_err(|e| e.to_string())?;
+    if let Ok(b) = fs::read(env) {
+        z.start_file(ENV, zip::write::SimpleFileOptions::default())
+            .and_then(|()| Ok(io::Write::write_all(&mut z, &b)?))
+            .map_err(|e| e.to_string())?;
+    }
     z.finish().map_err(|e| e.to_string())?;
     let out = dest.join(&name);
     fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
@@ -743,6 +782,7 @@ fn walk(
     dir: &Path,
     z: &mut zip::ZipWriter<BufWriter<File>>,
     skipped: &mut usize,
+    moving: bool,
 ) -> zip::result::ZipResult<()> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Ok(());
@@ -761,7 +801,7 @@ fn walk(
         }
         let Ok(t) = e.file_type() else { continue };
         if t.is_dir() {
-            walk(base, &p, z, skipped)?;
+            walk(base, &p, z, skipped, moving)?;
         } else if t.is_file() {
             let Ok(mut f) = File::open(&p) else {
                 *skipped += 1;
@@ -803,7 +843,18 @@ fn walk(
                 })
                 .compression_level(if packed { None } else { Some(1) })
                 .large_file(len >= 0xffff_0000);
+            let mail = (moving && rel == MAIL)
+                .then(|| {
+                    fs::read(&p)
+                        .ok()
+                        .and_then(|b| crate::email::state::movable(&b))
+                })
+                .flatten();
             z.start_file(rel, opts)?;
+            if let Some(b) = mail {
+                io::Write::write_all(z, &b)?;
+                continue;
+            }
             if io::copy(&mut f, z).is_err() {
                 *skipped += 1;
             }
@@ -918,57 +969,120 @@ fn swap(new: &Path, data: &Path) -> Result<PathBuf, String> {
         }
     }
     crate::util::open_log(&data.join("logs").join("homesuite.log"));
+    // a folder that had nothing yet
+    if had && !crate::moving::is_data(&keep) {
+        remove_tree(&keep);
+    }
     Ok(keep)
 }
 
-/// puts a backup back, a folder or a zip
-pub fn restore(from: &Path, data: &Path) -> Result<PathBuf, String> {
-    if from.is_dir() {
-        restore_folder(from, data)
+/// puts a backup back, a folder or a zip, or takes over the data of another HomeSuite folder. Gives where the
+/// data from before is kept
+pub fn restore(from: &Path, root: &Path, data: &Path) -> Result<PathBuf, String> {
+    let from = fs::canonicalize(from)
+        .map(strip_unc)
+        .map_err(|e| format!("{}: {e}", from.display()))?;
+    let (kept, env) = if from.is_file() {
+        (restore_zip(&from, data)?, data.join(ENV))
+    } else if let Some((old, env)) = crate::moving::installation(&from) {
+        (take_over(&old, data)?, env)
     } else {
-        restore_zip(from, data)
+        (restore_folder(&from, data)?, data.join(ENV))
+    };
+    crate::moving::settings(&env, root);
+    let _ = fs::remove_file(data.join(ENV));
+    Ok(kept)
+}
+
+fn not_the_same(from: &Path, data: &Path) -> Result<(), String> {
+    match fs::canonicalize(data).map(strip_unc) {
+        Ok(d) if d.starts_with(from) || from.starts_with(&d) => {
+            Err("that folder is the data folder itself, or inside it".into())
+        }
+        _ => Ok(()),
     }
+}
+
+/// the data of another HomeSuite folder, which stays as it is: what never changes is linked where both are on
+/// one drive (no copy, no time), the rest copied
+fn take_over(from: &Path, data: &Path) -> Result<PathBuf, String> {
+    not_the_same(from, data)?;
+    say!("backup", "taking over {}", from.display());
+    let pictures = |f: &str| {
+        let ext = f.rsplit_once('.').map_or("", |e| e.1).to_ascii_lowercase();
+        write_once(f) || lasting(f) && !matches!(ext.as_str(), "pdf" | "zip" | "7z" | "jar" | "apk")
+    };
+    copy_into(from, data, excluded, |f, to| {
+        pictures(f) && fs::hard_link(from.join(f), to).is_ok()
+    })
 }
 
 /// a folder backup is moved into place (it is then the data folder, no longer a backup); from
 /// another drive it is copied, and stays
 fn restore_folder(from: &Path, data: &Path) -> Result<PathBuf, String> {
-    let from = fs::canonicalize(from).map_err(|e| format!("{}: {e}", from.display()))?;
-    if ![
-        "chat", "caddy", "rss", "manga", "files", "search", "tubehaus",
-    ]
-    .iter()
-    .any(|d| from.join(d).is_dir())
-    {
+    if !crate::moving::is_data(from) {
         return Err(format!("{} is not a HomeSuite backup", from.display()));
     }
-    if let Ok(d) = fs::canonicalize(data) {
-        if d.starts_with(&from) || from.starts_with(&d) {
-            return Err("that folder is the data folder itself, or inside it".into());
-        }
-    }
+    not_the_same(from, data)?;
     // a rename tells whether it is on the same drive, and costs nothing
     let staging = beside(data, "restoring");
     if staging.exists() {
         remove_tree(&staging);
     }
-    if fs::rename(&from, &staging).is_ok() {
+    if fs::rename(from, &staging).is_ok() {
         return swap(&staging, data).inspect_err(|_| {
-            let _ = fs::rename(&staging, &from);
+            let _ = fs::rename(&staging, from);
         });
     }
-    let (dirs, files) = list(&from, |_| false);
+    copy_into(from, data, |_| false, |_, _| false)
+}
+
+/// copies `from` beside the data folder and then into its place; `link` may give a file without copying it
+fn copy_into(
+    from: &Path,
+    data: &Path,
+    skip: fn(&str) -> bool,
+    link: impl Fn(&str, &Path) -> bool + Sync,
+) -> Result<PathBuf, String> {
+    let staging = beside(data, "restoring");
+    if staging.exists() {
+        remove_tree(&staging);
+    }
+    let (dirs, files) = list(from, skip);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     for d in &dirs {
-        fs::create_dir_all(staging.join(d)).map_err(|e| e.to_string())?;
+        fs::create_dir_all(staging.join(portable_path(d))).map_err(|e| e.to_string())?;
     }
-    let failed = Mutex::new(None);
+    // what cannot be linked is copied; the links first, so that the time that is left can be told
+    let left = Mutex::new((vec![], 0));
     in_parallel(&files, |f| {
-        if let Err(e) = copy_file(&from.join(f), &staging.join(f)) {
-            *failed.lock().unwrap() = Some(format!("{f}: {e}"));
+        if !link(f, &staging.join(portable_path(f))) {
+            let size = fs::metadata(from.join(f)).map_or(0, |m| m.len());
+            let mut l = left.lock().unwrap();
+            l.0.push(f.as_str());
+            l.1 += size;
+        }
+    });
+    let (left, size) = left.into_inner().unwrap();
+    say!(
+        "backup",
+        "{} files linked (no copy needed), {} to copy ({} MB)",
+        files.len() - left.len(),
+        left.len(),
+        size >> 20
+    );
+    let (failed, progress) = (Mutex::new(None), crate::moving::Progress::new(size));
+    in_parallel(&left, |f| {
+        if failed.lock().unwrap().is_some() {
+            return;
+        }
+        match copy_file(&from.join(f), &staging.join(portable_path(f))) {
+            Ok(n) => progress.add(n),
+            Err(e) => *failed.lock().unwrap() = Some(format!("{f}: {e}")),
         }
     });
     if let Some(e) = failed.into_inner().unwrap() {
+        remove_tree(&staging);
         return Err(format!(
             "restore stopped, the current data is untouched: {e}"
         ));
@@ -982,7 +1096,12 @@ fn restore_zip(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
         zip::ZipArchive::new(BufReader::with_capacity(1 << 16, f))
             .map_err(|e| format!("not a HomeSuite backup: {e}"))
     };
-    let count = open()?.len();
+    let first = open()?;
+    let (count, size) = (first.len(), first.decompressed_size().unwrap_or(0) as u64);
+    if !(0..count).any(|i| first.name_for_index(i).is_some_and(|n| n.contains('/'))) {
+        return Err(format!("{} is not a HomeSuite backup", zip_path.display()));
+    }
+    drop(first);
     let staging = beside(data, "restoring");
     if staging.exists() {
         remove_tree(&staging);
@@ -991,6 +1110,7 @@ fn restore_zip(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
     // several readers, each with its own place in the file
     let next = AtomicUsize::new(0);
     let failed = Mutex::new(None);
+    let progress = crate::moving::Progress::new(size);
     let unpack = || -> Result<(), String> {
         let mut z = open()?;
         loop {
@@ -1013,8 +1133,9 @@ fn restore_zip(zip_path: &Path, data: &Path) -> Result<PathBuf, String> {
             }
             let o = File::create(&out).map_err(|e| e.to_string())?;
             let mut o = BufWriter::with_capacity(1 << 18, o);
-            io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
+            let n = io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
             io::Write::flush(&mut o).map_err(|e| e.to_string())?;
+            progress.add(n);
         }
     };
     std::thread::scope(|s| {
@@ -1055,13 +1176,15 @@ mod snapshots {
         write(&data.join("chat/gomuks/cache/x.jpg"), "cache");
         write(&data.join("files/doc.pdf"), "draft");
 
-        let first = Snapshot::begin(&data, &dest).unwrap();
+        let env = root.join("homesuite.env");
+        write(&env, "MANGA_PORT=4568\n");
+        let first = Snapshot::begin(&data, &dest, false).unwrap();
         first.copy_lasting();
         // made and removed between the two passes
         fs::remove_file(data.join("manga/downloads/a.jpg")).unwrap();
         write(&data.join("manga/downloads/b.jpg"), "another");
-        let (first, size) = first.finish(3).unwrap();
-        assert_eq!(size, "table".len() as u64 + 3 + 7 + 5);
+        let (first, size) = first.finish(3, &env).unwrap();
+        assert_eq!(size, "table".len() as u64 + 3 + 7 + 5 + 16);
         assert!(first.join("manga/downloads/b.jpg").exists());
         assert!(!first.join("manga/downloads/a.jpg").exists());
         assert!(!first.join("logs").exists() && !first.join("chat/gomuks/cache").exists());
@@ -1069,7 +1192,11 @@ mod snapshots {
         // a database or a document written again must not change the earlier backup
         write(&data.join("chat/whatsapp/whatsapp.db"), "two!");
         write(&data.join("files/doc.pdf"), "final");
-        let (second, _) = Snapshot::begin(&data, &dest).unwrap().finish(3).unwrap();
+        let (second, _) = Snapshot::begin(&data, &dest, true)
+            .unwrap()
+            .finish(3, &env)
+            .unwrap();
+        assert!(second.to_string_lossy().ends_with("-pindah"));
         assert_ne!(first, second);
         assert_eq!(
             fs::read_to_string(first.join("chat/whatsapp/whatsapp.db")).unwrap(),
@@ -1082,8 +1209,12 @@ mod snapshots {
         );
 
         write(&data.join("chat/whatsapp/whatsapp.db"), "three");
-        let kept = restore(&second, &data).unwrap();
+        // on a PC whose settings nobody touched
+        fs::remove_file(&env).unwrap();
+        let kept = restore(&second, &root, &data).unwrap();
         assert!(!second.exists());
+        assert_eq!(fs::read_to_string(&env).unwrap(), "MANGA_PORT=4568\n");
+        assert!(!data.join("homesuite.env").exists());
         assert_eq!(
             fs::read_to_string(data.join("chat/whatsapp/whatsapp.db")).unwrap(),
             "two!"
@@ -1096,18 +1227,106 @@ mod snapshots {
             fs::read_to_string(data.join("logs/homesuite.log"))
                 .unwrap()
                 .lines()
-                .next(),
-            Some("log")
+                .next()
+                .map(|l| l.starts_with("log")),
+            Some(true)
         );
 
         // and the zip way
-        let (z, _) = write_zip(&data, &dest, 3).unwrap();
+        let (z, _) = write_zip(&data, &dest, 3, &env, false).unwrap();
         write(&data.join("chat/whatsapp/whatsapp.db"), "four");
-        restore(&z, &data).unwrap();
+        fs::remove_file(&env).unwrap();
+        restore(&z, &root, &data).unwrap();
+        assert_eq!(fs::read_to_string(&env).unwrap(), "MANGA_PORT=4568\n");
+        assert!(!data.join("homesuite.env").exists());
         assert_eq!(
             fs::read_to_string(data.join("chat/whatsapp/whatsapp.db")).unwrap(),
             "two!"
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn another_folders_data() {
+        let t = std::env::temp_dir().join(format!("hs-over-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let (old, root) = (t.join("lama"), t.join("baru"));
+        write(&old.join("homesuite.env.example"), "");
+        write(&old.join("HomeSuite-Server.exe"), "");
+        write(&old.join("homesuite.env"), "SEARCH_LANGUAGE=en\n");
+        for (f, what) in [
+            ("chat/homeserver/000007.sst", "table"),
+            ("chat/homeserver/000008.log", "log"),
+            ("chat/whatsapp/whatsapp.db", "wa"),
+            ("manga/downloads/Judul/Bab 1/001.jpg", "page"),
+            ("manga/extensions/x.jar", "jar"),
+            ("manga/tmp/x", "left out"),
+            ("chat/homeserver/archive/000001.log", "left out"),
+            ("logs/homesuite.log", "left out"),
+        ] {
+            write(&old.join("data").join(f), what);
+        }
+        let data = root.join("data");
+        write(&data.join("chat/server_name.txt"), "new and empty");
+        write(&root.join("homesuite.env"), "# nothing on\n");
+        let kept = restore(&old, &root, &data).unwrap();
+        let has = |f: &str| fs::read_to_string(data.join(f)).ok();
+        assert_eq!(has("chat/whatsapp/whatsapp.db").as_deref(), Some("wa"));
+        assert_eq!(has("chat/homeserver/000008.log").as_deref(), Some("log"));
+        assert_eq!(
+            has("manga/downloads/Judul/Bab 1/001.jpg").as_deref(),
+            Some("page")
+        );
+        assert!(!data.join("manga/tmp").exists() && has("chat/server_name.txt").is_none());
+        assert!(!data.join("chat/homeserver/archive").exists());
+        assert!(kept.join("chat/server_name.txt").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("homesuite.env")).unwrap(),
+            "SEARCH_LANGUAGE=en\n"
+        );
+        // the old one is still whole, also after the new one wrote into its own
+        write(&data.join("chat/whatsapp/whatsapp.db"), "newer");
+        write(&data.join("manga/extensions/x.jar"), "newer");
+        write(&data.join("chat/homeserver/000008.log"), "newer");
+        let there = |f: &str| fs::read_to_string(old.join("data").join(f)).unwrap();
+        assert_eq!(
+            (
+                there("chat/whatsapp/whatsapp.db"),
+                there("manga/extensions/x.jar")
+            ),
+            ("wa".into(), "jar".into())
+        );
+        assert_eq!(
+            (
+                there("chat/homeserver/000008.log"),
+                there("logs/homesuite.log")
+            ),
+            ("log".into(), "left out".into())
+        );
+        assert_eq!(
+            fs::read_to_string(old.join("homesuite.env")).unwrap(),
+            "SEARCH_LANGUAGE=en\n"
+        );
+        // what never changes takes no room twice
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let links = |f: &str| fs::metadata(data.join(f)).unwrap().nlink();
+            assert_eq!(
+                (
+                    links("chat/homeserver/000007.sst"),
+                    links("chat/homeserver/000008.log")
+                ),
+                (2, 1)
+            );
+        }
+        // its data folder does as well, and the folder itself not
+        restore(&old.join("data"), &root, &data).unwrap();
+        assert!(old.join("data/chat/whatsapp/whatsapp.db").exists());
+        assert!(restore(&data, &root, &data).is_err());
+        assert!(restore(&t.join("nothing"), &root, &data).is_err());
+        write(&t.join("photos/a.jpg"), "");
+        assert!(restore(&t.join("photos"), &root, &data).is_err());
+        let _ = fs::remove_dir_all(&t);
     }
 }

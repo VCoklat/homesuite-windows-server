@@ -407,3 +407,12 @@ pub fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::copy(from, to).map(|_| ())
     }
 }
+
+/// \\?\C:\... (what canonicalize gives on Windows) as plain C:\...
+pub fn strip_unc(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p,
+    }
+}

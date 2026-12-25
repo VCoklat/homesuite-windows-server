@@ -8,6 +8,7 @@ mod calls;
 mod email;
 mod line;
 mod media;
+mod moving;
 mod pack;
 mod pictures;
 mod precompress;
@@ -50,7 +51,7 @@ fn parse_args() -> Result<Args, String> {
                 a.exit_after_healthy = true;
                 a.no_browser = true;
             }
-            "--update" | "--backup" | "--doctor" | "--hash-password" => {
+            "--update" | "--backup" | "--backup-pindah" | "--doctor" | "--hash-password" => {
                 a.command = Some((s.clone(), None))
             }
             "--restore" | "--import-tubehaus" => {
@@ -63,7 +64,9 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "HomeSuite-Server.exe [--no-browser] [--root <folder>]\n\
                      \x20 --backup                 back up the data folder now (to BACKUP_DIR)\n\
-                     \x20 --restore <folder|zip>   put a backup back (HomeSuite must be closed); \"pick\" lists them\n\
+                     \x20 --backup-pindah          the same for another PC or system: with the mail accounts' passwords\n\
+                     \x20 --restore <folder|zip>   put a backup back, or take over another HomeSuite folder's data\n\
+                     \x20                          (HomeSuite must be closed); \"pick\" looks for them\n\
                      \x20 --update                 fetch the parts that changed in the newest release\n\
                      \x20 --import-tubehaus <dir>  take over the data of a TubeHaus Server folder\n\
                      \x20 --doctor                 the TubeHaus server's self-check\n\
@@ -120,6 +123,16 @@ fn main() -> ExitCode {
             }
         },
         None => {
+            // a new folder: the data of the one it replaces, if wanted
+            if !args.no_browser {
+                if let Some(old) = moving::offer(&root, &data) {
+                    match command("--restore", old.to_str(), &root, &data, &cfg) {
+                        // its settings came along: read anew by a start of its own
+                        Ok(()) => return again(),
+                        Err(e) => say!("launcher", "{e}"),
+                    }
+                }
+            }
             let threads = std::thread::available_parallelism()
                 .map(|n| n.get().clamp(2, 4))
                 .unwrap_or(2);
@@ -134,42 +147,12 @@ fn main() -> ExitCode {
     ExitCode::from(code as u8)
 }
 
-/// asks which backup to put back (Enter: the newest)
-fn pick_backup(dest: &Path) -> Result<PathBuf, String> {
-    let mut all = backup::backups(dest);
-    all.reverse();
-    if all.is_empty() {
-        return Err(format!("no backups in {}", dest.display()));
-    }
-    println!("Backups in {} (newest first):", dest.display());
-    for (i, p) in all.iter().enumerate() {
-        println!(
-            "  {}. {}",
-            i + 1,
-            p.file_name().unwrap_or_default().to_string_lossy()
-        );
-    }
-    eprint!("Number (Enter = 1, 0 = cancel): ");
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
-    let n: usize = match line.trim() {
-        "" => 1,
-        t => t.parse().map_err(|_| "not a number".to_string())?,
-    };
-    n.checked_sub(1)
-        .and_then(|i| all.get(i).cloned())
-        .ok_or_else(|| "nothing restored".into())
-}
-
-/// \\?\C:\... (what canonicalize gives on Windows) as plain C:\...
-fn strip_unc(p: PathBuf) -> PathBuf {
-    let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
-        _ => p,
-    }
+/// this program once more, in the same window
+fn again() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done =
+        std::env::current_exe().and_then(|p| std::process::Command::new(p).args(args).status());
+    ExitCode::from(done.ok().and_then(|s| s.code()).unwrap_or(1) as u8)
 }
 
 fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> Result<(), String> {
@@ -195,24 +178,34 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
                 return Err("HomeSuite is running: close its window first, then restore".into());
             }
             let from = match arg.unwrap() {
-                "pick" => pick_backup(&backup::Backup::new(data.to_path_buf(), cfg, root).dest)?,
+                "pick" => moving::pick(
+                    root,
+                    &backup::Backup::new(data.to_path_buf(), cfg, root).dest,
+                )?,
                 path => PathBuf::from(path),
             };
-            let kept = backup::restore(&from, data)?;
-            say!(
-                "backup",
-                "restored. The data from before is kept in {}",
-                kept.display()
-            );
+            let kept = backup::restore(&from, root, data)?;
+            say!("backup", "restored: start HomeSuite again");
+            if kept.exists() {
+                say!(
+                    "backup",
+                    "the data from before is kept in {}",
+                    kept.display()
+                );
+            }
             Ok(())
         }
-        "--backup" => {
+        "--backup" | "--backup-pindah" => {
+            let moving = c == "--backup-pindah";
             if port_busy(portal) {
                 // running: it stops and restarts its apps around the copy itself
                 let url = format!("http://127.0.0.1:{portal}");
-                ureq::post(&format!("{url}/backup"))
-                    .call()
-                    .map_err(|e| e.to_string())?;
+                ureq::post(&format!(
+                    "{url}/backup{}",
+                    if moving { "?pindah" } else { "" }
+                ))
+                .call()
+                .map_err(|e| e.to_string())?;
                 say!("backup", "started; waiting until it is done");
                 loop {
                     std::thread::sleep(Duration::from_secs(2));
@@ -237,7 +230,7 @@ fn command(c: &str, arg: Option<&str>, root: &Path, data: &Path, cfg: &Cfg) -> R
                 }
             }
             let b = backup::Backup::new(data.to_path_buf(), cfg, root);
-            let (p, size) = b.make()?;
+            let (p, size) = b.make(moving)?;
             say!("backup", "done: {} ({} MB)", p.display(), size >> 20);
             Ok(())
         }
@@ -334,8 +327,9 @@ fn site_port(cfg: &Cfg) -> u16 {
 async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     say!(
         "launcher",
-        "HomeSuite Server for Windows {}, folder {}",
+        "HomeSuite Server {} for {}, folder {}",
         env!("CARGO_PKG_VERSION"),
+        if cfg!(windows) { "Windows" } else { "Linux" },
         root.display()
     );
     let lan = cfg.on("HOMESUITE_LAN");
@@ -687,6 +681,12 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             );
             code = 1;
         }
+    }
+    if let Some(s) = services.iter().find(|s| s.spec.name == "manga").cloned() {
+        let sign_in = cfg.get("MANGA_AUTH").map(String::from);
+        std::thread::spawn(move || {
+            moving::find_covers(s.spec.port, sign_in.as_deref(), &s.spec.cwd)
+        });
     }
     // ---- backups, once everything is up (a missed one is made up at once)
     if cfg.on("BACKUP_ENABLE") && !args.exit_after_healthy {

@@ -11,7 +11,7 @@ mod matrix;
 mod net;
 mod pages;
 mod smtp;
-mod state;
+pub mod state;
 mod text;
 
 use std::collections::{HashMap, VecDeque};
@@ -71,6 +71,9 @@ pub struct At {
     /// its Message-ID: finds it again after it was moved
     pub id: String,
 }
+
+/// the password can only be read where it was written down
+const ELSEWHERE: &str = "the password is locked to another PC";
 
 enum Fail {
     Login(String),
@@ -185,10 +188,14 @@ async fn serve(dir: &Path, port: u16, hs: u16) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join("email.json");
     let key = crate::util::secret_file(&dir.join("link-key.txt"), 32).into_bytes();
+    let mut st = State::load(&file);
+    if st.lock_again() {
+        st.save(&file);
+    }
     let post = Arc::new(Post {
         mx: Matrix::new(hs, server.trim().to_string(), own, puppet),
         hs_token,
-        st: Mutex::new(State::load(&file)),
+        st: Mutex::new(st),
         file,
         key,
         jobs: Default::default(),
@@ -328,8 +335,7 @@ impl Post {
         jobs: &mut mpsc::UnboundedReceiver<Job>,
         waiting: &mut VecDeque<Job>,
     ) -> Result<(), Fail> {
-        let pass = state::unlock(&a.secret)
-            .ok_or_else(|| Fail::Login("the password was kept on another PC".into()))?;
+        let pass = state::unlock(&a.secret).ok_or_else(|| Fail::Login(ELSEWHERE.into()))?;
         let mut imap = Imap::connect(&a.imap.0, a.imap.1, &a.email, &pass)
             .await
             .map_err(|e| match e {
@@ -973,10 +979,14 @@ impl Post {
         });
         if first {
             self.save();
-            let text = format!(
-                "⚠️ {} tidak bisa dibuka: server email menolak sandi aplikasinya.\nServer berkata: {why}\nKirim  login  di sini untuk menyambungkannya lagi.",
-                a.email
-            );
+            let text = if why == ELSEWHERE {
+                format!("⚠️ Sandi aplikasi {} terkunci di PC yang lama. Kirim  login  di sini dan isi sandinya sekali lagi; chat dan emailnya tetap ada.", a.email)
+            } else {
+                format!(
+                    "⚠️ {} tidak bisa dibuka: server email menolak sandi aplikasinya.\nServer berkata: {why}\nKirim  login  di sini untuk menyambungkannya lagi.",
+                    a.email
+                )
+            };
             self.say(&a.owner, &text, None).await;
         }
     }

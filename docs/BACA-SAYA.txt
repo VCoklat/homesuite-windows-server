@@ -32,9 +32,27 @@ DESKTOP HOMESUITE
 Buka http://<alamat-server>:9400/desktop/ : semua aplikasi dalam jendela (taskbar, menu Mulai),
 seperti di Windows. Setiap aplikasi tetap bisa dibuka sendiri di port-nya.
 
-PINDAH ANTARA WINDOWS DAN LINUX
-Backup (zip) dari Windows bisa dipulihkan di Linux dan sebaliknya. Nama file yang tidak diizinkan
-Windows disesuaikan otomatis saat dipulihkan.
+PAKAI DATA DARI FOLDER HOMESUITE LAMA (VERSI BERAPA PUN)
+Cara tercepat memperbarui folder yang ada: tutup HomeSuite, klik dua kali Update.cmd. Data tetap di tempatnya.
+Kalau versi baru diekstrak ke folder baru:
+  1. Tutup HomeSuite yang lama.
+  2. Jalankan HomeSuite-Server.exe di folder baru. Ia mencari folder HomeSuite lama di PC ini dan bertanya
+     apakah datanya mau dipakai: ketik y lalu Enter. (Atau kapan saja: Restore.cmd, atau seret folder
+     lamanya ke Restore.cmd.)
+Folder lama tidak diubah dan tetap bisa dipakai. Di drive yang sama gambar, tabel chat, dan bab manga tidak
+disalin ulang, jadi selesai dalam hitungan detik sampai beberapa menit; dari drive lain semuanya disalin dan
+sisa waktunya ditampilkan. Pengaturan (homesuite.env) ikut.
+
+PINDAH KE PC LAIN, JUGA ANTARA WINDOWS DAN LINUX
+  1. Di PC lama: tombol "Backup untuk pindah PC" di halaman awal, atau Pindah-PC.cmd (Linux: pindah-pc.sh).
+  2. Salin folder HomeSuite-backup-...-pindah dari folder "backups" ke PC baru (USB, SSD, atau jaringan).
+  3. Di PC baru: tutup HomeSuite, seret folder itu ke Restore.cmd (Linux: ./restore.sh <folder>).
+Semuanya ikut: chat dan login WhatsApp/Instagram, email, manga, RSS, TubeHaus, Cari, File, pengaturan, dan
+sertifikat (HP yang sudah memasangnya tidak perlu memasang lagi). Matikan HomeSuite di PC lama setelah pindah:
+satu login WhatsApp jangan dipakai di dua PC. Pengaturan yang berisi alamat folder PC lama (misalnya
+BACKUP_DIR=D:\...) dimatikan sendiri kalau sistemnya berbeda; isi ulang di homesuite.env.
+Sandi email biasanya terkunci di PC ini saja. Hanya backup untuk pindah yang membawanya, jadi jaga folder itu
+seperti kunci rumah dan hapus setelah pindah. Dari backup biasa, email meminta sandinya sekali lagi di chat.
 
 HOTSPOT TANPA INTERNET
 Laptop bisa jadi hotspot Wi-Fi walau tidak tersambung ke internet, supaya HP tetap bisa memakai
@@ -261,8 +279,10 @@ sampai 0.6.1) tidak dipakai lagi dan boleh dihapus.
 
 BACKUP
 Setiap hari jam 03:00 (bisa diatur) semua data (chat dan WhatsApp, manga, RSS, File, TubeHaus, Cari,
-sertifikat) disimpan sebagai folder "HomeSuite-backup-<tanggal>_<jam>" di folder "backups"; 7 backup
-terakhir disimpan. Cache dan file sementara tidak ikut.
+sertifikat, homesuite.env) disimpan sebagai folder "HomeSuite-backup-<tanggal>_<jam>" di folder "backups";
+7 backup terakhir disimpan. Cache dan file sementara tidak ikut, begitu juga catatan lama server chat yang
+isinya sudah ada di tabelnya (ratusan ribu file kecil yang dulu membuat backup berjam-jam; HomeSuite juga
+membuangnya sendiri).
   - Cepat: media chat, tabel database chat, dan bab manga tidak disalin ulang (hard link, drive NTFS).
     Yang disalin hanya database dan pengaturan, dan aplikasi cuma berhenti selama itu. File besar lain
     disalin sekali, lalu backup berikutnya memakainya lagi selama tidak berubah.
@@ -282,6 +302,7 @@ terakhir disimpan. Cache dan file sementara tidak ikut.
   - Backup zip lama tetap bisa dipulihkan. Mau tetap zip? BACKUP_FORMAT=zip (jauh lebih lambat).
 
 UPDATE
+Di Linux: ./update.sh (paketnya diambil utuh, sekitar 800 MB, dan datang kira-kira setengah jam setelah yang Windows).
 Tutup HomeSuite, lalu klik dua kali Update.cmd. Hanya bagian yang berubah yang diunduh (misalnya
 yt-dlp saja, atau Office saja), dan folder "data" tidak disentuh.
 Selama repositori GitHub-nya privat, isi HOMESUITE_UPDATE_TOKEN di homesuite.env dengan token GitHub

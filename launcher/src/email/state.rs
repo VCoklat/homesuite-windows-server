@@ -125,6 +125,21 @@ impl State {
         }
     }
 
+    /// passwords that came along from another PC are locked to this one again
+    pub fn lock_again(&mut self) -> bool {
+        let mut changed = false;
+        for a in self.accounts.values_mut() {
+            if !cfg!(windows) || !a.secret.starts_with("b64:") {
+                continue;
+            }
+            if let Some(locked) = unlock(&a.secret).and_then(|p| lock(&p)) {
+                a.secret = locked;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// this person's chats with this id
     pub fn room_of(&mut self, id: &str) -> Option<(String, &mut Room)> {
         self.rooms
@@ -147,6 +162,17 @@ fn private(file: &Path, b: &[u8]) -> std::io::Result<()> {
     let mut f = o.open(file)?;
     f.write_all(b)?;
     f.sync_all()
+}
+
+/// email.json for another PC: with the passwords as they are, for only this one can read them otherwise
+pub fn movable(file: &[u8]) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(file).ok()?;
+    for a in v.get_mut("accounts")?.as_object_mut()?.values_mut() {
+        if let Some(pass) = a["secret"].as_str().and_then(unlock) {
+            a["secret"] = format!("b64:{}", STANDARD.encode(pass)).into();
+        }
+    }
+    serde_json::to_vec(&v).ok()
 }
 
 /// a password as it is written down: on Windows only this PC can read it (a backup or a copied folder
@@ -222,6 +248,36 @@ mod tests {
         assert_eq!(unlock(&l).as_deref(), Some("abcd efgh ★"));
         assert_eq!(unlock("pc:!!"), None);
         assert_eq!(unlock(""), None);
+        // to another PC and back under lock there
+        let mut s = State::default();
+        s.accounts.insert(
+            "a".into(),
+            Account {
+                secret: l.clone(),
+                email: "a@b.id".into(),
+                last_uid: 7,
+                ..Default::default()
+            },
+        );
+        s.accounts.insert(
+            "b".into(),
+            Account {
+                secret: "pc:!!".into(),
+                ..Default::default()
+            },
+        );
+        let mut there: State =
+            serde_json::from_slice(&movable(&serde_json::to_vec(&s).unwrap()).unwrap()).unwrap();
+        assert!(
+            there.accounts["a"].secret.starts_with("b64:") && there.accounts["a"].last_uid == 7
+        );
+        assert_eq!(there.accounts["b"].secret, "pc:!!");
+        assert_eq!(there.lock_again(), cfg!(windows));
+        assert_eq!(
+            unlock(&there.accounts["a"].secret).as_deref(),
+            Some("abcd efgh ★")
+        );
+        assert_eq!(there.accounts["a"].secret.starts_with("pc:"), cfg!(windows));
     }
 
     #[test]

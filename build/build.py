@@ -864,8 +864,10 @@ def main():
 
     shutil.copyfile(os.path.join(REPO, "homesuite.env.example"), os.path.join(out, "homesuite.env.example"))
     shutil.copyfile(os.path.join(REPO, "docs", "BACA-SAYA.txt"), os.path.join(out, "BACA-SAYA.txt"))
-    for f in os.listdir(os.path.join(REPO, "scripts")):
-        shutil.copyfile(os.path.join(REPO, "scripts", f), os.path.join(out, f))
+    scripts = os.path.join(REPO, "scripts") if args.platform == "windows" else os.path.join(REPO, "scripts", "linux")
+    for f in os.listdir(scripts):
+        if os.path.isfile(os.path.join(scripts, f)):
+            shutil.copy(os.path.join(scripts, f), os.path.join(out, f))
     copytree(os.path.join(REPO, "docs", "licenses"), os.path.join(out, "LICENSES"))
     with open(os.path.join(out, "VERSIONS.txt"), "w", encoding="utf-8") as f:
         # the weekly rebuild names itself (0.8.2-weekly.20261228) so the updater says which one you have

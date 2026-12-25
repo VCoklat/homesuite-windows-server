@@ -161,7 +161,8 @@ pub fn portal(p: Portal) -> Handler {
                         )
                     } else {
                         let b = p.backup.clone();
-                        let started = b.start(p.services.clone());
+                        let moving = req.uri().query() == Some("pindah");
+                        let started = b.start(p.services.clone(), moving);
                         json(serde_json::json!({ "started": started }).to_string())
                     }
                 }

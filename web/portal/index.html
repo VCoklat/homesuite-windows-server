@@ -73,8 +73,9 @@
   <div class="card" id="backup">
     <p style="margin-top:0">Semua data (chat dan WhatsApp, manga, RSS, file pengaturan, TubeHaus, dan lainnya) dibackup otomatis setiap hari ke satu folder. Aplikasi hanya berhenti sebentar saat database disalin.</p>
     <p id="bstate" class="note">Memuat status…</p>
-    <p><button class="btn" id="bnow" hidden>Backup sekarang</button></p>
-    <p class="note" id="bhint">Mengembalikan backup: tutup HomeSuite, jalankan <code>Restore.cmd</code> di folder HomeSuite, lalu pilih nomor backupnya. Data lama disimpan dulu di folder <code>data.before-restore-…</code>.</p>
+    <p id="bbtn" hidden><button class="btn" id="bnow">Backup sekarang</button> <button class="btn" id="bmove">Backup untuk pindah PC</button></p>
+    <p class="note" id="bhint">Mengembalikan backup: tutup HomeSuite, jalankan <code>Restore.cmd</code> (Linux: <code>restore.sh</code>) di folder HomeSuite, lalu pilih nomornya. Data lama disimpan dulu di folder <code>data.before-restore-…</code>.</p>
+    <p class="note">Pindah ke PC lain, juga antara Windows dan Linux: buat <b>Backup untuk pindah PC</b>, salin foldernya ke PC baru, lalu seret ke <code>Restore.cmd</code> di sana. Backup ini juga memuat sandi email, jadi jaga seperti kunci rumah dan hapus setelah pindah.</p>
   </div>
 
   <h2>Langkah pertama di setiap perangkat: pasang sertifikat</h2>
@@ -152,11 +153,11 @@
         const word = app.state === 'ready' ? 'menyala' : app.state === 'starting' ? 'sedang menyala…' : 'mati';
         card.textContent = word; card.className = app.state === 'ready' ? 'ready' : '';
       }
-      const b = s.backup, el = document.getElementById('bstate'), btn = document.getElementById('bnow');
+      const b = s.backup, el = document.getElementById('bstate'), btns = document.getElementById('bbtn');
       let text = b.running ? 'Backup sedang berjalan…' : b.file ? 'Backup terakhir: ' + when(b.at) + ' (' + Math.round((b.size || 0) / 1048576) + ' MB), ' + b.file.split(/[\\/]/).pop() : 'Belum ada backup.';
       if (b.error) text += ' Masalah terakhir: ' + b.error;
       el.textContent = text + ' Folder: ' + b.dir;
-      btn.hidden = !local; btn.disabled = b.running;
+      btns.hidden = !local; btns.querySelectorAll('button').forEach(x => { x.disabled = b.running; });
       setTimeout(status, b.running ? 2000 : 15000);
     } catch (e) {
       document.body.classList.add('away');
@@ -165,8 +166,8 @@
     }
   }
   if (!local) document.getElementById('bhint').insertAdjacentHTML('afterbegin', 'Tombol backup muncul di halaman ini saat dibuka di PC server (http://localhost:9400). ');
-  document.getElementById('bnow').onclick = async () => {
-    const r = await fetch('/backup', { method: 'POST' });
+  for (const [id, path] of [['bnow', '/backup'], ['bmove', '/backup?pindah']]) document.getElementById(id).onclick = async () => {
+    const r = await fetch(path, { method: 'POST' });
     if (!r.ok) alert(await r.text());
     status();
   };

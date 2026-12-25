@@ -1,0 +1,222 @@
+name: pindah
+
+# Moves a HomeSuite with something in every app around, the way people do:
+#   0.8.1, the version some still have  >  Update.cmd  >  a new folder beside the old one
+#   >  Linux, from a backup for moving  >  Windows again, on another drive.
+# After each step everything has to be there (build/move-check.py). Runs on the newest release, after each build.
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: [.github/workflows/pindah.yml, build/move-check.py, build/hs.ps1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONUTF8: "1"
+
+jobs:
+  release:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: t
+        run: |
+          # only the release of this very source: a push of new source comes here before its release is there
+          want=$(tr -d '[:space:]' < RELEASE_VERSION)
+          got=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets --jq '.tagName + " " + ([.assets[].name] | join(" "))')
+          case "$got" in
+            v$want\ *HomeSuite-Server-linux-x64.tar.gz*|v$want-weekly*HomeSuite-Server-linux-x64.tar.gz*) echo "tag=${got%% *}" | tee -a "$GITHUB_OUTPUT" ;;
+            *) echo "::notice::the release of $want is not there yet (${got%% *}); this runs again after its build" ;;
+          esac
+
+  windows:
+    needs: release
+    if: needs.release.outputs.tag
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet websockets
+
+      - name: HomeSuite 0.8.1 with something in every app
+        run: |
+          New-Item -ItemType Directory -Force C:\lama, C:\baru | Out-Null
+          gh release download v0.8.1 --repo $env:GITHUB_REPOSITORY -p HomeSuite-Server-win64.zip -D C:\lama
+          if ($LASTEXITCODE) { exit 1 }
+          7z x -bd -bso0 -oC:\lama C:\lama\HomeSuite-Server-win64.zip
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item C:\lama\*.zip
+          python build/move-check.py settings C:\lama\HomeSuite-Server
+          ./build/hs.ps1 start C:\lama\HomeSuite-Server
+          python build/move-check.py wait
+          python build/move-check.py fill C:\lama\HomeSuite-Server C:\lama\notes.json lama
+          $code = $LASTEXITCODE
+          ./build/hs.ps1 stop C:\lama\HomeSuite-Server
+          if ($code) { Get-Content C:\lama\HomeSuite-Server\data\logs\homesuite.log -Tail 150; exit 1 }
+
+      - name: Update.cmd of 0.8.1
+        run: |
+          Copy-Item -Recurse C:\lama\HomeSuite-Server C:\lama\sebelum
+          Push-Location C:\lama\HomeSuite-Server
+          $t = Measure-Command { ./HomeSuite-Server.exe --update | Out-Default }
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host "update: $([int]$t.TotalSeconds) s"
+          Get-Content C:\lama\HomeSuite-Server\VERSIONS.txt -TotalCount 1
+          if ($code) { exit 1 }
+          ./build/hs.ps1 start C:\lama\HomeSuite-Server
+          python build/move-check.py wait
+          python build/move-check.py check C:\lama\HomeSuite-Server C:\lama\notes.json
+          $code = $LASTEXITCODE
+          ./build/hs.ps1 stop C:\lama\HomeSuite-Server
+          if ($code) { Get-Content C:\lama\HomeSuite-Server\data\logs\homesuite.log -Tail 150; exit 1 }
+
+      - name: The new version in a new folder takes over the untouched 0.8.1
+        run: |
+          # the new program without any data, and the old folder as it was before the update
+          Copy-Item -Recurse C:\lama\HomeSuite-Server C:\baru\HomeSuite-Server
+          Remove-Item -Recurse -Force C:\baru\HomeSuite-Server\data, C:\baru\HomeSuite-Server\homesuite.env
+          Remove-Item -Recurse -Force C:\lama\HomeSuite-Server
+          Rename-Item C:\lama\sebelum HomeSuite-Server
+          $before = (Get-ChildItem -Recurse -File C:\lama\HomeSuite-Server | Measure-Object Length -Sum)
+          Push-Location C:\baru\HomeSuite-Server
+          $t = Measure-Command { "1" | ./HomeSuite-Server.exe --restore pick | Out-Default }
+          $code = $LASTEXITCODE
+          Pop-Location
+          Write-Host "taken over in $([int]$t.TotalSeconds) s"
+          if ($code) { exit 1 }
+          ./build/hs.ps1 start C:\baru\HomeSuite-Server
+          python build/move-check.py wait
+          python build/move-check.py check C:\baru\HomeSuite-Server C:\lama\notes.json
+          $code = $LASTEXITCODE
+          if ($code) { Get-Content C:\baru\HomeSuite-Server\data\logs\homesuite.log -Tail 150; exit 1 }
+          $after = (Get-ChildItem -Recurse -File C:\lama\HomeSuite-Server | Measure-Object Length -Sum)
+          Write-Host "the old folder: $($before.Count) files, $($before.Sum) bytes; now $($after.Count), $($after.Sum)"
+          if ($before.Count -ne $after.Count -or $before.Sum -ne $after.Sum) { Write-Host "::error::the old folder was changed"; exit 1 }
+
+      - name: A mail account, a second person, and a backup for moving
+        run: |
+          ./build/hs.ps1 stop C:\baru\HomeSuite-Server
+          python build/move-check.py mail C:\baru\HomeSuite-Server none
+          ./build/hs.ps1 start C:\baru\HomeSuite-Server
+          python build/move-check.py wait
+          # on Windows only this PC can read the password
+          python build/move-check.py mail C:\baru\HomeSuite-Server pc
+          if ($LASTEXITCODE) { exit 1 }
+          python build/move-check.py fill C:\baru\HomeSuite-Server C:\lama\notes.json windows
+          if ($LASTEXITCODE) { exit 1 }
+          C:\baru\HomeSuite-Server\HomeSuite-Server.exe --backup
+          C:\baru\HomeSuite-Server\HomeSuite-Server.exe --backup-pindah
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/hs.ps1 stop C:\baru\HomeSuite-Server
+          $b = Get-ChildItem C:\lama\cadangan -Directory
+          $b.Name
+          $plain = $b | Where-Object Name -notlike "*pindah" | Select-Object -First 1
+          $locked = Get-Content -Raw (Join-Path $plain.FullName "chat/email/email.json")
+          if ($locked -notmatch '"pc:') { Write-Host "::error::an ordinary backup holds a readable mail password"; exit 1 }
+          $name = ($b | Where-Object Name -like "*pindah" | Select-Object -First 1).Name
+          tar -cf pindah.tar -C C:\lama notes.json -C C:\lama\cadangan $name
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Item pindah.tar | Select-Object Length
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dari-windows
+          path: pindah.tar
+          retention-days: 2
+
+  linux:
+    needs: [release, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: dari-windows
+      - name: Restore on Linux
+        run: |
+          pip install --quiet --break-system-packages websockets yt-dlp
+          mkdir -p ~/apa/adanya && gh release download "${{ needs.release.outputs.tag }}" --repo "$GITHUB_REPOSITORY" -p HomeSuite-Server-linux-x64.tar.gz -O - | tar -xzf - -C ~/apa/adanya
+          mkdir usb && tar -xf pindah.tar -C usb && rm pindah.tar && ls usb usb/HomeSuite-backup-*
+          cd ~/apa/adanya/HomeSuite-Server && ls && ./restore.sh "$GITHUB_WORKSPACE"/usb/HomeSuite-backup-*
+          grep "dari komputer lain" homesuite.env
+      - name: Everything is there
+        run: |
+          hs=~/apa/adanya/HomeSuite-Server; cd $hs
+          (setsid ./HomeSuite-Server --no-browser > ~/run.log 2>&1 &)
+          cd "$GITHUB_WORKSPACE"
+          python3 build/move-check.py wait
+          python3 build/move-check.py check $hs usb/notes.json || { tail -150 ~/run.log; exit 1; }
+          python3 build/move-check.py mail $hs b64
+          python3 build/move-check.py fill $hs usb/notes.json linux
+          $hs/pindah-pc.sh
+          pkill -INT -f "HomeSuite-Server --no-browser"; sleep 15
+          tar -cf pindah.tar -C usb notes.json -C $hs/backups "$(ls $hs/backups)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dari-linux
+          path: pindah.tar
+          retention-days: 2
+      - name: Starts with the computer
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          cd ~/apa/adanya/HomeSuite-Server && ./install-service.sh
+          for i in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:9400/ && break; sleep 1; done
+          curl -sf http://127.0.0.1:9400/status.json | head -c 200
+          ./uninstall-service.sh; sleep 5
+          ! curl -s -o /dev/null http://127.0.0.1:9400/
+
+  kembali:
+    needs: [release, linux]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet websockets
+      - uses: actions/download-artifact@v7
+        with:
+          name: dari-linux
+      - name: Restore on Windows, from another drive, into a folder with spaces
+        run: |
+          New-Item -ItemType Directory "C:\Rumah saya", D:\usb | Out-Null
+          tar -xf pindah.tar -C D:\usb
+          gh release download "${{ needs.release.outputs.tag }}" --repo $env:GITHUB_REPOSITORY -p HomeSuite-Server-win64.zip -D C:\
+          7z x -bd -bso0 "-oC:\Rumah saya" C:\HomeSuite-Server-win64.zip
+          if ($LASTEXITCODE) { exit 1 }
+          $r = "C:\Rumah saya\HomeSuite-Server"
+          & "$r\HomeSuite-Server.exe" --restore (Get-ChildItem D:\usb -Directory)[0].FullName
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem D:\usb
+      - name: Everything is there
+        run: |
+          $r = "C:\Rumah saya\HomeSuite-Server"
+          ./build/hs.ps1 start $r
+          python build/move-check.py wait
+          python build/move-check.py check $r D:\usb\notes.json
+          $code = $LASTEXITCODE
+          python build/move-check.py mail $r pc
+          if ($code -or $LASTEXITCODE) { Get-Content "$r\data\logs\homesuite.log" -Tail 150; exit 1 }
+          ./build/hs.ps1 stop $r

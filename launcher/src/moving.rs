@@ -1,0 +1,560 @@
+//! Moving to another folder, PC or system: finds other HomeSuite folders (also of an older version) and
+//! backups on this PC, and adapts settings that came from another one.
+use std::fs;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::say;
+use crate::util::*;
+
+/// what every data folder has something of
+const APPS: [&str; 7] = [
+    "chat", "caddy", "rss", "manga", "files", "search", "tubehaus",
+];
+
+pub fn is_data(d: &Path) -> bool {
+    APPS.iter().any(|a| d.join(a).is_dir())
+}
+
+fn is_program(p: &Path) -> bool {
+    p.join("homesuite.env.example").is_file()
+        && (p.join("HomeSuite-Server.exe").is_file() || p.join("HomeSuite-Server").is_file())
+}
+
+/// where the HomeSuite folder `p` keeps its data (HOMESUITE_DATA may name another place)
+fn data_of(p: &Path) -> Option<PathBuf> {
+    let named = fs::read_to_string(p.join("homesuite.env"))
+        .ok()
+        .and_then(|t| {
+            lines(&t)
+                .filter(|(k, _)| *k == "HOMESUITE_DATA")
+                .map(|(_, v)| p.join(v))
+                .last()
+        });
+    [named, Some(p.join("data"))]
+        .into_iter()
+        .flatten()
+        .find(|d| is_data(d))
+}
+
+/// `p` is a HomeSuite folder, or the data folder in one: its data and its settings
+pub fn installation(p: &Path) -> Option<(PathBuf, PathBuf)> {
+    let program = |p: &Path| {
+        is_program(p)
+            .then(|| data_of(p))
+            .flatten()
+            .map(|d| (d, p.join("homesuite.env")))
+    };
+    if let Some(found) = program(p) {
+        return Some(found);
+    }
+    program(p.parent()?).filter(|(d, _)| same_place(d, p))
+}
+
+fn same_place(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// the settings that are on, "KEY=value"
+fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines().filter_map(|l| {
+        let l = l.trim();
+        let (k, v) = l.split_once('=')?;
+        (!l.starts_with('#')).then(|| (k.trim(), v.trim().trim_matches('"')))
+    })
+}
+
+pub struct Found {
+    pub path: PathBuf,
+    /// of a HomeSuite folder; a backup has none
+    pub version: Option<String>,
+    /// seconds since 1970: last used, or made
+    pub used: u64,
+}
+
+fn changed(p: &Path) -> u64 {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
+fn folder(p: &Path) -> Option<Found> {
+    let (data, _) = installation(p).filter(|_| is_program(p))?;
+    let version = fs::read_to_string(p.join("VERSIONS.txt"))
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .next()?
+                .split_whitespace()
+                .last()
+                .map(String::from)
+        });
+    Some(Found {
+        path: p.to_path_buf(),
+        version: Some(version.unwrap_or_else(|| "?".into())),
+        used: changed(&data.join("logs/homesuite.log")).max(changed(&data)),
+    })
+}
+
+/// a backup's name tells when it was made; its files keep older dates
+fn backup(p: &Path) -> Option<Found> {
+    let name = p.file_name()?.to_str()?;
+    let stamp: String = name
+        .strip_prefix("HomeSuite-backup-")?
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(12)
+        .collect();
+    let made =
+        stamp.len() == 12 && (p.is_dir() || name.ends_with(".zip")) && !name.ends_with(".part");
+    made.then(|| Found {
+        path: p.to_path_buf(),
+        version: None,
+        used: local_time(&stamp),
+    })
+}
+
+/// "202612250300", local time, as seconds since 1970
+fn local_time(s: &str) -> u64 {
+    let n = |a: usize, b: usize| s[a..b].parse::<i64>().unwrap_or(0);
+    let secs = crate::backup::day_number(&s[..8]) * 86_400 + n(8, 10) * 3600 + n(10, 12) * 60;
+    (secs - local_offset() * 60).max(0) as u64
+}
+
+fn children(p: &Path) -> Vec<PathBuf> {
+    fs::read_dir(p)
+        .map(|rd| rd.flatten().take(3000).map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+fn folders(p: &Path) -> Vec<PathBuf> {
+    let folder = |e: &fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+    fs::read_dir(p)
+        .map(|rd| {
+            rd.flatten()
+                .take(3000)
+                .filter(folder)
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// where people put such folders
+fn places(root: &Path) -> Vec<PathBuf> {
+    let home = home_dir();
+    let mut v: Vec<PathBuf> = root.parent().map(Path::to_path_buf).into_iter().collect();
+    v.extend(root.parent().and_then(Path::parent).map(Path::to_path_buf));
+    v.extend(
+        [
+            "",
+            "Desktop",
+            "Downloads",
+            "Documents",
+            "OneDrive/Desktop",
+            "OneDrive/Documents",
+        ]
+        .map(|d| {
+            if d.is_empty() {
+                home.clone()
+            } else {
+                home.join(d)
+            }
+        }),
+    );
+    #[cfg(windows)]
+    v.extend(
+        ('A'..='Z')
+            .skip(2)
+            .map(|l| PathBuf::from(format!("{l}:\\"))),
+    );
+    #[cfg(not(windows))]
+    for d in ["/opt", "/srv", "/mnt", "/media", "/run/media"] {
+        // a drive is one or two folders further: /mnt/usb, /media/<name>/<drive>
+        v.push(d.into());
+        for c in folders(Path::new(d)) {
+            v.extend(folders(&c).into_iter().take(20));
+            v.push(c);
+        }
+    }
+    v
+}
+
+/// the other HomeSuite folders on this PC and the backups, last used first
+pub fn find(root: &Path, dest: &Path) -> Vec<Found> {
+    let mut all: Vec<Found> = vec![];
+    let mut backups = vec![dest.to_path_buf()];
+    let mut look = |p: &Path, backups: &mut Vec<PathBuf>| {
+        if same_place(p, root) {
+            return;
+        }
+        if let Some(f) = folder(p) {
+            backups.push(p.join("backups"));
+            all.push(f);
+        }
+    };
+    for place in places(root) {
+        backups.push(place.clone());
+        for c in folders(&place) {
+            look(&c, &mut backups);
+            // D:\Server\HomeSuite-Server, or unpacked by Explorer: HomeSuite-Server-win64\HomeSuite-Server
+            for cc in folders(&c) {
+                look(&cc, &mut backups);
+            }
+            let name = c.file_name().unwrap_or_default().to_string_lossy();
+            if name.to_lowercase().contains("homesuite") {
+                backups.push(c);
+            }
+        }
+    }
+    for d in backups {
+        all.extend(children(&d).iter().filter_map(|p| backup(p)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|f| seen.insert(fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone())));
+    all.sort_by_key(|f| std::cmp::Reverse(f.used));
+    all
+}
+
+fn when(secs: u64) -> String {
+    let t = secs as i64 + local_offset() * 60;
+    let (d, s) = (t.div_euclid(86_400), t.rem_euclid(86_400));
+    format!("{} {:02}:{:02}", date_of(d), s / 3600, s % 3600 / 60)
+}
+
+/// asks which one to use (Enter: the first)
+pub fn pick(root: &Path, dest: &Path) -> Result<PathBuf, String> {
+    println!("Mencari backup dan folder HomeSuite lain di komputer ini...");
+    let all = find(root, dest);
+    if all.is_empty() {
+        return Err(format!(
+            "Tidak ada backup di {} dan tidak ada folder HomeSuite lain. Seret folder atau backup-nya ke Restore.cmd, atau tulis tempatnya di belakang --restore",
+            dest.display()
+        ));
+    }
+    for (i, f) in all.iter().take(30).enumerate() {
+        match &f.version {
+            Some(v) => println!(
+                "  {}. Folder HomeSuite versi {v}, terakhir dipakai {}: {}",
+                i + 1,
+                when(f.used),
+                f.path.display()
+            ),
+            None => println!("  {}. Backup {}: {}", i + 1, when(f.used), f.path.display()),
+        }
+    }
+    println!("Folder HomeSuite lama dan isinya tidak diubah; backup di drive yang sama dipindahkan ke tempatnya.");
+    eprint!("Nomor (Enter = 1, 0 = batal): ");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let n: usize = match line.trim() {
+        "" => 1,
+        t => t.parse().map_err(|_| "bukan nomor".to_string())?,
+    };
+    n.checked_sub(1)
+        .and_then(|i| all.into_iter().nth(i))
+        .map(|f| f.path)
+        .ok_or_else(|| "tidak ada yang dikembalikan".into())
+}
+
+/// a new folder, started for the first time by a person: is there an older one whose data is wanted here?
+pub fn offer(root: &Path, data: &Path) -> Option<PathBuf> {
+    if is_data(data) || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return None;
+    }
+    let old = find(root, &root.join("backups"))
+        .into_iter()
+        .find(|f| f.version.is_some())?;
+    println!("\nFolder ini masih kosong. Ada folder HomeSuite lain di komputer ini:");
+    println!(
+        "  {} (versi {}, terakhir dipakai {})",
+        old.path.display(),
+        old.version.as_deref().unwrap_or("?"),
+        when(old.used)
+    );
+    println!("Pakai chat, manga, dan semua data dari sana di sini? Folder lamanya tidak diubah.");
+    eprint!("Tutup HomeSuite yang lama dulu. Ketik y lalu Enter = ya, Enter = mulai kosong (60 detik): ");
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        let _ = tell.send(line);
+    });
+    let answer = told
+        .recv_timeout(Duration::from_secs(60))
+        .unwrap_or_default();
+    println!();
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "ya" | "yes").then_some(old.path)
+}
+
+/// a path of the other kind of system
+fn foreign(key: &str, value: &str) -> bool {
+    let b = value.as_bytes();
+    if cfg!(windows) {
+        // elsewhere a value may well begin with / (a part of an address)
+        let path = ["_DIR", "_ROOT", "_DATA", "_FROM", "_BIN", "_PATH"]
+            .iter()
+            .any(|e| key.ends_with(e));
+        path && value.starts_with('/')
+    } else {
+        value.starts_with(r"\\")
+            || b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+    }
+}
+
+/// settings from another folder: what can only be true there is turned off
+fn adapted(text: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    for l in text.lines() {
+        match lines(l).next() {
+            Some((k, v)) if k == "HOMESUITE_DATA" || foreign(k, v) => {
+                out.push(format!("# (dari komputer lain) {l}"))
+            }
+            _ => out.push(l.to_string()),
+        }
+    }
+    out.join("\n") + "\n"
+}
+
+/// the settings `from` came with the data; this folder takes them unless it has some of its own
+pub fn settings(from: &Path, root: &Path) {
+    let Ok(text) = fs::read_to_string(from) else {
+        return;
+    };
+    let own = root.join("homesuite.env");
+    let now = fs::read_to_string(&own).unwrap_or_default();
+    let on = |t: &str| {
+        lines(t)
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+    };
+    let text = adapted(&text);
+    if on(&text).is_empty() || on(&text) == on(&now) {
+        return;
+    }
+    let to = if on(&now).is_empty() {
+        own
+    } else {
+        root.join("homesuite.env.dari-backup")
+    };
+    match fs::write(&to, text) {
+        Ok(()) if to.ends_with("homesuite.env") => {
+            say!("backup", "the settings came along: {}", to.display())
+        }
+        Ok(()) => say!(
+            "backup",
+            "this folder has settings of its own; those that came with the data are in {}",
+            to.display()
+        ),
+        Err(e) => say!("backup", "{}: {e}", to.display()),
+    }
+}
+
+/// The manga server writes down where the cover of a local manga is, with the whole path: in another folder it has
+/// to look again. `dir` is its data folder, `sign_in` "user:password"
+pub fn find_covers(port: u16, sign_in: Option<&str>, dir: &Path) {
+    let (mark, here) = (dir.join("folder.txt"), dir.to_string_lossy().to_string());
+    if fs::read_to_string(&mark).is_ok_and(|t| t == here) {
+        return;
+    }
+    let ask = |query: String| -> Option<serde_json::Value> {
+        let mut req = ureq::post(&format!("http://127.0.0.1:{port}/api/graphql"))
+            .timeout(Duration::from_secs(60))
+            .set("Content-Type", "application/json");
+        if let Some(s) = sign_in {
+            use base64::Engine;
+            let s = base64::engine::general_purpose::STANDARD.encode(s);
+            req = req.set("Authorization", &format!("Basic {s}"));
+        }
+        let got = req
+            .send_string(&serde_json::json!({ "query": query }).to_string())
+            .ok()?;
+        serde_json::from_str(&got.into_string().ok()?).ok()
+    };
+    let Some(list) = ask("{mangas(condition:{sourceId:\"0\"}){nodes{id}}}".into()) else {
+        return;
+    };
+    let Some(all) = list["data"]["mangas"]["nodes"].as_array() else {
+        return;
+    };
+    for m in all {
+        ask(format!(
+            "mutation{{fetchManga(input:{{id:{}}}){{manga{{id}}}}}}",
+            m["id"]
+        ));
+    }
+    if !all.is_empty() {
+        say!(
+            "manga",
+            "covers of {} local manga looked up in this folder",
+            all.len()
+        );
+    }
+    let _ = fs::write(mark, here);
+}
+
+/// tells every few seconds how far a long copy is
+pub struct Progress {
+    total: u64,
+    start: SystemTime,
+    state: std::sync::Mutex<(u64, u64)>,
+}
+
+impl Progress {
+    pub fn new(total: u64) -> Progress {
+        Progress {
+            total: total.max(1),
+            start: SystemTime::now(),
+            state: Default::default(),
+        }
+    }
+
+    pub fn add(&self, bytes: u64) {
+        let secs = self.start.elapsed().map_or(0, |d| d.as_secs());
+        let mut s = self.state.lock().unwrap();
+        s.0 += bytes;
+        if secs < s.1 + 5 {
+            return;
+        }
+        s.1 = secs;
+        let left =
+            (secs as f64 * (self.total.saturating_sub(s.0)) as f64 / s.0.max(1) as f64) as u64;
+        say!(
+            "backup",
+            "{} of {} MB copied, about {} left",
+            s.0 >> 20,
+            self.total >> 20,
+            if left < 90 {
+                format!("{left} s")
+            } else {
+                format!("{} minutes", left / 60 + 1)
+            }
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(p: PathBuf, text: &str) {
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn finds_folders_and_backups() {
+        let t = std::env::temp_dir().join(format!("hs-find-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let make = |p: &str, version: &str| {
+            write(t.join(p).join("homesuite.env.example"), "");
+            write(t.join(p).join("HomeSuite-Server.exe"), "");
+            write(
+                t.join(p).join("VERSIONS.txt"),
+                &format!("HomeSuite Server {version}\nbun: 1\n"),
+            );
+        };
+        make("baru/HomeSuite-Server", "0.8.9");
+        make("HomeSuite-Server-win64/HomeSuite-Server", "0.8.1");
+        // a folder that was never started has nothing to give
+        make("HomeSuite kosong", "0.8.0");
+        let old = t.join("HomeSuite-Server-win64/HomeSuite-Server");
+        write(old.join("data/chat/server_name.txt"), "home.lan");
+        write(
+            old.join("backups/HomeSuite-backup-20250102_0300/chat/x"),
+            "",
+        );
+        write(
+            t.join("baru/HomeSuite-Server/backups/HomeSuite-backup-20250101_0300.zip"),
+            "",
+        );
+        write(
+            t.join("baru/HomeSuite-Server/backups/HomeSuite-backup-20250103_0300.part/chat/x"),
+            "",
+        );
+        let root = t.join("baru/HomeSuite-Server");
+        let found = find(&root, &root.join("backups"));
+        let here: Vec<_> = found.iter().filter(|f| f.path.starts_with(&t)).collect();
+        assert_eq!(
+            here.len(),
+            3,
+            "{:?}",
+            here.iter().map(|f| &f.path).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            (here[0].version.as_deref(), &here[0].path),
+            (Some("0.8.1"), &old)
+        );
+        assert!(
+            here[1].path.ends_with("HomeSuite-backup-20250102_0300") && here[1].version.is_none()
+        );
+        assert_eq!(when(here[1].used), "2025-01-02 03:00");
+        // the folder, or the data in it
+        assert_eq!(
+            installation(&old),
+            Some((old.join("data"), old.join("homesuite.env")))
+        );
+        assert_eq!(
+            installation(&old.join("data")),
+            Some((old.join("data"), old.join("homesuite.env")))
+        );
+        assert_eq!(
+            installation(&old.join("backups/HomeSuite-backup-20250102_0300")),
+            None
+        );
+        // its data somewhere else
+        write(t.join("tempat lain/rss/yarr.db"), "");
+        write(
+            old.join("homesuite.env"),
+            &format!("# x\nHOMESUITE_DATA={}\n", t.join("tempat lain").display()),
+        );
+        assert_eq!(installation(&old).unwrap().0, t.join("tempat lain"));
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn settings_from_another_pc() {
+        let t = std::env::temp_dir().join(format!("hs-env-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let there = "# note\nMANGA_PORT=4568\nBACKUP_DIR=D:\\HomeSuite-backup\nHOMESUITE_DATA=E:\\data\nFILES_ROOT=/home/dedy\nSEARCH_LANGUAGE=id\n";
+        let text = adapted(there);
+        assert!(
+            text.contains("\nMANGA_PORT=4568\n")
+                && text.contains("# (dari komputer lain) HOMESUITE_DATA")
+        );
+        let off = |k: &str| text.contains(&format!("# (dari komputer lain) {k}"));
+        assert_eq!(
+            (off("BACKUP_DIR"), off("FILES_ROOT")),
+            if cfg!(windows) {
+                (false, true)
+            } else {
+                (true, false)
+            }
+        );
+        let (from, root) = (t.join("backup/homesuite.env"), t.join("hs"));
+        write(from.clone(), there);
+        // a folder whose settings nobody touched takes them
+        write(root.join("homesuite.env"), "# MANGA_PORT=4567\n");
+        settings(&from, &root);
+        assert!(fs::read_to_string(root.join("homesuite.env"))
+            .unwrap()
+            .contains("\nMANGA_PORT=4568\n"));
+        assert!(!root.join("homesuite.env.dari-backup").exists());
+        // the same once more changes nothing; other ones are put beside
+        settings(&from, &root);
+        assert!(!root.join("homesuite.env.dari-backup").exists());
+        write(root.join("homesuite.env"), "MANGA_PORT=1\n");
+        settings(&from, &root);
+        assert_eq!(
+            fs::read_to_string(root.join("homesuite.env")).unwrap(),
+            "MANGA_PORT=1\n"
+        );
+        assert!(root.join("homesuite.env.dari-backup").exists());
+        let _ = fs::remove_dir_all(&t);
+    }
+}

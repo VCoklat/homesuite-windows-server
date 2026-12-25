@@ -1,6 +1,7 @@
 //! Updates that fetch only the parts that changed. Each release carries components.json (every part,
 //! the files it covers and a hash of its contents) and one zip per part; the folder has its own
 //! components.json, so only the parts whose hash differs are downloaded and swapped in.
+//! On Linux there is one package, and it is taken whole.
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,15 @@ use crate::say;
 use crate::util::*;
 
 fn get(url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> {
+    let mut buf = vec![];
+    ask(url, token, accept)?
+        .into_reader()
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+fn ask(url: &str, token: Option<&str>, accept: &str) -> Result<ureq::Response, String> {
     let mut req = ureq::get(url)
         .timeout(Duration::from_secs(1800))
         .set("User-Agent", "homesuite-updater")
@@ -19,7 +29,7 @@ fn get(url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> 
     if let Some(t) = token {
         req = req.set("Authorization", &format!("Bearer {t}"));
     }
-    let resp = req.call().map_err(|e| match e {
+    req.call().map_err(|e| match e {
         ureq::Error::Status(404, _) if token.is_none() => {
             "release not found (a private repository needs HOMESUITE_UPDATE_TOKEN in homesuite.env)"
                 .to_string()
@@ -28,12 +38,7 @@ fn get(url: &str, token: Option<&str>, accept: &str) -> Result<Vec<u8>, String> 
             "GitHub refused the token in HOMESUITE_UPDATE_TOKEN".to_string()
         }
         e => e.to_string(),
-    })?;
-    let mut buf = vec![];
-    resp.into_reader()
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    Ok(buf)
+    })
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -62,6 +67,9 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
             rel["assets"].as_array().cloned().unwrap_or_default(),
         )
     };
+    if cfg!(not(windows)) {
+        return whole(root, from_dir.as_deref(), &tag, &assets, token);
+    }
     let asset_url = |name: &str| -> Option<String> {
         assets
             .iter()
@@ -203,6 +211,98 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
         "done: now {}. Start HomeSuite-Server.exe again.",
         remote["version"].as_str().unwrap_or(&tag)
     );
+    Ok(())
+}
+
+const PACKAGE: &str = "HomeSuite-Server-linux-x64.tar.gz";
+
+/// Linux: the whole package, beside the data, the settings and the backups
+fn whole(
+    root: &Path,
+    from: Option<&Path>,
+    tag: &str,
+    assets: &[serde_json::Value],
+    token: Option<&str>,
+) -> Result<(), String> {
+    let version = |p: &Path| {
+        let t = fs::read_to_string(p.join("VERSIONS.txt")).ok()?;
+        t.lines()
+            .next()?
+            .split_whitespace()
+            .last()
+            .map(String::from)
+    };
+    let have = version(root).unwrap_or_default();
+    if from.is_none() && format!("v{have}") == tag {
+        say!("update", "already the newest version ({have})");
+        return Ok(());
+    }
+    let work = root.join(".update");
+    let _ = fs::remove_dir_all(&work);
+    fs::create_dir_all(work.join("new")).map_err(|e| e.to_string())?;
+    let packed = match from {
+        Some(d) => d.join(PACKAGE),
+        None => {
+            let a = assets.iter().find(|a| a["name"] == PACKAGE).ok_or_else(|| {
+                format!("the Linux package of {tag} is not there yet: it comes about half an hour after the Windows one")
+            })?;
+            let url = a[if token.is_some() {
+                "url"
+            } else {
+                "browser_download_url"
+            }]
+            .as_str()
+            .unwrap_or("");
+            say!(
+                "update",
+                "{tag}: downloading {} MB",
+                a["size"].as_u64().unwrap_or(0) >> 20
+            );
+            let to = work.join(PACKAGE);
+            let mut f = fs::File::create(&to).map_err(|e| e.to_string())?;
+            std::io::copy(
+                &mut ask(url, token, "application/octet-stream")?.into_reader(),
+                &mut f,
+            )
+            .map_err(|e| e.to_string())?;
+            to
+        }
+    };
+    say!("update", "unpacking");
+    let ok = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&packed)
+        .arg("-C")
+        .arg(work.join("new"))
+        .status()
+        .map_err(|e| format!("tar: {e}"))?
+        .success();
+    let new = work.join("new/HomeSuite-Server");
+    let Some(now) = version(&new).filter(|_| ok && new.join("HomeSuite-Server").is_file()) else {
+        return Err(format!(
+            "{}: not a whole HomeSuite package; try again",
+            packed.display()
+        ));
+    };
+    let old = work.join("old");
+    fs::create_dir_all(&old).map_err(|e| e.to_string())?;
+    for e in fs::read_dir(&new).map_err(|e| e.to_string())?.flatten() {
+        let name = e.file_name();
+        if ["data", "backups", "homesuite.env"]
+            .iter()
+            .any(|n| name == *n)
+        {
+            continue;
+        }
+        let target = root.join(&name);
+        if target.exists() {
+            fs::rename(&target, old.join(&name))
+                .map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+        fs::rename(e.path(), &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    }
+    let _ = fs::remove_dir_all(&work);
+    say!("update", "done: now {now}. Start ./HomeSuite-Server again.");
     Ok(())
 }
 

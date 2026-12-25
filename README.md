@@ -38,9 +38,13 @@ Supaya ringan:
 - Update hanya mengunduh komponen yang berubah (`components.json` + `component-*.zip` di tiap Release).
 - Portabel: setiap app mendapat HOME/AppData/TEMP sendiri di `data\home\<app>`, tidak ada yang ditulis ke C:\Users.
 
-Backup harian otomatis (plus tombol dan `Backup.cmd`/`Restore.cmd`) mencakup semua data, berupa
+Backup harian otomatis (plus tombol dan `Backup.cmd`/`Restore.cmd`) mencakup semua data dan `homesuite.env`, berupa
 folder: file yang tidak pernah berubah di-hard link (NTFS), hanya database dan pengaturan yang disalin,
-dan restore di drive yang sama cukup memindahkan folder. Saat mulai, server chat dan gomuks dinyalakan
+dan restore di drive yang sama cukup memindahkan folder. `Restore.cmd` juga mencari folder HomeSuite lama (versi berapa
+pun) di PC itu dan memakai datanya tanpa mengubahnya; folder baru yang masih kosong menawarkannya sendiri saat pertama
+dibuka. "Backup untuk pindah PC" (`Pindah-PC.cmd`, Linux `pindah-pc.sh`) ikut membawa sandi email, yang selain itu
+hanya terbaca di PC-nya. Pindah 0.8.1 → rilis terbaru → folder baru → Linux → Windows diuji di setiap rilis dengan isi di
+tiap aplikasi ([`pindah.yml`](.github/workflows/pindah.yml), `build/move-check.py`). Saat mulai, server chat dan gomuks dinyalakan
 dulu, lalu WhatsApp, lalu yang lain, dan manga terakhir.
 Panduan lengkap: [`docs/BACA-SAYA.txt`](docs/BACA-SAYA.txt). Dari TubeHaus Server lama:
 `HomeSuite-Server.exe --import-tubehaus <folder TubeHaus>`.
@@ -78,7 +82,8 @@ mengubah protokolnya; pesan tidak ikut terganggu. Panggilan antar akun Matrix (E
 ## Build
 
 Versi Linux (`HomeSuite-Server-linux-x64.tar.gz`) dibangun otomatis sesudah Windows dan ditambahkan ke rilis yang sama.
-Di Linux, Python 3 + yt-dlp diambil dari sistem (`pip install yt-dlp`); ffmpeg sudah ikut.
+Di Linux, Python 3 + yt-dlp diambil dari sistem (`pip install yt-dlp`); ffmpeg sudah ikut. `update.sh` mengambil paket
+utuh, `install-service.sh` membuatnya menyala bersama komputer (systemd).
 
 GitHub Actions (`.github/workflows/build.yml`) membangun semuanya: halaman gomuks + patch dan newoffice di Linux,
 lalu di runner Windows launcher Rust, Tuwunel dan Redlib (Rust), mautrix-whatsapp dan yarr (Go),

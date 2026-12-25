@@ -90,6 +90,32 @@ pub struct Chat {
     pub calls: Option<u16>,
 }
 
+/// The chat server's database puts away every finished journal, up to a gigabyte of files of a few kilobytes: for
+/// followers of the database, which there are none of. What is in them is in its tables. They made backups take
+/// hours; so they go at the start, and once an hour those that came since.
+pub fn clear_journals(hsdir: PathBuf) {
+    let (archive, old) = (hsdir.join("archive"), hsdir.join("archive.old"));
+    // the chat server starts right after this: moved away in one step, removed in the background
+    let _ = fs::rename(&archive, &old);
+    std::thread::spawn(move || {
+        background_thread();
+        let _ = fs::remove_dir_all(&old);
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+            for e in fs::read_dir(&archive).into_iter().flatten().flatten() {
+                let age = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok());
+                if age.is_some_and(|a| a > Duration::from_secs(3600)) {
+                    let _ = fs::remove_file(e.path());
+                }
+            }
+        }
+    });
+}
+
 /// None = off
 fn calls_port(cfg: &Cfg) -> Option<u16> {
     let p = cfg.port("CHAT_CALLS_PORT", 9419);
@@ -117,6 +143,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
     let cdir = mkdir(&e.data.join("chat"));
     let hsdir = mkdir(&cdir.join("homeserver"));
     let asdir = mkdir(&cdir.join("appservices"));
+    clear_journals(hsdir.clone());
 
     let name_file = cdir.join("server_name.txt");
     let server_name = match fs::read_to_string(&name_file) {
@@ -1026,15 +1053,29 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
     let port = e.cfg.port("FILES_INTERNAL_PORT", 9423);
     let dir = mkdir(&e.data.join("files"));
     mkdir(&dir.join("cache"));
-    let roots: Vec<String> = match e.cfg.get("FILES_ROOT") {
+    // a folder that is not there (a USB drive, or settings from another PC) would keep the app from starting
+    let there = |p: &String| {
+        let ok = Path::new(p).is_dir();
+        if !ok {
+            say!("launcher", "Files: {p} is not there and left out");
+        }
+        ok
+    };
+    let named: Vec<String> = match e.cfg.get("FILES_ROOT") {
         Some(r) => r
             .split(';')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
+            .filter(there)
             .collect(),
-        None => std::iter::once(home_dir().to_string_lossy().to_string())
+        None => vec![],
+    };
+    let roots = if named.is_empty() {
+        std::iter::once(home_dir().to_string_lossy().to_string())
             .chain(other_drives())
-            .collect(),
+            .collect()
+    } else {
+        named
     };
     let sources: Vec<serde_json::Value> = roots
         .iter()
