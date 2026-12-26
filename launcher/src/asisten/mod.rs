@@ -181,6 +181,20 @@ async fn serve(
         choosing: Default::default(),
         changed: Notify::new(),
     });
+    // keys that came along from another PC are locked to this one again
+    let locked = me.with(|d| {
+        let mut n = 0;
+        for o in &mut d.settings.online {
+            if let Some(k) = crate::email::state::lock_here(&o.key) {
+                o.key = k;
+                n += 1;
+            }
+        }
+        n
+    });
+    if locked > 0 {
+        me.save();
+    }
     let m = me.clone();
     crate::web::listen(
         ([127, 0, 0, 1], port).into(),
@@ -426,7 +440,7 @@ impl Asisten {
                  Pengingat sudah bisa dipakai sekarang. Coba tulis: *ingatkan besok jam 7 bayar listrik*.",
                 self.person(),
                 if self.engine.there() {
-                    "Balas *siapkan*, lalu saya unduh model AI yang cocok untuk laptop ini (kira-kira 3 GB, sekali saja).".to_string()
+                    format!("Balas *siapkan*, lalu saya unduh model AI yang cocok untuk laptop ini ({}, sekali saja).", self.engine.how_much())
                 } else {
                     format!("Mesin AI-nya belum ada di folder HomeSuite. Jalankan Update.cmd, atau pakai AI online di [halaman Asisten]({}/#model)", page::HERE)
                 },

@@ -270,6 +270,25 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// the words of a person for something that is noted, without those that only say when it is
+pub fn without_days(s: &str) -> String {
+    const WHEN: &[&str] = &[
+        "senin", "selasa", "rabu", "kamis", "jumat", "jum'at", "sabtu", "minggu", "hari", "besok",
+        "lusa", "nanti", "depan", "ini", "tanggal", "tgl", "jam", "pukul", "pagi", "siang", "sore",
+        "malam", "yang", "sama", "dengan", "dari", "untuk", "buat", "soal", "jadwal", "tugas",
+        "acara", "nya",
+    ];
+    s.split_whitespace()
+        .filter(|w| {
+            let w = w
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            !WHEN.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// how much of the shorter one is in the other, 0 to 1
 pub fn alike(a: &str, b: &str) -> f64 {
     let (a, b) = (words(a), words(b));

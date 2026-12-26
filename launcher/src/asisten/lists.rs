@@ -369,6 +369,11 @@ impl Data {
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
         let tmp = file.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
         std::fs::rename(&tmp, file)
     }
 

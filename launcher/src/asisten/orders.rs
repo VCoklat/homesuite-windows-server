@@ -26,6 +26,10 @@ pub enum Order {
     Note(String),
     /// "mockupnya udah selesai": what is done
     Done(String),
+    /// "batalin rapat senin": what does not happen
+    Cancel(String),
+    /// "rapat Pak Andi pindah ke Rabu jam 1 siang": what, and to when
+    Move(String, String),
     /// what is in the lists: which kind, from and to which day, and how it is called
     List(Option<Kind>, Option<(i64, i64)>, String),
 }
@@ -114,6 +118,47 @@ pub fn read(text: &str, now: At) -> Option<Order> {
             return Some(Order::Done(
                 c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).into(),
             ));
+        }
+    }
+    static MARK: OnceLock<Regex> = OnceLock::new();
+    static CANCEL: OnceLock<Regex> = OnceLock::new();
+    static MOVE: OnceLock<Regex> = OnceLock::new();
+    if !t.trim_end().ends_with('?') {
+        let first = |c: &regex_lite::Captures| {
+            (1..c.len())
+                .find_map(|i| c.get(i))
+                .map_or(String::new(), |m| m.as_str().trim().to_string())
+        };
+        if let Some(c) = re(
+            &MARK,
+            r"^(?:tandai|tandain|centang|checklist)\s+(?:tugas\s+|soal\s+)?(.{3,60}?)\s+(?:sebagai\s+)?(?:sudah\s+|udah\s+)?(?:selesai|beres|kelar)(?:\s+(?:ya|dong|nih|deh))*$",
+        )
+        .captures(low)
+        {
+            return Some(Order::Done(first(&c)));
+        }
+        if let Some(c) = re(
+            &CANCEL,
+            r"^(?:batalin|batalkan|cancel)\s+(?:jadwal\s+|tugas\s+|acara\s+)?(.{3,80}?)(?:\s+(?:ya|dong|aja|deh))*$|^(.{3,80}?)\s+(?:batal|dibatalkan|dibatalin|nggak jadi|gak jadi|ga jadi|tidak jadi)(?:\s+(?:ya|aja|deh|nih))*$",
+        )
+        .captures(low)
+        {
+            return Some(Order::Cancel(first(&c)));
+        }
+        if let Some(c) = re(
+            &MOVE,
+            r"^(.{3,80}?)\s+(?:dipindah|dipindahkan|dipindahin|pindah|diundur|mundur|dimajukan|maju|diganti|ganti|digeser|geser)\s+(?:(?:ke|jadi|menjadi)\s+)+(.{3,60})$",
+        )
+        .captures(low)
+        .or_else(|| {
+            static MAKE: OnceLock<Regex> = OnceLock::new();
+            re(
+                &MAKE,
+                r"^(?:pindahin|pindahkan|undurin|undur|majuin|majukan|geserin|geser|ubah|ganti)\s+(?:jadwal\s+)?(.{3,80}?)\s+(?:ke|jadi|menjadi)\s+(.{3,60})$",
+            )
+            .captures(low)
+        }) {
+            return Some(Order::Move(c[1].trim().into(), c[2].trim().into()));
         }
     }
     static NOTE: OnceLock<Regex> = OnceLock::new();
@@ -670,6 +715,40 @@ mod tests {
                 _ => None,
             };
             assert_eq!(got.as_deref(), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn what_changes() {
+        let now = At::read("2026-12-25 09:10").unwrap();
+        let say = |s: &str| match read(s, now) {
+            Some(Order::Done(a)) => format!("selesai {a}"),
+            Some(Order::Cancel(a)) => format!("batal {a}"),
+            Some(Order::Move(a, b)) => format!("{a} > {b}"),
+            Some(_) => "lain".into(),
+            None => "-".into(),
+        };
+        for (s, want) in [
+            ("tandai tugas mockup selesai dong", "selesai mockup"),
+            (
+                "batalin rapat senin sama pak andi",
+                "batal rapat senin sama pak andi",
+            ),
+            ("rapat pak andi gak jadi ya", "batal rapat pak andi"),
+            (
+                "rapat sama Pak Andi pindah ke hari rabu jam 1 siang",
+                "rapat sama pak andi > hari rabu jam 1 siang",
+            ),
+            ("rapat senin diundur jadi selasa", "rapat senin > selasa"),
+            (
+                "Pindahin rapat pak andi ke jam 3 sore.",
+                "rapat pak andi > jam 3 sore",
+            ),
+            ("rapatnya batal nggak?", "-"),
+            ("kenapa rapatnya pindah ke rabu?", "-"),
+            ("mode rahasia", "lain"),
+        ] {
+            assert_eq!(say(s), want, "{s}");
         }
     }
 }

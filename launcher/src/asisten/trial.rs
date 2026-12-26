@@ -147,6 +147,29 @@ fn judge(want: &Value, got: &[read::Found], known: &[Item]) -> Vec<String> {
     wrong
 }
 
+/// the days and times of a note, as the tools set them right
+fn by_the_words(args: &Value, asked: &str, today: i64) -> Value {
+    let mut a = args.clone();
+    let of = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    if of("tanggal").is_empty() && of("batas").is_empty() && of("jam").is_empty() {
+        return a;
+    }
+    let mut i = Item {
+        kind: Kind::read(&of("jenis")).unwrap_or_default(),
+        date: of("tanggal"),
+        time: of("jam"),
+        due: of("batas"),
+        ..Item::default()
+    };
+    read::by_the_words(&mut i, asked, today);
+    for (k, v) in [("tanggal", &i.date), ("jam", &i.time), ("batas", &i.due)] {
+        if !v.is_empty() {
+            a[k] = json!(v);
+        }
+    }
+    a
+}
+
 /// Questions to the assistant: does it reach for the right tool, and what does it make of what that brings? In the
 /// words and by the rules of every day (talk.rs), only the tools answer from the file.
 fn questions(mind: &Mind, file: &str) -> i32 {
@@ -186,10 +209,22 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         ];
         let mut calls: Vec<String> = vec![];
         let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, false, false);
+        let mut must = false;
+        if let Some(
+            o @ (super::orders::Order::Done(_)
+            | super::orders::Order::Cancel(_)
+            | super::orders::Order::Move(..)),
+        ) = super::orders::read(ask, now)
+        {
+            println!("\n(every day this is done without the model: {o:?})");
+        }
         for round in 0..6 {
             let mut b = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": false}, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
             if round < 5 {
                 b["tools"] = json!(tools);
+                if std::mem::take(&mut must) {
+                    b["tool_choice"] = json!("required");
+                }
             }
             let mut s = match llm::ask(mind, b, &stop, &mut |_| {}) {
                 Ok(s) => s,
@@ -206,6 +241,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                     calls.push("(disuruh mengecek)".into());
                     msgs.push(json!({"role": "assistant", "content": s.text}));
                     msgs.push(json!({"role": "user", "content": talk::NOT_DONE}));
+                    must = talk::wants_doing(ask);
                     continue;
                 }
                 out = s.text;
@@ -218,7 +254,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 .collect();
             msgs.push(json!({"role": "assistant", "content": s.text, "tool_calls": l}));
             for c in &s.calls {
-                calls.push(format!("{}{}", c.name, c.args));
+                calls.push(format!("{}{}", c.name, by_the_words(&c.args, ask, now.day)));
                 did |= !talk::LOOKS.contains(&c.name.as_str());
                 let got = match &q["hasil"][&c.name] {
                     Value::String(t) => t.clone(),
@@ -251,17 +287,8 @@ fn questions(mind: &Mind, file: &str) -> i32 {
     i32::from(right == 0)
 }
 
-/// Voice: `<folder with .wav files and teks.tsv>`: how many words are heard wrong, and how much faster than spoken?
-fn hearing(root: &str, dir: &str, clips: &str) -> i32 {
-    let e = super::engine::Engine::new(
-        super::engine::EARS,
-        std::path::absolute(root)
-            .unwrap_or(root.into())
-            .join("bin/llama/llama-server"),
-        std::path::absolute(dir).unwrap_or(dir.into()),
-        std::path::PathBuf::from(dir).join("telinga.log"),
-        9429,
-    );
+/// Voice: a folder with .wav files and teks.tsv: how many words are heard wrong, and how much faster than spoken?
+fn hearing(e: &super::engine::Engine, id: &str, clips: &str) -> i32 {
     let plain = |s: &str| -> Vec<String> {
         s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -280,7 +307,7 @@ fn hearing(root: &str, dir: &str, clips: &str) -> i32 {
                 continue;
             };
             let t = std::time::Instant::now();
-            match e.hear(super::engine::EARS[0].id, &b, lang) {
+            match e.hear(id, &b, lang) {
                 Ok(got) => {
                     if n > 0 {
                         // (the first one also loads the model)
@@ -313,11 +340,100 @@ fn hearing(root: &str, dir: &str, clips: &str) -> i32 {
             }
         }
         println!(
-            "NILAI DENGAR bahasa \"{lang}\": {n} rekaman, {:.1}% kata salah, {:.1}x lebih cepat dari ucapan; {:?}",
+            "NILAI DENGAR bahasa \"{lang}\": {n} rekaman, {:.1}% kata salah, {:.1}x lebih cepat dari ucapan",
             100.0 * wrong as f64 / f64::max(words as f64, 1.0),
-            spoken / f64::max(took, 0.001),
-            e.state()
+            spoken / f64::max(took, 0.001)
         );
+    }
+    0
+}
+
+/// does it read a poster? In the words that are used for pictures in chats
+fn poster(mind: &Mind, file: &str, wanted: &Value) {
+    let Ok(b) = std::fs::read(file) else {
+        println!("no {file}");
+        return;
+    };
+    let t = std::time::Instant::now();
+    let body = json!({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": super::senses::SEEN},
+        {"type": "image_url", "image_url": {"url": super::senses::as_url(&b)}}]}],
+        "temperature": 0.1, "max_tokens": 400, "chat_template_kwargs": {"enable_thinking": false}});
+    match llm::ask(mind, body, &AtomicBool::new(false), &mut |_| {}) {
+        Ok(s) => {
+            let low = s.text.to_lowercase();
+            let ok = wanted
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.as_str())
+                .all(|w| regex_lite::Regex::new(w).unwrap().is_match(&low));
+            println!(
+                "\n### POSTER {} ({:.0} s, {:.1} token/detik)\n{}",
+                if ok { "ok" } else { "BAD" },
+                t.elapsed().as_secs_f64(),
+                s.speed,
+                s.text
+            );
+        }
+        Err(e) => println!("\n### POSTER BAD {e}"),
+    }
+}
+
+/// `pak <HomeSuite folder> <folder for models> <id> <cases.json> <tanya.json> <poster.jpg> <clips>`: one of our models,
+/// from the download to its answers, with the very options and words of every day
+fn pack(a: &[String]) -> i32 {
+    let [root, dir, id, cases, tanya, pic, clips] = a else {
+        eprintln!("pak: seven things are needed");
+        return 2;
+    };
+    let full = |p: &str| std::path::absolute(p).unwrap_or(p.into());
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let ears = super::engine::EARS.iter().any(|p| p.id == id);
+    let e = super::engine::Engine::new(
+        if ears {
+            super::engine::EARS
+        } else {
+            super::engine::PACKS
+        },
+        full(root).join(format!("bin/llama/llama-server{exe}")),
+        full(dir),
+        full(dir).join("mesin.log"),
+        9428,
+    );
+    if let Err(why) = e.fetch(id) {
+        println!("not fetched: {why}");
+        return 1;
+    }
+    for (name, size, sum) in e.sums(id) {
+        println!("FILE {name} {size} {sum}");
+    }
+    if ears {
+        return hearing(&e, id, clips);
+    }
+    match e.measure(id) {
+        Ok(s) => println!("{id}: {s:.1} tokens a second; {:?}", e.state()),
+        Err(why) => {
+            println!("{id}: {why}");
+            return 1;
+        }
+    }
+    let mind = match e.ready(id) {
+        Ok(m) => m,
+        Err(why) => {
+            println!("{id}: {why}");
+            return 1;
+        }
+    };
+    reading(&mind, cases, true);
+    questions(&mind, tanya);
+    let want = std::fs::read(tanya)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .unwrap_or_default();
+    poster(&mind, pic, &want["poster"]);
+    if e.state().ears {
+        hearing(&e, id, clips);
     }
     e.stop();
     0
@@ -361,10 +477,8 @@ pub fn main(args: &[String]) -> i32 {
             return engine(root, dir);
         }
     }
-    if let [what, root, dir, clips] = args {
-        if what == "dengar" {
-            return hearing(root, dir, clips);
-        }
+    if args.first().is_some_and(|a| a == "pak") {
+        return pack(&args[1..]);
     }
     let (Some(url), Some(file)) = (args.first(), args.get(1)) else {
         eprintln!("--asisten-uji <address, such as http://127.0.0.1:8080/v1> <cases.json>");
@@ -379,6 +493,11 @@ pub fn main(args: &[String]) -> i32 {
     if args.get(2).is_some_and(|a| a == "--tanya") {
         return questions(&mind, file);
     }
+    reading(&mind, file, args.iter().any(|a| a == "--semua"))
+}
+
+/// the chats: what would be noted of them, and what is
+fn reading(mind: &Mind, file: &str, show: bool) -> i32 {
     let cases: Value = match std::fs::read(file)
         .map_err(|e| e.to_string())
         .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
@@ -391,7 +510,6 @@ pub fn main(args: &[String]) -> i32 {
     };
     let stop = AtomicBool::new(false);
     let (mut right, mut all, mut tokens, mut seconds) = (0, 0, 0u64, 0.0);
-    let show = args.iter().any(|a| a == "--semua");
     for c in cases.as_array().into_iter().flatten() {
         let b = batch(c);
         let name = c["nama"].as_str().unwrap_or("?");
@@ -409,7 +527,7 @@ pub fn main(args: &[String]) -> i32 {
             continue;
         }
         let t = std::time::Instant::now();
-        let said = llm::fill(&mind, read::ask(&b), "catatan", read::FORM, 1500, &stop);
+        let said = llm::fill(mind, read::ask(&b), "catatan", read::FORM, 1500, &stop);
         let took = t.elapsed().as_secs_f64();
         match said {
             Err(e) => println!("BAD  {name}: {e}"),

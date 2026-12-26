@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""python tanya.py > tanya.json: questions to the assistant, for `HomeSuite-Server --asisten-uji <address> tanya.json --tanya`.
+"""python tanya.py > tanya.json: questions to the assistant, for `HomeSuite-Server --asisten-uji pak ...` (launcher/src/asisten/trial.rs).
 Each: the question; `alat`/`bukan`: what its calls must (not) look like; `hasil`: what a tool brings; `harus`/`jangan`: what
 the answer must (not) say. All of them regular expressions.
-python tanya.py poster <address>: does it read a poster?"""
-import base64, io, json, re, sys, time, urllib.request
+python tanya.py poster <file.jpg>: draws the poster that it is shown"""
+import io, json, sys
 
 T = []
 
@@ -63,23 +63,8 @@ def poster():
     return b.getvalue()
 
 
-def see(url):
-    src = open(__file__.replace("build/asisten/tanya.py", "launcher/src/asisten/senses.rs"), encoding="utf-8").read()
-    ask = re.search(r'const SEEN: &str = "([^"]+)"', src)[1]  # the very words of every day
-    pic = "data:image/jpeg;base64," + base64.b64encode(poster()).decode()
-    b = {"messages": [{"role": "user", "content": [{"type": "text", "text": ask}, {"type": "image_url", "image_url": {"url": pic}}]}], "temperature": 0.1, "max_tokens": 400, "chat_template_kwargs": {"enable_thinking": False}}
-    t = time.time()
-    try:
-        r = json.load(urllib.request.urlopen(urllib.request.Request(url + "/chat/completions", json.dumps(b).encode(), {"Content-Type": "application/json"}), timeout=1500))
-        said = r["choices"][0]["message"]["content"]
-        ok = all(re.search(x, said.lower()) for x in ("hackathon kesehatan", "18 januari", "6 februari", "gedung sate", r"40\.000\.000|40 juta", r"hackkesehatan\.id"))
-        print(f"### POSTER {'ok' if ok else 'BAD'} ({time.time() - t:.0f} s, {r['usage']['prompt_tokens']} token)\n{said}")
-    except Exception as e:
-        print("### POSTER BAD", e, getattr(e, "read", lambda: b"")()[:200])
-
-
 if sys.argv[1:2] == ["poster"]:
-    see(sys.argv[2].rstrip("/"))
+    open(sys.argv[2], "wb").write(poster())
 else:
     print(json.dumps({"nama": "Dedy", "sekarang": "2026-12-25 09:10", "ingatan": "- [k2m4] Alergi udang.\n- [p7q3] Pasangannya bernama Sinta, suka kafe yang tenang.\n",
-                      "dekat": '- [a7k2] jadwal "Rapat proposal dengan Pak Andi" 2026-12-28 10:00, di CV Maju Jaya\n- [z9x8] tugas "Revisi mockup booking", batas 2026-12-30\n', "tanya": T}, ensure_ascii=False, indent=1))
+                      "dekat": '- [a7k2] jadwal "Rapat proposal dengan Pak Andi" 2026-12-28 10:00, di CV Maju Jaya\n- [z9x8] tugas "Revisi mockup booking", batas 2026-12-30\n', "poster": ["hackathon kesehatan", "18 januari", "6 februari", "gedung sate", r"40\.000\.000|40 juta", r"hackkesehatan\.id"], "tanya": T}, ensure_ascii=False, indent=1))

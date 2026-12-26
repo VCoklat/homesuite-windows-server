@@ -74,6 +74,8 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
     let mut edits: HashMap<&str, &Value> = HashMap::new();
     // what was heard in a voice message stands in the assistant's note under it
     let mut heard: HashMap<&str, &str> = HashMap::new();
+    // and what was done at once, without the model
+    let mut settled: Vec<&str> = vec![];
     let mut l: Vec<Turn> = vec![];
     for e in events {
         if e["type"] != "m.room.message" {
@@ -101,6 +103,7 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
             if let (Some(id), Some(w)) = (own["heard"].as_str(), own["words"].as_str()) {
                 heard.insert(id, w);
             }
+            settled.extend(own["did"].as_str());
             let text = match &own["text"] {
                 Value::String(t) => t.clone(),
                 Value::Bool(false) => continue,
@@ -116,6 +119,9 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
             continue;
         }
         let Some(mut text) = text_of(c) else { continue };
+        if e["event_id"].as_str().is_some_and(|i| settled.contains(&i)) {
+            continue;
+        }
         let mut file = file_in(c);
         if let Some(w) = heard.get(e["event_id"].as_str().unwrap_or("")) {
             text = if is_voice(c) {
@@ -130,7 +136,13 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
         if who == owner
             && !matches!(
                 orders::read(&text, now),
-                None | Some(Order::Note(_) | Order::Done(_) | Order::List(..))
+                None | Some(
+                    Order::Note(_)
+                        | Order::Done(_)
+                        | Order::Cancel(_)
+                        | Order::Move(..)
+                        | Order::List(..)
+                )
             )
         {
             continue;
@@ -369,9 +381,21 @@ pub const LOOK_IT_UP: &str =
 pub fn claims(text: &str) -> bool {
     static DID: OnceLock<Regex> = OnceLock::new();
     DID.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:sudah|udah|telah|oke,?|baik,?|siap,?)\s+(?:saya\s+|aku\s+|ku\s*)?(?:di|ter|men?|ku)?(?:catat|ingat|simpan|hapus|ubah|pindah|tandai|jadwal|jadwalkan|perbarui|perbaharui|buatkan|kirimkan)\w*\b|\b(?:tugas|jadwal|catatan)\b[^.?!\n]{0,60}\b(?:sudah|udah)\s+(?:saya\s+|aku\s+)?(?:selesai|di\w+)\b").unwrap()
+        Regex::new(r"(?i)\b(?:dibatalkan|diubah|dipindah|dipindahkan|dijadwalkan ulang|ditandai|dicatat|disimpan|dihapus|diperbarui)\b|\b(?:sudah|udah|telah|oke,?|baik,?|siap,?)\s+(?:saya\s+|aku\s+|ku\s*)?(?:di|ter|men?|ku)?(?:catat|ingat|simpan|hapus|ubah|pindah|tandai|jadwal|jadwalkan|perbarui|perbaharui|buatkan|kirimkan)\w*\b|\b(?:tugas|jadwal|catatan)\b[^.?!\n]{0,60}\b(?:sudah|udah)\s+(?:saya\s+|aku\s+)?(?:selesai|di\w+)\b").unwrap()
     })
     .is_match(text)
+}
+
+/// Did the person ask for something to be done, and not only to know something?
+pub fn wants_doing(text: &str) -> bool {
+    static DO: OnceLock<Regex> = OnceLock::new();
+    let t = text.trim();
+    !t.ends_with('?')
+        && DO
+            .get_or_init(|| {
+                Regex::new(r"(?i)\b(?:di)?(?:catat|catet|tandai|tandain|batal|batalin|batalkan|pindah|pindahin|pindahkan|ubah|ganti|hapus|hapusin|undur|majukan|majuin|jadwalkan|jadwalin|masukkan|masukin|tambahkan|tambahin|simpan|simpen|ingatkan|ingetin|ingat|lupakan|buatkan|buatin|bikinin|bikinkan|selesai|beres)\b").unwrap()
+            })
+            .is_match(t)
 }
 
 /// a message that grows
@@ -556,7 +580,7 @@ impl Asisten {
         }
         if said {
             if let Some(o) = orders::read(&text, At::now()) {
-                if self.obey(&room, group, o).await {
+                if self.obey(&room, group, &id, o).await {
                     return;
                 }
             }
@@ -637,8 +661,85 @@ impl Asisten {
         }
     }
 
+    /// the one open thing that these words mean, if it is just one: otherwise the model looks into it
+    fn meant(&self, what: &str) -> Option<Item> {
+        let days: Vec<String> = dates::days_in(what, At::now().day)
+            .into_iter()
+            .map(crate::util::date_of)
+            .collect();
+        let what = read::without_days(what);
+        self.with(|d| {
+            let mut l: Vec<(f64, &Item)> = d
+                .items
+                .iter()
+                .filter(|i| i.open())
+                .filter(|i| days.is_empty() || days.contains(&i.date) || days.contains(&i.due))
+                .map(|i| {
+                    let all = format!("{} {} {} {}", i.title, i.client, i.who, i.place);
+                    (read::alike(&what, &all), i)
+                })
+                .filter(|x| x.0 >= 0.6)
+                .collect();
+            l.sort_by(|a, b| b.0.total_cmp(&a.0));
+            match l[..] {
+                [(_, i)] => Some(i.clone()),
+                [(a, i), (b, _), ..] if a > b => Some(i.clone()),
+                _ => None,
+            }
+        })
+    }
+
+    /// moves something to the day and time that were said; its id, and what to say
+    fn moved(&self, what: &str, to: &str) -> Option<(String, String)> {
+        let now = At::now();
+        let (days, times) = (dates::days_in(to, now.day), dates::times_in(to));
+        if days.len() > 1 || times.len() > 1 || days.is_empty() && times.is_empty() {
+            return None;
+        }
+        let was = self.meant(what).filter(|i| i.every.is_empty())?;
+        let day = days.first().map(|d| crate::util::date_of(*d));
+        let time = times.first().map(|m| {
+            // "jam 1" is in the afternoon, unless it is said otherwise
+            let early = *m < 7 * 60
+                && !["pagi", "subuh", "malam", "malem", "dini"]
+                    .iter()
+                    .any(|w| to.contains(w));
+            At {
+                day: 0,
+                min: if early { m + 720 } else { *m },
+            }
+            .clock()
+        });
+        let new = self.with(|d| {
+            let i = d.item(&was.id)?;
+            if let Some(day) = day {
+                let at = if i.kind == Kind::Task || i.date.is_empty() {
+                    &mut i.due
+                } else {
+                    &mut i.date
+                };
+                *at = day;
+                i.until_date.clear();
+            }
+            if let Some(time) = time {
+                i.time = time;
+                i.until_time.clear();
+            }
+            i.reminded.clear();
+            i.hand = true;
+            i.changed = crate::email::now_ms();
+            Some(i.clone())
+        })?;
+        self.save();
+        let say = |i: &Item| i.human(now.day).replace('*', "");
+        Some((
+            new.id.clone(),
+            format!("Dipindah: **{}**\nTadinya: {}", say(&new), say(&was)),
+        ))
+    }
+
     /// true: done, nothing more to say
-    async fn obey(self: &Arc<Self>, room: &str, group: bool, o: Order) -> bool {
+    async fn obey(self: &Arc<Self>, room: &str, group: bool, event: &str, o: Order) -> bool {
         let quiet = json!({"text": false});
         match o {
             Order::Stop => {
@@ -825,30 +926,37 @@ impl Asisten {
                 self.say(room, &t, quiet).await;
             }
             Order::Note(text) => return self.note_down(room, &text).await,
+            Order::Done(what) | Order::Cancel(what) if self.meant(&what).is_none() => return false,
             Order::Done(what) => {
-                // just one that is meant: otherwise the model looks into it
-                let ids = self.with(|d| {
-                    let mut l: Vec<(f64, String)> = d
-                        .items
-                        .iter()
-                        .filter(|i| i.open())
-                        .map(|i| {
-                            let all = format!("{} {}", i.title, i.client);
-                            (read::alike(&what, &all), i.id.clone())
-                        })
-                        .filter(|x| x.0 >= 0.6)
-                        .collect();
-                    l.sort_by(|a, b| b.0.total_cmp(&a.0));
-                    match l[..] {
-                        [_] => Some(l[0].1.clone()),
-                        [ref a, ref b, ..] if a.0 > b.0 => Some(a.1.clone()),
-                        _ => None,
-                    }
-                });
-                let Some(id) = ids else { return false };
+                let id = self.meant(&what).map_or(String::new(), |i| i.id);
                 let t = self.mark(&[id.clone()], "selesai");
-                self.say(room, &t, json!({"text": false, "items": [id]}))
-                    .await;
+                self.say(
+                    room,
+                    &t,
+                    json!({"text": false, "did": event, "items": [id]}),
+                )
+                .await;
+            }
+            Order::Cancel(what) => {
+                let id = self.meant(&what).map_or(String::new(), |i| i.id);
+                let t = self.mark(&[id.clone()], "batal");
+                self.say(
+                    room,
+                    &t,
+                    json!({"text": false, "did": event, "items": [id]}),
+                )
+                .await;
+            }
+            Order::Move(what, to) => {
+                let Some((id, t)) = self.moved(&what, &to) else {
+                    return false;
+                };
+                self.say(
+                    room,
+                    &t,
+                    json!({"text": false, "did": event, "items": [id]}),
+                )
+                .await;
             }
         }
         true
@@ -1135,7 +1243,7 @@ impl Asisten {
                 None => format!(
                     "{}. Pengingat, daftar, dan ingatan tetap jalan tanpa itu (tulis *bantuan*).",
                     if self.engine.there() {
-                        "model AI-nya belum ada. Balas *siapkan* untuk mengunduhnya sekali saja (kira-kira 3 GB)".to_string()
+                        format!("model AI-nya belum ada. Balas *siapkan* untuk mengunduhnya sekali saja ({})", self.engine.how_much())
                     } else {
                         format!("mesin AI-nya (bin\\llama) belum ada di folder HomeSuite. Jalankan Update.cmd, atau pakai AI online di [halaman Asisten]({}/#model)", page::HERE)
                     }
@@ -1213,6 +1321,7 @@ impl Asisten {
         }
         // was anything written down, changed or made? And was it told already that it was not?
         let (mut did, mut told) = (false, !mind.local || !offered("catat"));
+        let mut must = false;
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
         let mut last = Said::default();
@@ -1228,6 +1337,9 @@ impl Asisten {
             // at the end it has to say something
             if round < 8 && !tools.is_empty() {
                 body["tools"] = json!(tools);
+                if std::mem::take(&mut must) {
+                    body["tool_choice"] = json!("required");
+                }
             }
             let mut said = self.stream(&mind, body, stop, draft).await?;
             settle(&mut said, &tools);
@@ -1236,6 +1348,7 @@ impl Asisten {
                     told = true;
                     msgs.push(json!({"role": "assistant", "content": said.text}));
                     msgs.push(json!({"role": "user", "content": NOT_DONE}));
+                    must = wants_doing(asked);
                     continue;
                 }
                 last = said;
@@ -1860,6 +1973,24 @@ mod tests {
     }
 
     #[test]
+    fn asked_to_do_something() {
+        for s in [
+            "tandai tugas mockup selesai dong",
+            "batalin rapat senin",
+            "btw jumat depan aku cuti, tolong dicatat ya",
+        ] {
+            assert!(wants_doing(s), "{s}");
+        }
+        for s in [
+            "rapatnya udah dicatat belum?",
+            "senin aku ada apa",
+            "harga emas",
+        ] {
+            assert!(!wants_doing(s), "{s}");
+        }
+    }
+
+    #[test]
     fn what_was_not_done() {
         for s in [
             "Tugas \"Revisi mockup booking\" sudah selesai.",
@@ -1867,6 +1998,8 @@ mod tests {
             "Sudah diingat.",
             "Baik, jadwalnya sudah saya pindahkan ke Rabu.",
             "Sudah saya simpan.",
+            "Rapat proposal dengan Pak Andi tanggal 28 dibatalkan.",
+            "jadwal \"Rapat\" di CV Maju Jaya diubah menjadi Rabu jam 13:00.",
         ] {
             assert!(claims(s), "{s}");
         }

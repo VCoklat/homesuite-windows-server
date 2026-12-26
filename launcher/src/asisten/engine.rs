@@ -23,33 +23,143 @@ pub struct Pack {
     pub id: &'static str,
     pub name: &'static str,
     pub about: &'static str,
-    /// its files: the address, how many bytes, and their SHA-256. The one with "mmproj" in its name are its eyes
+    /// what the graphics card holds when all of it fits there: its layers, the talk, its eyes (MB); and how much of it
+    /// is read for every word
+    pub card: u32,
+    pub reads: u32,
+    /// a mixture of experts, most of which stay in the PC's memory: how much of that the PC needs (GB). 0: no such one
+    pub ram: u32,
+    /// is only fetched when the person asks for it on the page
+    pub asked: bool,
+    /// its files: the address, how many bytes, and their SHA-256. The one with "mmproj" in its name are its eyes; "mtp"
+    /// is a small helper that guesses the next words, which the model then only has to check: the same text, sooner
     pub files: &'static [(&'static str, u64, &'static str)],
 }
 
 /// the most capable first (build/asisten: what they do with chats like the ones here)
 pub static PACKS: &[Pack] = &[
     Pack {
-        id: "bonsai-9b",
-        name: "Bonsai 2 9B",
-        about: "paling pintar yang muat di kartu grafis 4 GB; bisa melihat gambar",
+        id: "qwen4-35b",
+        name: "Qwen4 35B A3B",
+        about: "jauh lebih pintar, tapi besar: unduhan 24 GB, perlu RAM 24 GB. Kecepatannya baru diketahui setelah dicoba di laptop ini",
+        card: 3300,
+        reads: 2600,
+        ram: 24,
+        asked: true,
         files: &[
-            ("https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf", 0, ""),
-            ("https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-mmproj-Q8_0.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
+        ],
+    },
+    Pack {
+        id: "gemma4-e4b",
+        name: "Gemma 4 E4B",
+        about: "pilihan utama untuk kartu grafis 4 GB: lancar berbahasa Indonesia, bisa melihat gambar",
+        card: 3150,
+        reads: 2620,
+        ram: 0,
+        asked: false,
+        files: &[
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mtp-gemma-4-E4B-it.gguf", 0, ""),
+        ],
+    },
+    Pack {
+        id: "gemma4-e2b",
+        name: "Gemma 4 E2B",
+        about: "lebih kecil dan lebih cepat, untuk PC tanpa kartu grafis; kurang pandai memakai alat",
+        card: 1750,
+        reads: 1450,
+        ram: 0,
+        asked: false,
+        files: &[
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mtp-gemma-4-E2B-it.gguf", 0, ""),
         ],
     },
 ];
 
 /// what hears voice messages: small enough for the processor alone, so that the graphics card stays free for the other
-pub static EARS: &[Pack] = &[Pack {
-    id: "pendengaran",
-    name: "Qwen3-ASR 0.6B",
-    about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
-    files: &[
-        ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf", 0, ""),
-        ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 0, ""),
-    ],
-}];
+pub static EARS: &[Pack] = &[
+    Pack {
+        id: "pendengaran",
+        name: "Qwen3-ASR 0.6B",
+        about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
+        card: 0,
+        reads: 0,
+        ram: 0,
+        asked: false,
+        files: &[
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf", 804_749_536, "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 214_392_544, "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d"),
+        ],
+    },
+    Pack {
+        id: "pendengaran-besar",
+        name: "Qwen3-ASR 1.7B",
+        about: "mendengar lebih teliti, tapi lebih lambat",
+        card: 0,
+        reads: 0,
+        ram: 0,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf", 0, ""),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 0, ""),
+        ],
+    },
+];
+
+/// the SHA-256 of a file
+fn sum_of(file: &Path) -> Result<String, String> {
+    let mut f = fs::File::open(file).map_err(|e| e.to_string())?;
+    let mut h = Sha256::new();
+    let mut b = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut b).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(crate::update::hex(&h.finalize()));
+        }
+        h.update(&b[..n]);
+    }
+}
+
+/// a file that goes with a model, and is none itself
+fn helper(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("mmproj") || n.starts_with("mtp-")
+}
+
+/// how many tokens a second another model would write here, told from one that was measured (`speed`): what fits on the
+/// card is read as fast as that one was, the rest from the PC's memory (`ram`, GB a second)
+fn guess(known: &Pack, speed: f64, other: &Pack, room: u32, ram: f64) -> f64 {
+    let card = f64::from(known.reads) * speed;
+    let over = f64::from(other.card.saturating_sub(room)).min(other.reads.into());
+    let on = f64::from(other.reads) - over;
+    1.0 / (on / card + over / (ram * 1000.0))
+}
+
+/// how fast this PC's memory is read by a few threads, in GB a second; the engine reaches about two thirds of it
+fn ram_speed() -> f64 {
+    let n = std::thread::available_parallelism()
+        .map_or(2, |n| n.get() / 2)
+        .clamp(1, 8);
+    const WORDS: usize = 6 << 20;
+    let mut l: Vec<Vec<u64>> = (0..n).map(|i| vec![i as u64 + 1; WORDS]).collect();
+    let t = Instant::now();
+    std::thread::scope(|s| {
+        for v in &mut l {
+            s.spawn(|| {
+                for _ in 0..3 {
+                    std::hint::black_box(v.iter().fold(0u64, |a, x| a.wrapping_add(*x)));
+                }
+            });
+        }
+    });
+    (n * 3 * WORDS * 8) as f64 / 1e9 / t.elapsed().as_secs_f64().max(1e-6)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Phase {
@@ -79,6 +189,11 @@ pub struct State {
     pub why: String,
     /// tokens a second, by model, as measured on this PC
     pub speeds: BTreeMap<String, f64>,
+    /// models that are faster here without their helper
+    pub alone: Vec<String>,
+    /// the memory of the graphics card, once it was asked for
+    #[serde(skip)]
+    room: Option<u32>,
     /// what it runs on, in the engine's words
     pub device: String,
     /// how long a talk may be, in tokens
@@ -116,7 +231,7 @@ impl Engine {
         port: u16,
     ) -> Arc<Engine> {
         let _ = fs::create_dir_all(&dir);
-        let speeds = fs::read(dir.join("kecepatan.json"))
+        let known: Value = fs::read(dir.join("kecepatan.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -128,7 +243,8 @@ impl Engine {
             port,
             key: random_token(24),
             st: Mutex::new(State {
-                speeds,
+                speeds: serde_json::from_value(known["speeds"].clone()).unwrap_or_default(),
+                alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
                 ..State::default()
             }),
             child: Mutex::new(None),
@@ -156,8 +272,14 @@ impl Engine {
         p.files
             .iter()
             .map(|(u, n, h)| {
+                let name = u.rsplit('/').next().unwrap_or("");
                 (
-                    PathBuf::from(u.rsplit('/').next().unwrap_or("")),
+                    // "mmproj-F16.gguf" is called that for every model
+                    if name.starts_with("mmproj-F16") {
+                        PathBuf::from(format!("mmproj-{}.gguf", p.id))
+                    } else {
+                        PathBuf::from(name)
+                    },
                     *u,
                     *n,
                     *h,
@@ -195,7 +317,7 @@ impl Engine {
                 n.extension()
                     .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
                     && !ours.contains(n)
-                    && !n.to_string_lossy().to_lowercase().contains("mmproj")
+                    && !helper(&n.to_string_lossy())
             })
             .map(|n| n.to_string_lossy().into_owned())
             .collect();
@@ -210,7 +332,7 @@ impl Engine {
             .packs
             .iter()
             .map(|p| {
-                json!({"id": p.id, "name": p.name, "about": p.about, "here": self.has(p.id),
+                json!({"id": p.id, "name": p.name, "about": p.about, "here": self.has(p.id), "asked": p.asked,
                        "size": p.files.iter().map(|f| f.1).sum::<u64>(), "speed": st.speeds.get(p.id)})
             })
             .collect();
@@ -302,10 +424,11 @@ impl Engine {
                 std::iter::once(f).chain(eyes).collect()
             }
         };
-        let eyes = name.iter().find(|n| n.to_lowercase().contains("mmproj"));
+        let of = |w: &str| name.iter().find(|n| n.to_lowercase().contains(w));
+        let (eyes, quick) = (of("mmproj"), of("mtp-"));
         let main = name
             .iter()
-            .find(|n| !n.to_lowercase().contains("mmproj"))
+            .find(|n| !helper(n))
             .ok_or("tidak ada file modelnya")?;
         self.set(|s| {
             s.phase = Phase::Loading;
@@ -330,6 +453,8 @@ impl Engine {
             c.args(["-c", "16384"])
                 // as much on the graphics card as fits, leaving a little for the screen
                 .args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
+                // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
+                .arg("--moe-cache-fit")
                 .args(["--cache-ram", "1024"])
                 // a quarter of an hour unused: its memory goes back
                 .args(["--sleep-idle-seconds", "900"]);
@@ -339,7 +464,26 @@ impl Engine {
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
         if let Some(e) = eyes {
-            c.arg("--mmproj").arg(self.dir.join(e));
+            let e = self.dir.join(e);
+            let size = fs::metadata(&e).map_or(0, |m| m.len() >> 20) as u32;
+            let card = self
+                .packs
+                .iter()
+                .find(|p| p.id == model)
+                .map_or(0, |p| p.card);
+            // its eyes only look now and then: they do not take the card's memory from what is read for every word
+            if card > 0 && card + size > self.room() {
+                c.arg("--no-mmproj-offload");
+            }
+            c.arg("--mmproj").arg(e);
+        }
+        if let Some(q) = quick.filter(|_| !self.state().alone.iter().any(|a| a == model)) {
+            c.arg("-md").arg(self.dir.join(q)).args([
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                "1",
+            ]);
         }
         let child = c
             .spawn()
@@ -529,17 +673,7 @@ impl Engine {
             self.pause(3)?;
         }
         if !sum.is_empty() {
-            let mut f = fs::File::open(&part).map_err(|e| e.to_string())?;
-            let mut h = Sha256::new();
-            let mut b = vec![0u8; 1 << 20];
-            loop {
-                let n = f.read(&mut b).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    break;
-                }
-                h.update(&b[..n]);
-            }
-            if crate::update::hex(&h.finalize()) != sum {
+            if sum_of(&part)? != sum {
                 let _ = fs::remove_file(&part);
                 return Err("unduhannya rusak; coba lagi".into());
             }
@@ -625,6 +759,25 @@ impl Engine {
         Ok(())
     }
 
+    /// the files of a model as they lie here: name, bytes, SHA-256 (for the trial)
+    pub fn sums(&self, id: &str) -> Vec<(String, u64, String)> {
+        let Some(p) = self.packs.iter().find(|p| p.id == id) else {
+            return vec![];
+        };
+        Engine::files_of(p)
+            .into_iter()
+            .filter_map(|f| {
+                let to = self.dir.join(&f.0);
+                let sum = sum_of(&to).ok()?;
+                Some((
+                    f.1.to_string(),
+                    fs::metadata(&to).map_or(0, |m| m.len()),
+                    sum,
+                ))
+            })
+            .collect()
+    }
+
     pub fn forget(&self, id: &str) {
         if self.state().model == id {
             self.stop();
@@ -643,15 +796,55 @@ impl Engine {
         }
     }
 
-    /// how fast it writes here
+    /// how fast it writes here; with its helper and without, if it has one
     pub fn measure(&self, id: &str) -> Result<f64, String> {
+        self.set(|s| s.alone.retain(|a| a != id));
+        let mut speed = self.measured(id)?;
+        let helped = self
+            .packs
+            .iter()
+            .find(|p| p.id == id)
+            .is_some_and(|p| p.files.iter().any(|f| f.0.contains("/mtp-")));
+        if helped {
+            self.set(|s| s.alone.push(id.into()));
+            self.stop();
+            match self.measured(id) {
+                Ok(s) if s > speed => speed = s,
+                // the helper does help
+                _ => {
+                    self.set(|s| s.alone.retain(|a| a != id));
+                    self.stop();
+                }
+            }
+        }
+        self.set(|s| {
+            s.speeds.insert(id.into(), (speed * 10.0).round() / 10.0);
+        });
+        let st = self.state();
+        let _ = fs::write(
+            self.dir.join("kecepatan.json"),
+            serde_json::to_vec_pretty(&json!({"speeds": st.speeds, "alone": st.alone}))
+                .unwrap_or_default(),
+        );
+        Ok(speed)
+    }
+
+    fn measured(&self, id: &str) -> Result<f64, String> {
         let mind = self.ready(id)?;
         self.set(|s| s.phase = Phase::Measuring);
+        // (a tiny model, as in the trials, takes less at once)
+        let ctx = self.state().ctx;
+        let rules = super::read::ask(&super::trial::sample())[0]["content"].clone();
+        let rules = if ctx < 4096 {
+            json!(super::docs::cut(rules.as_str().unwrap_or(""), ctx / 2))
+        } else {
+            rules
+        };
         let ask = |most: u32| {
             llm::ask(
                 &mind,
                 json!({"messages": [
-                    {"role": "system", "content": super::read::ask(&super::trial::sample())[0]["content"]},
+                    {"role": "system", "content": rules},
                     {"role": "user", "content": "Ceritakan dengan rinci cara menyiapkan rapat dengan klien, dari undangan sampai tindak lanjut."}],
                     "max_tokens": most, "ignore_eos": true, "temperature": 0.5, "chat_template_kwargs": {"enable_thinking": false}}),
                 &AtomicBool::new(false),
@@ -663,13 +856,6 @@ impl Engine {
         self.set(|s| s.phase = Phase::Ready);
         let (reading, r) = r?;
         println!("{id}: {:.1} tokens a second, reads {reading:.0}", r.speed);
-        self.set(|s| {
-            s.speeds.insert(id.into(), (r.speed * 10.0).round() / 10.0);
-        });
-        let _ = fs::write(
-            self.dir.join("kecepatan.json"),
-            serde_json::to_vec_pretty(&self.state().speeds).unwrap_or_default(),
-        );
         Ok(r.speed)
     }
 
@@ -731,42 +917,127 @@ impl Engine {
         Ok(v["text"].as_str().unwrap_or("").trim().to_string())
     }
 
-    /// Finds the model for this PC: the first in the list that is fast enough, else the fastest that was tried.
-    /// `on` hears what happens. Blocks.
-    pub fn choose(&self, on: &dyn Fn(String)) -> Result<String, String> {
-        let mut best: Option<(String, f64)> = None;
-        for p in self.packs {
-            let known = self.state().speeds.get(p.id).copied();
-            let speed = match known {
-                Some(s) if self.has(p.id) || s < FAST => s,
-                _ => {
-                    if !self.has(p.id) {
-                        on(format!("Mengunduh {}…", p.name));
-                        self.fetch(p.id)?;
-                    }
-                    on(format!("Mencoba {} di laptop ini…", p.name));
-                    match self.measure(p.id) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            on(format!("{} tidak bisa dipakai di sini: {e}", p.name));
-                            continue;
-                        }
-                    }
-                }
-            };
-            if speed >= FAST {
-                return Ok(p.id.into());
-            }
-            on(format!(
-                "{}: {speed:.0} token per detik, terlalu lambat di sini.",
-                p.name
-            ));
-            if self.has(p.id) && best.as_ref().map_or(true, |b| speed > b.1) {
-                best = Some((p.id.into(), speed));
+    /// the memory of the graphics card (MB), without what the screen and others need; 0 without a card
+    pub fn room(&self) -> u32 {
+        if let Some(r) = self.state().room {
+            return r;
+        }
+        let r = self.ask_room();
+        self.set(|s| s.room = Some(r));
+        r
+    }
+
+    fn ask_room(&self) -> u32 {
+        let out = hidden_command(&self.exe)
+            .arg("--list-devices")
+            .current_dir(self.exe.parent().unwrap_or(Path::new(".")))
+            .stdin(std::process::Stdio::null())
+            .output();
+        let t = out.map_or(String::new(), |o| {
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        });
+        // "  Vulkan0: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)"
+        t.lines()
+            .filter_map(|l| {
+                let all = l.rsplit_once(" (")?.1.split_once(" MiB,")?.0;
+                all.trim().parse::<u32>().ok()
+            })
+            .max()
+            .map_or(0, |m| m - m / 12 - 150)
+    }
+
+    /// how much is fetched before it can begin, in words
+    pub fn how_much(&self) -> String {
+        let room = self.room();
+        let l: Vec<&Pack> = self.packs.iter().filter(|p| !p.asked).collect();
+        let p = l.iter().find(|p| p.card <= room).or(l.last());
+        let n: u64 = p.map_or(0, |p| p.files.iter().map(|f| f.1).sum());
+        if n == 0 {
+            "beberapa GB".into()
+        } else {
+            format!("sekitar {:.0} GB", n as f64 / 1e9)
+        }
+    }
+
+    /// how fast a model is here, fetched and tried if that is not known
+    fn speed_of(&self, p: &Pack, on: &dyn Fn(String)) -> Result<f64, String> {
+        if let Some(s) = self.state().speeds.get(p.id).copied() {
+            if self.has(p.id) || s < FAST {
+                return Ok(s);
             }
         }
-        best.map(|b| b.0)
-            .ok_or("tidak ada model yang jalan di laptop ini".into())
+        if !self.has(p.id) {
+            on(format!("Mengunduh {}…", p.name));
+            self.fetch(p.id)?;
+        }
+        on(format!("Mencoba {} di laptop ini…", p.name));
+        self.measure(p.id)
+    }
+
+    /// Finds the model for this PC, the most capable one that is fast enough: first one that fits on the graphics card,
+    /// then better ones if they would be fast enough too. `on` hears what happens. Blocks.
+    pub fn choose(&self, on: &dyn Fn(String)) -> Result<String, String> {
+        let l: Vec<&Pack> = self.packs.iter().filter(|p| !p.asked).collect();
+        let room = self.room();
+        let begin = l
+            .iter()
+            .position(|p| p.ram == 0 && p.card <= room)
+            .unwrap_or(l.len().saturating_sub(1));
+        println!("the graphics card has room for {room} MB");
+        let mut why = "tidak ada model yang jalan di laptop ini".to_string();
+        let mut best: Option<(&Pack, f64)> = None;
+        for p in &l[begin..] {
+            match self.speed_of(p, on) {
+                Ok(s) => {
+                    if best.map_or(true, |b| s > b.1) {
+                        best = Some((p, s));
+                    }
+                    if s >= FAST {
+                        break;
+                    }
+                    on(format!(
+                        "{}: {s:.0} token per detik, terlalu lambat di sini.",
+                        p.name
+                    ));
+                }
+                // no more than it could not be fetched: the next one could not either
+                Err(e) if !self.has(p.id) => {
+                    why = e;
+                    break;
+                }
+                Err(e) => {
+                    on(format!("{} tidak bisa dipakai di sini: {e}", p.name));
+                    why = e;
+                }
+            }
+        }
+        let Some((known, speed)) = best else {
+            return Err(why);
+        };
+        if speed >= FAST {
+            let ram = ram_speed() * 0.65;
+            for p in &l[..begin] {
+                let would = guess(known, speed, p, room, ram);
+                println!(
+                    "{} would write about {would:.0} tokens a second here (memory {ram:.0} GB/s)",
+                    p.id
+                );
+                let tried = self.state().speeds.get(p.id).copied();
+                if tried.unwrap_or(would) < FAST {
+                    continue;
+                }
+                match self.speed_of(p, on) {
+                    Ok(s) if s >= FAST => return Ok(p.id.into()),
+                    Ok(s) => {
+                        // too slow after all: its place on the disk is given back
+                        println!("{}: only {s:.1}", p.id);
+                        self.forget(p.id);
+                    }
+                    Err(e) => println!("{}: {e}", p.id),
+                }
+            }
+        }
+        Ok(known.id.into())
     }
 }
 
@@ -794,5 +1065,35 @@ impl Engine {
 impl Drop for Talking<'_> {
     fn drop(&mut self) {
         self.0.talking.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn pack(card: u32, reads: u32) -> Pack {
+        Pack {
+            id: "x",
+            name: "X",
+            about: "",
+            card,
+            reads,
+            ram: 0,
+            asked: false,
+            files: &[],
+        }
+    }
+
+    #[test]
+    fn how_fast_another_one_would_be() {
+        let small = pack(3400, 2700);
+        // fits as well: only its size counts
+        let g = guess(&small, 30.0, &pack(3600, 3240), 3700, 13.0);
+        assert!((g - 25.0).abs() < 0.1, "{g}");
+        // a gigabyte of it stays in slow memory
+        let g = guess(&small, 30.0, &pack(4700, 3300), 3700, 13.0);
+        assert!((9.0..11.0).contains(&g), "{g}");
+        assert!(ram_speed() > 0.5);
     }
 }

@@ -363,6 +363,18 @@ impl Asisten {
         if word.is_empty() {
             return Err("kata yang dicari kosong".into());
         }
+        // the name of a chat or of somebody, and no word: then that chat is meant
+        if chat.is_empty() {
+            let same = |n: &str| {
+                let n = n.to_lowercase();
+                let n = n.split(" (").next().unwrap_or("").trim().to_string();
+                let w = word.to_lowercase();
+                n == w || w.split_whitespace().count() > 1 && n.starts_with(&w)
+            };
+            if self.chats_named(word).iter().any(|c| same(&c.1)) {
+                return self.read_chat(word, "", "").await;
+            }
+        }
         let mut filter = json!({"limit": 25, "types": ["m.room.message"]});
         if !chat.is_empty() {
             let rooms: Vec<String> = self.chats_named(chat).into_iter().map(|r| r.0).collect();

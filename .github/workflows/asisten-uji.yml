@@ -1,5 +1,6 @@
-# Which model reads and helps best in Indonesian? Runs the assistant's own words, tools and checks against the models
-# named in build/asisten/uji.txt, whenever something in build/asisten changes. Nothing here goes into a release.
+# Which model reads, helps and hears best in Indonesian? Runs the assistant's own words, tools and checks with the models
+# named in build/asisten/uji.txt, from the download to the answers and with the very options of every day, whenever something
+# in build/asisten changes. Nothing here goes into a release.
 name: asisten-uji
 
 on:
@@ -24,47 +25,22 @@ jobs:
           workspaces: launcher
       - id: m
         run: |
-          # name, then the addresses of its files
           python3 - <<'PY' | tee -a "$GITHUB_OUTPUT"
-          import json
-          rows = [l.split() for l in open("build/asisten/uji.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]
-          print("engine=" + next(r[1] for r in rows if r[0] == "mesin"))
-          print("models=" + json.dumps([{"name": r[0], "files": " ".join(r[1:])} for r in rows if r[0] != "mesin"]))
+          import json, re
+          print("engine=" + re.search(r"^LLAMACPP=(\S+)", open("UPSTREAM.env").read(), re.M)[1])
+          print("models=" + json.dumps([l.split()[0] for l in open("build/asisten/uji.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]))
           PY
       - name: The launcher, for its trial
         working-directory: launcher
         run: cargo build --release --locked
-      - uses: actions/upload-artifact@v6
-        with:
-          name: launcher
-          path: launcher/target/release/HomeSuite-Server
-          retention-days: 1
-
-  # how well does it hear, on the processor alone? With recordings of read sentences (FLEURS, Google, CC BY 4.0)
-  dengar:
-    needs: siapkan
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with:
-          name: launcher
-      - name: Engine, model, recordings
-        env:
-          ENGINE: ${{ needs.siapkan.outputs.engine }}
+      # recordings of read sentences (FLEURS, Google, CC BY 4.0): forty in Indonesian, six in English
+      - name: Recordings
         run: |
-          grep -m1 "model name" /proc/cpuinfo; nproc; sudo apt-get install -y -qq ffmpeg >/dev/null
-          mkdir -p bin/llama model klip
-          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
-          cp -a "$(dirname "$(find . -name llama-server -type f | head -1)")"/. bin/llama/
-          for f in $(grep -o 'https://huggingface.co/ggml-org/Qwen3-ASR[^"]*' launcher/src/asisten/engine.rs); do
-            echo "$f"; curl -sSI "$f" | grep -iE "^x-linked-(size|etag)" || true
-            curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"
-          done
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
+          mkdir klip
           for l in id_id en_us; do
-            curl -sSfL "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/dev.tsv" -o $l.tsv
-            mkdir $l; curl -sSfL "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/audio/dev.tar.gz" | tar xz -C $l --strip-components=1
+            curl -sSfL --retry 5 "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/dev.tsv" -o $l.tsv
+            mkdir $l; curl -sSfL --retry 5 "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/audio/dev.tar.gz" | tar xz -C $l --strip-components=1
             n=40; [ $l = en_us ] && n=6
             python3 - $l $n <<'PY' >> klip/teks.tsv
           import subprocess, sys
@@ -77,9 +53,13 @@ jobs:
               print(f"{l}-{c[1]}\t{c[2]}")
           PY
           done
-          wc -l klip/teks.tsv; du -sh klip
-      - name: Hearing
-        run: chmod +x HomeSuite-Server; ./HomeSuite-Server --asisten-uji dengar . model klip; tail -15 klip/../model/telinga.log
+          python3 build/asisten/kasus.py > kasus.json; python3 build/asisten/tanya.py > tanya.json; python3 build/asisten/tanya.py poster poster.jpg
+          mkdir uji; mv klip kasus.json tanya.json poster.jpg launcher/target/release/HomeSuite-Server uji/; du -sh uji
+      - uses: actions/upload-artifact@v6
+        with:
+          name: uji
+          path: uji
+          retention-days: 1
 
   uji:
     needs: siapkan
@@ -89,43 +69,20 @@ jobs:
       fail-fast: false
       matrix:
         model: ${{ fromJson(needs.siapkan.outputs.models) }}
-    name: ${{ matrix.model.name }}
+    name: ${{ matrix.model }}
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v6
         with:
-          name: launcher
-      - name: Engine and model
+          name: uji
+      - name: Engine
         env:
           ENGINE: ${{ needs.siapkan.outputs.engine }}
-          FILES: ${{ matrix.model.files }}
         run: |
           nproc; free -g | head -2; grep -m1 "model name" /proc/cpuinfo; df -h . | tail -1
-          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
-          mkdir model
-          for f in $FILES; do
-            echo "$f"; curl -sSI "$f" | grep -iE "^x-linked-(size|etag)" || true
-            curl -sSfL --retry 5 -o "model/$(basename "$f")" "$f"
-          done
-          ls -la model
-          sudo apt-get install -y -qq fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
-      - name: Start it
-        run: |
-          bin=$(find . -name llama-server -type f | head -1)
-          main=$(ls model/*.gguf | grep -vi mmproj | head -1); eye=$(ls model/*.gguf | grep -i mmproj | head -1 || true)
-          nohup "$bin" -m "$main" ${eye:+--mmproj "$eye"} --host 127.0.0.1 --port 8080 -c 16384 -np 1 -t 4 --jinja > server.log 2>&1 &
-          for i in $(seq 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; sleep 1; done
-          curl -s http://127.0.0.1:8080/health; grep -iE "error|warn|KV|n_ctx|buffer size|chat template" server.log | head -40 || true
-      - name: Reading chats
-        run: |
-          chmod +x HomeSuite-Server; python3 build/asisten/kasus.py > kasus.json
-          ./HomeSuite-Server --asisten-uji http://127.0.0.1:8080/v1 kasus.json --semua || true
-      - name: Questions, tools
-        if: always()
-        run: python3 build/asisten/tanya.py > tanya.json; ./HomeSuite-Server --asisten-uji http://127.0.0.1:8080/v1 tanya.json --tanya || true
-      - name: A picture
-        if: always()
-        run: python3 build/asisten/tanya.py poster http://127.0.0.1:8080/v1 || true
+          curl -sSfL --retry 5 "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
+          mkdir -p bin/llama model; cp -a "$(dirname "$(find . -name llama-server -type f | head -1)")"/. bin/llama/
+      - name: From the download to the answers
+        run: chmod +x HomeSuite-Server; ./HomeSuite-Server --asisten-uji pak . model ${{ matrix.model }} kasus.json tanya.json poster.jpg klip
       - name: What the engine said
         if: always()
-        run: tail -40 server.log
+        run: grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log

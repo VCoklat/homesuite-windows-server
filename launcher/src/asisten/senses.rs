@@ -24,7 +24,7 @@ const PIECE: u32 = 60;
 /// larger files are left alone
 const MOST: u64 = 120 << 20;
 
-const SEEN: &str = "Ini gambar dari sebuah chat. Kalau ada tulisan penting (nama acara, hari, tanggal, jam, tempat, alamat, batas daftar, biaya, hadiah, tautan, harga), salin semuanya apa adanya. Kalau hanya foto biasa, sebutkan isinya dalam satu kalimat pendek. Jangan menebak dan jangan menambah apa pun.";
+pub const SEEN: &str = "Ini gambar dari sebuah chat. Kalau ada tulisan penting (nama acara, hari, tanggal, jam, tempat, alamat, batas daftar, biaya, hadiah, tautan, harga), salin semuanya apa adanya. Kalau hanya foto biasa, sebutkan isinya dalam satu kalimat pendek. Jangan menebak dan jangan menambah apa pun.";
 const SHEET: &str = "Ini empat potongan gambar dari satu video pendek, berurutan dari kiri atas ke kanan bawah. Salin tulisan penting yang terlihat (nama tempat, alamat, acara, tanggal, harga). Lalu sebutkan dalam satu kalimat pendek video ini tentang apa. Jangan menebak.";
 
 /// a file that is gone when this is dropped
