@@ -210,6 +210,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let mut calls: Vec<String> = vec![];
         let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, false, false);
         let mut must = false;
+        let (mut done, mut nudged) = (String::new(), false);
         if let Some(
             o @ (super::orders::Order::Done(_)
             | super::orders::Order::Cancel(_)
@@ -244,7 +245,16 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                     must = talk::wants_doing(ask);
                     continue;
                 }
+                if s.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
+                    nudged = true;
+                    calls.push("(disuruh menjawab)".into());
+                    msgs.push(json!({"role": "user", "content": talk::SAY_IT}));
+                    continue;
+                }
                 out = s.text;
+                if out.trim().is_empty() {
+                    out = talk::plainly(&done);
+                }
                 break;
             }
             let l: Vec<Value> = s
@@ -263,8 +273,17 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                             .map_or_else(|e| format!("Gagal: {e}"), super::tools::number)
                     }
                     _ if talk::LOOKS.contains(&c.name.as_str()) => "Tidak ada yang cocok.".into(),
+                    // as the tool says it
+                    _ if c.name == "catat" => format!(
+                        "Dicatat: {}, {}",
+                        c.args["judul"].as_str().unwrap_or("?"),
+                        c.args["tanggal"].as_str().unwrap_or("")
+                    ),
                     _ => "Berhasil.".into(),
                 };
+                if !talk::LOOKS.contains(&c.name.as_str()) {
+                    done = got.clone();
+                }
                 msgs.push(
                     json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
                 );

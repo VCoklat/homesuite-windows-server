@@ -6,6 +6,7 @@ Satu folder portabel (`HomeSuite-Server.exe`) yang menjalankan di PC Windows And
 |---|---|---|
 | Halaman awal | 9400 (http) | link ke semua app, status, sertifikat untuk HP, tombol backup |
 | **Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) di server sendiri: [gomuks](https://github.com/gomuks/gomuks) dengan tampilan mirip WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) dan mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
+| **Asisten** | di Chat | AI pribadi yang berjalan di PC sendiri ([llama.cpp](https://github.com/ggml-org/llama.cpp)): mencatat jadwal, tempat, lomba, dan tugas dari chat yang diizinkan, mengingatkan, menjawab, mencari, membuat dokumen, dan memeriksa laptopnya |
 | **Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (ONLYOFFICE di browser), offline dengan font-nya |
 | **PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default .pdf |
 | **Cari** | 9404 | [degoog](https://github.com/degoog-org/degoog), mesin pencari gabungan |
@@ -79,6 +80,23 @@ milik bridge. Halaman Chat berbicara WebRTC (peredam gema browser, Opus 60 ms, Â
 `hscalls` di dalam mautrix-whatsapp; teleponnya sendiri dibuat pustaka [meowcaller](https://github.com/purpshell/meowcaller).
 Suara lewat UDP 9419, atau lewat port Chat kalau UDP tertutup. Tidak resmi, jadi bisa berhenti bekerja bila WhatsApp
 mengubah protokolnya; pesan tidak ikut terganggu. Panggilan antar akun Matrix (Element Call + LiveKit) belum disertakan.
+
+## Asisten
+
+Proses tersendiri dari launcher ([`launcher/src/asisten`](launcher/src/asisten)) dengan akun Matrix sendiri (`@asisten`), halamannya di
+[`web/asisten`](web/asisten). Modelnya dijalankan llama.cpp (Vulkan, atau prosesor saja) dan tidur kalau tidak dipakai.
+
+- Modelnya dipilih di PC itu sendiri: yang paling pandai yang muat di kartu grafis dan masih menulis â‰¥ 15 token per detik
+  ([`engine.rs`](launcher/src/asisten/engine.rs)). Untuk kartu 4 GB itu Gemma 4 E4B; Qwen4 35B (MoE) bisa dicoba kalau RAM-nya cukup.
+  File `.gguf` sendiri juga bisa.
+- Yang pasti tidak diserahkan ke model: pengingat, daftar, ingatan, tanggal dan jam ([`orders.rs`](launcher/src/asisten/orders.rs),
+  [`dates.rs`](launcher/src/asisten/dates.rs)). Tanggal dalam pesan dihitung dari kata-katanya, dan mengalahkan tanggal dari model.
+- Membaca chat hanya dengan model di PC itu, dan tanpa alat apa pun: hasilnya hanya catatan berformat JSON, jadi pesan orang lain
+  tidak bisa menyuruhnya berbuat sesuatu.
+- Tiap perubahan kata-kata atau model diuji di CI dengan 38 chat dan 26 pertanyaan berbahasa Indonesia, poster, dan 46 rekaman suara
+  ([`asisten-uji.yml`](.github/workflows/asisten-uji.yml), [`build/asisten`](build/asisten)).
+- Laptop ([`launcher/src/laptop`](launcher/src/laptop)): melihat proses tiap dua menit (beberapa milidetik), layanan, dan yang ikut menyala; memberi
+  saran dari tabel yang diketahui; mengubah satu per satu atas permintaan, tercatat dan bisa dikembalikan.
 
 ## Game
 

@@ -3,8 +3,8 @@ HomeSuite Server untuk Windows
 
 Isi folder ini, dalam satu program (HomeSuite-Server.exe):
   Chat (WhatsApp, Instagram, dan email di server sendiri), Office (Word, Excel, PowerPoint), PDF, Pemutar video/musik,
-  Game (GBA dan Game Boy), Cari (mesin pencari) + Git, TubeHaus (YouTube tanpa
-  iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
+  Asisten (AI yang berjalan di PC ini), Game (GBA dan Game Boy), Cari (mesin pencari) + Git, TubeHaus
+  (YouTube tanpa iklan), Reddit, pembaca RSS, File PC dari HP, dan Manga.
 Semuanya portabel: tidak perlu instal, tidak perlu Docker, dan tidak menulis apa pun ke C:\Users
 atau AppData. Semua data ada di folder "data". Folder ini bisa dipindah ke drive atau PC lain.
 
@@ -154,6 +154,45 @@ Memakainya:
   - Perintah lain untuk Bot Email:  daftar  (akun yang tersambung),  logout alamat@contoh.com
 Sandi aplikasi disimpan terenkripsi di PC ini (data\chat\email). Email dibaca langsung dari Gmail/Yahoo
 oleh PC ini, tanpa layanan lain. Matikan: CHAT_EMAIL_ENABLE=0 di homesuite.env.
+
+ASISTEN (AI DI PC INI)
+Asisten tinggal di dalam Chat, seperti kontak biasa. Modelnya berjalan di PC ini sendiri.
+1. Di Chat tekan + > Asisten.
+2. Balas  siapkan . HomeSuite memeriksa kartu grafis dan RAM, mengunduh model yang cocok (sekali saja, sekitar 5 GB,
+   ditambah 1-2,5 GB untuk pesan suara), lalu mengukurnya. Yang dipakai adalah yang paling pandai dan masih menulis 15 token per
+   detik atau lebih. Sebelum model ada pun, pengingat, jadwal, dan ingatan sudah jalan.
+3. Buka https://<IP-PC>:9401/hs-asisten/ > Chat, lalu pilih chat mana yang boleh ia baca.
+Yang bisa ditulis atau diucapkan (tombol mikrofon):
+  - "ingatkan besok jam 7 bayar listrik", "ingatkan tiap Senin jam 8 rapat", "rapat Pak Andi pindah ke Rabu jam 1 siang"
+  - "jadwal minggu ini", "tugas", "wishlist", "lomba"
+  - "ingat ya, aku tidak suka kopi asam", "lupakan soal kopi"
+  - "Pak Andi bilang apa soal harga?", "rangkum chat Ko Max minggu ini"
+  - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya)
+  - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
+  - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
+Dari chat yang boleh dibaca ia mencatat jadwal, tempat, lomba dan peluang, serta tugas, dan mengingatkan sebelum waktunya.
+Tandai chat pasangan sebagai "Pasangan" supaya tempat yang ia kirim (juga reels) masuk wishlist kencan, dan chat kerja
+sebagai "Kerja" supaya dirangkum tiap hari per klien. Catatan yang salah: balas dengan  hapus . Semuanya bisa diubah di
+halaman Asisten. Ringkasan pagi dikirim jam 06.30 kalau ada isinya.
+Ke grup Matrix ia bisa diundang (@asisten:home.lan) dan menjawab kalau disebut. Di chat WhatsApp, Instagram, dan email
+ia tidak pernah menulis; klik kanan chatnya > "Tanya asisten" menjawab di obrolan asisten, hanya untuk Anda.
+Privasi:
+  - Chat dibaca oleh model di PC ini saja, tidak pernah oleh AI online. Kode OTP dilewati.
+  - Yang ia ingat hanya yang Anda katakan sendiri. Daftarnya di halaman Asisten > Ingatan, bisa diubah dan dihapus.
+  - /rahasia di sebuah obrolan: tidak ke internet, tidak diingat, tidak pernah AI online.
+  - AI online (Google AI Studio, OpenRouter, atau layanan lain berformat OpenAI) hanya kalau Anda menambahkannya di
+    halaman Asisten > Atur dengan kunci API sendiri, lalu mengalihkan satu obrolan dengan /online. Jawabannya bertanda awan.
+    Catatan dan ingatan tidak ikut dikirim kecuali Anda mengizinkannya. Kembali: /lokal.
+Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawab (Qwen4 35B, unduhan 24 GB, perlu RAM 24 GB), atau taruh file
+.gguf pilihan Anda sendiri di data\asisten\model lalu pilih di halaman itu. Model yang diunduh tidak ikut backup; catatan dan
+ingatan ikut. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
+Matikan semuanya: ASISTEN_ENABLE=0 di homesuite.env.
+
+PERIKSA LAPTOP
+Halaman Asisten > Laptop (atau tulis  cek laptop  ke asisten) menunjukkan apa yang jalan di PC ini, berapa prosesor dan RAM
+yang dipakai rata-rata beberapa hari, dan apa yang bisa dimatikan beserta akibatnya. Tidak ada yang berubah sebelum Anda
+menekan tombolnya. Tiap perubahan dicatat dan bisa dikembalikan di halaman yang sama. Untuk layanan Windows, izin
+administrator diminta di layar laptop. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan HomeSuite dilindungi.
 
 JARINGAN LAMBAT (1 MBPS, LEWAT TAILSCALE)
 Dari luar rumah HomeSuite menyesuaikan diri sendiri; tidak ada yang perlu diatur.

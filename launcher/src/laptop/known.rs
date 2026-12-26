@@ -43,7 +43,7 @@ use When::*;
 pub static WINDOWS: &[Known] = &[
     k(&["=diagtrack", "=dmwappushservice"], "Telemetri Windows: mengirim data pemakaian ke Microsoft.", "Tidak ada yang terasa hilang.", Always, true),
     k(&["=inventorysvc"], "Pendataan aplikasi untuk pemeriksaan kecocokan Windows.", "Tidak ada yang terasa hilang.", Always, true),
-    k(&["=spooler"], "Antrean cetak.", "Tidak bisa mencetak, juga ke \"Microsoft Print to PDF\", sampai dinyalakan lagi.", NoPrinter, true),
+    k(&["=spooler"], "Antrean cetak.", "Tidak bisa mencetak, juga ke \"Microsoft Print to PDF\", sampai dinyalakan lagi.", NoPrinter, false),
     k(&["=printnotify", "=printworkflowusersvc"], "Pemberitahuan printer.", "Hanya berguna kalau ada printer.", NoPrinter, true),
     k(&["=fax"], "Mengirim dan menerima faks.", "Faks.", Always, true),
     k(&["=mapsbroker"], "Peta offline untuk aplikasi Maps bawaan Windows.", "Peta offline di aplikasi Maps bawaan.", Always, true),

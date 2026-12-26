@@ -2,11 +2,12 @@
 //   bun build/offline-check.mjs prepare <chrome> <profile folder>   while HomeSuite runs: a device's first visit
 //   bun build/offline-check.mjs check   <chrome> <profile folder>   after it was stopped: every app must open
 // The same Chrome profile both times, closed in between, like a device on which the apps are installed.
+// A fourth word tries only the app of that name.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [step, chrome, profile] = process.argv.slice(2);
+const [step, chrome, profile, only] = process.argv.slice(2);
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const port = join(profile, 'DevToolsActivePort');
 rmSync(port, { force: true });
@@ -59,6 +60,7 @@ const steps = {
     ['start page', at(9408) + '/', kept('/ports.json'), 60],
     ['player', at(9406) + '/', kept('/index.html'), 60],
     ['game', at(9407) + '/', kept('/mgba/mgba.data'), 60],
+    ['assistant', at(9401) + '/hs-asisten/', kept('/hs-asisten/index.html'), 60],
     ['PDF', at(9403) + '/', program, 180],
     ['Office', at(9402) + '/home', pack, 300],
     // once an editor had been used, its own empty worker took Office's place
@@ -69,13 +71,14 @@ const steps = {
     ['player', at(9406) + '/', `document.getElementById('v')&&document.title`, 30],
     // the emulator itself starts, too
     ['game', at(9407) + '/', `emulator().then(m=>m.version&&document.title+', mGBA '+m.version.projectVersion)`, 60],
+    ['assistant', at(9401) + '/hs-asisten/', `document.querySelector('h1').textContent==='Asisten'&&document.querySelector('#main .empty')&&document.title`, 30],
     ['PDF', at(9403) + '/', `window.wasmBindings&&document.title`, 60],
     ['Office', at(9402) + '/home', `document.querySelector('a[href*="new=docx"]')&&document.title`, 30],
     ['Office, a document', at(9402) + '/editor?new=docx', editor, 120],
     ['Office, a spreadsheet', at(9402) + '/editor?new=xlsx', editor, 120],
     ['Office, a presentation', at(9402) + '/editor?new=pptx', editor, 120],
   ],
-}[step];
+}[step].filter(([name]) => !only || name === only);
 let bad = 0;
 for (const s of steps) if (!(await open(...s))) bad++;
 await call('Browser.close').catch(() => {});

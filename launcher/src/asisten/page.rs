@@ -170,7 +170,7 @@ impl Asisten {
             "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
             "state": self.engine.state(), "doing": self.choosing.lock().unwrap().clone(),
             "folder": self.engine.folder(), "battery": crate::util::on_battery(),
-            "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::EARS[0].name, "state": self.ears.state()},
+            "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::ears_here().name, "size": super::engine::ears_here().size(), "state": self.ears.state()},
         })
     }
 
@@ -362,8 +362,10 @@ impl Asisten {
                     }
                     "tuli" => {
                         let e = self.ears.clone();
-                        let id = super::engine::EARS[0].id;
-                        let _ = tokio::task::spawn_blocking(move || e.forget(id)).await;
+                        let _ = tokio::task::spawn_blocking(move || {
+                            super::engine::EARS.iter().for_each(|p| e.forget(p.id))
+                        })
+                        .await;
                     }
                     "pakai" => {
                         let me = self.clone();

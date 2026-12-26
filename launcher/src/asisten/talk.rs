@@ -367,6 +367,28 @@ pub fn about_the_pc(text: &str) -> bool {
             .is_match(&t)
 }
 
+/// "https://www.Detik.com/a/" > "detik.com/a"
+fn bare_address(url: &str) -> String {
+    let u = url.trim().to_lowercase();
+    let u = u.split_once("://").map_or(u.as_str(), |x| x.1);
+    let u = u.split('#').next().unwrap_or(u);
+    u.trim_start_matches("www.")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Does this address stand in a text, on its own and not as a part of another word?
+fn named_in(url: &str, text: &str) -> bool {
+    let (u, t) = (bare_address(url), text.to_lowercase());
+    u.contains('.')
+        && t.match_indices(&u).any(|(i, _)| {
+            let c = t[..i].chars().next_back();
+            // "www." stands in front of it, or the "//" of its scheme
+            !c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '.')
+                || t[..i].ends_with("www.")
+        })
+}
+
 /// said behind the person's words
 fn add(msg: Option<&mut Value>, more: &str) {
     let Some(m) = msg else { return };
@@ -392,6 +414,8 @@ pub const LOOKS: &[&str] = &[
 ];
 
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
+/// for a model that falls silent once a tool has answered
+pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
 pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
 pub const LOOK_IT_UP: &str =
@@ -400,10 +424,26 @@ pub const LOOK_IT_UP: &str =
 /// Does it say that it did something? If no tool was called, that is not true.
 pub fn claims(text: &str) -> bool {
     static DID: OnceLock<Regex> = OnceLock::new();
-    DID.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:dibatalkan|diubah|dipindah|dipindahkan|dijadwalkan ulang|ditandai|dicatat|disimpan|dihapus|diperbarui)\b|\b(?:sudah|udah|telah|oke,?|baik,?|siap,?)\s+(?:saya\s+|aku\s+|ku\s*)?(?:di|ter|men?|ku)?(?:catat|ingat|simpan|hapus|ubah|pindah|tandai|jadwal|jadwalkan|perbarui|perbaharui|buatkan|kirimkan)\w*\b|\b(?:tugas|jadwal|catatan)\b[^.?!\n]{0,60}\b(?:sudah|udah)\s+(?:saya\s+|aku\s+)?(?:selesai|di\w+)\b").unwrap()
-    })
-    .is_match(text)
+    // an explanation or a letter may say of anything that it is kept or changed
+    text.chars().count() < 420
+        && DID.get_or_init(|| {
+            Regex::new(r"(?i)\b(?:sudah|udah|telah|berhasil|oke,?|baik,?|siap,?)\s+(?:saya\s+|aku\s+|ku\s*)?(?:di|ter|men?|ku)?(?:catat|ingat|simpan|hapus|ubah|pindah|tandai|jadwal|jadwalkan|perbarui|perbaharui|buatkan|kirimkan|batalkan)\w*\b|\b(?:tugas|jadwal|catatan|rapat|janji|pengingat|acara)\w*\b[^.?!\n]{0,80}\b(?:(?:sudah|udah)\s+(?:saya\s+|aku\s+)?(?:selesai|di\w+)|dibatalkan|diubah|dipindah|dipindahkan|dijadwalkan ulang|ditandai|dicatat|disimpan|dihapus|diperbarui)\b|^\W*(?:dibatalkan|diubah|dipindah|dipindahkan|ditandai|dicatat|disimpan|dihapus|diperbarui)\b").unwrap()
+        })
+        .is_match(text)
+}
+
+/// what a tool says to the model, for a person: without the marks and the days in numbers
+pub fn plainly(got: &str) -> String {
+    static ID: OnceLock<Regex> = OnceLock::new();
+    static DAY: OnceLock<Regex> = OnceLock::new();
+    let t = ID
+        .get_or_init(|| Regex::new(r"\[[a-z0-9]{4}\] ?").unwrap())
+        .replace_all(got.lines().next().unwrap_or(""), "");
+    DAY.get_or_init(|| Regex::new(r"\d{4}-\d\d-\d\d").unwrap())
+        .replace_all(&t, |c: &regex_lite::Captures| {
+            dates::day_of(&c[0]).map_or(c[0].to_string(), dates::short)
+        })
+        .into_owned()
 }
 
 /// Did the person ask for something to be done, and not only to know something?
@@ -625,7 +665,7 @@ impl Asisten {
                 let e = if self.can_hear() {
                     format!("Pesan suaranya tidak bisa saya dengar: {e}.")
                 } else {
-                    "Pesan suara belum bisa saya dengar. Balas *siapkan* untuk memasang pendengarannya (sekitar 1 GB, sekali saja), atau tulis dulu pesannya.".into()
+                    format!("Pesan suara belum bisa saya dengar. Balas *siapkan* untuk memasang pendengarannya (sekitar {}, sekali saja), atau tulis dulu pesannya.", super::engine::gb(super::engine::ears_here().size()))
                 };
                 self.say(room, &e, quiet).await;
                 return None;
@@ -1352,6 +1392,8 @@ impl Asisten {
         // was anything written down, changed or made? And was it told already that it was not?
         let (mut did, mut told) = (false, !mind.local || !offered("catat"));
         let mut must = false;
+        // what the last tool that changed something said, and whether it was asked to speak up already
+        let (mut done, mut nudged) = (String::new(), false);
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
         let mut last = Said::default();
@@ -1381,6 +1423,11 @@ impl Asisten {
                     must = wants_doing(asked);
                     continue;
                 }
+                if said.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
+                    nudged = true;
+                    msgs.push(json!({"role": "user", "content": SAY_IT}));
+                    continue;
+                }
                 last = said;
                 break;
             }
@@ -1397,12 +1444,21 @@ impl Asisten {
                     draft.show(&format!("*{}*", what.replace('*', ""))).await;
                 }
                 // a model may name one that is not offered here
-                let got = if offered(&c.name) {
-                    self.tool(room, &c.name, &c.args, asked).await
-                } else {
+                let got = if !offered(&c.name) {
                     "Gagal: alat ini tidak bisa dipakai di obrolan ini".into()
+                } else if c.name == "buka_halaman"
+                    && !self
+                        .may_open(c.args["alamat"].as_str().unwrap_or(""), &msgs)
+                        .await
+                {
+                    "Gagal: alamat ini belum pernah disebut. Cari dulu dengan cari_web, lalu buka salah satu hasilnya.".into()
+                } else {
+                    self.tool(room, &c.name, &c.args, asked).await
                 };
-                did |= !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal");
+                if !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal") {
+                    did = true;
+                    done = got.clone();
+                }
                 if stop.load(Ordering::SeqCst) {
                     return Err("stopped".into());
                 }
@@ -1415,7 +1471,11 @@ impl Asisten {
         }
         let mut text = last.text.trim().to_string();
         if text.is_empty() {
-            text = "Sudah.".into();
+            text = if done.is_empty() {
+                "Maaf, saya tidak menemukan jawabannya. Coba tulis dengan kata lain.".into()
+            } else {
+                plainly(&done)
+            };
         }
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
@@ -1440,6 +1500,31 @@ impl Asisten {
             ),
         };
         Ok((text, by))
+    }
+
+    /// Only addresses that somebody or something here has named are opened, and never one that the model made up: a page
+    /// that it reads could otherwise talk it into carrying what it knows to somewhere else in an address.
+    async fn may_open(&self, url: &str, msgs: &[Value]) -> bool {
+        let named: String = msgs
+            .iter()
+            .filter(|m| m["role"] == "user" || m["role"] == "tool")
+            .map(|m| match m["content"].as_array() {
+                Some(l) => l.iter().filter_map(|p| p["text"].as_str()).collect(),
+                None => m["content"].as_str().unwrap_or("").to_string(),
+            })
+            .collect::<Vec<String>>()
+            .join("\n");
+        if named_in(url, &named) {
+            return true;
+        }
+        // the front page of a site that the search engine knows carries nothing
+        let host = bare_address(url);
+        if host.contains(['/', '?', '#', ':', '@']) || host.split('.').count() > 4 {
+            return false;
+        }
+        self.search_web(&host)
+            .await
+            .is_ok_and(|t| named_in(&host, &t))
     }
 
     /// asks the model; what it writes is shown meanwhile
@@ -2003,6 +2088,48 @@ mod tests {
     }
 
     #[test]
+    fn only_addresses_that_were_named() {
+        let t = "buka https://www.detik.com/a/b?x=1 ya\nHasil: https://id.wikipedia.org/wiki/Borobudur\nlihat Tokopedia.com";
+        for u in [
+            "https://www.detik.com/a/b?x=1",
+            "detik.com/a",
+            "https://detik.com/",
+            "https://id.wikipedia.org/wiki/Borobudur#Sejarah",
+            "https://www.tokopedia.com",
+        ] {
+            assert!(named_in(u, t), "{u}");
+        }
+        for u in [
+            "https://detik.com/a/b?x=12345",
+            "https://jahat.com/?q=kode",
+            "wikipedia.org",
+            "etik.com",
+            "",
+            "a",
+        ] {
+            assert!(!named_in(u, t), "{u}");
+        }
+    }
+
+    #[test]
+    fn talk_of_the_pc() {
+        for s in [
+            "laptopku kok lemot ya",
+            "ada service apa aja yang jalan di windows yang nggak kupakai?",
+            "gimana biar laptop hemat baterai",
+        ] {
+            assert!(about_the_pc(s), "{s}");
+        }
+        for s in [
+            "harga laptop gaming berapa",
+            "besok bawa laptop ke rapat",
+            "baterai jam tanganku habis",
+        ] {
+            assert!(!about_the_pc(s), "{s}");
+        }
+    }
+
+    #[test]
     fn asked_to_do_something() {
         for s in [
             "tandai tugas mockup selesai dong",
@@ -2039,9 +2166,21 @@ mod tests {
             "Sudah makan belum?",
             "Pak Andi bilang harga segitu masih berat.",
             "Mau saya catat?",
+            "1. Data pasien disimpan di klinik sendiri, tidak dikirim ke mana pun.\n2. Tetap jalan tanpa internet.\n3. Tidak ada biaya bulanan.",
+            "Pesan yang dihapus tidak bisa dikembalikan.",
         ] {
             assert!(!claims(s), "{s}");
         }
+    }
+
+    #[test]
+    fn a_tool_in_plain_words() {
+        assert!(plainly("Dicatat: [a1b2] jadwal \"Cuti\" 2027-01-01\nlagi")
+            .starts_with("Dicatat: jadwal \"Cuti\" Jum 1 Jan"));
+        assert_eq!(
+            plainly("File Surat izin.docx sudah dikirim ke chat ini."),
+            "File Surat izin.docx sudah dikirim ke chat ini."
+        );
     }
 
     #[test]

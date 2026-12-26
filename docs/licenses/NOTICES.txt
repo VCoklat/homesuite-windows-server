@@ -12,6 +12,10 @@ WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautr
                https://github.com/BERNARDO31P/mautrix-whatsapp-call), Pion WebRTC (MIT), gopus (BSD-3-Clause, Opus
                in Go, https://github.com/thesyncim/gopus), coder/websocket (ISC)
 Instagram      mautrix-instagram     AGPL-3.0           https://github.com/mautrix/meta
+Assistant      llama.cpp             MIT                https://github.com/ggml-org/llama.cpp
+               The models are not part of HomeSuite. They are fetched from Hugging Face when you ask for them, and keep
+               their own licenses: Gemma 4 (Google, Apache-2.0), Qwen4 and Qwen3-ASR (Alibaba, Apache-2.0), in files
+               made by Unsloth and ggml-org.
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); changed by HomeSuite (offline copy, file types, blank
                documents; no visitor statistics, no remote logo): patches/office, web/office, build/build.py

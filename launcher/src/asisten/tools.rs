@@ -29,6 +29,65 @@ pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman"];
 /// how much of an answer goes back to the model
 const MOST: usize = 7000;
 
+/// "chat wa pak andi" > the words that name somebody, and the net it is on
+fn name_in(want: &str) -> (Vec<&str>, &'static str) {
+    let all: Vec<&str> = want.split(|c: char| !c.is_alphanumeric()).collect();
+    let net = if all.iter().any(|w| ["wa", "whatsapp"].contains(w)) {
+        "WhatsApp"
+    } else if all.iter().any(|w| ["ig", "instagram", "dm"].contains(w)) {
+        "Instagram"
+    } else if all
+        .iter()
+        .any(|w| ["email", "imel", "gmail", "yahoo"].contains(w))
+    {
+        "Email"
+    } else {
+        ""
+    };
+    const NOT: &[&str] = &[
+        "pak",
+        "bapak",
+        "bu",
+        "ibu",
+        "mas",
+        "mbak",
+        "kak",
+        "bang",
+        "chat",
+        "grup",
+        "group",
+        "wa",
+        "whatsapp",
+        "ig",
+        "instagram",
+        "dm",
+        "email",
+        "imel",
+        "gmail",
+        "yahoo",
+        "dari",
+        "sama",
+        "dengan",
+        "di",
+        "ke",
+        "yang",
+        "si",
+    ];
+    let l = all
+        .into_iter()
+        .filter(|w| w.chars().count() > 1 && !NOT.contains(w))
+        .collect();
+    (l, net)
+}
+
+/// Is this word a part of the name? Short ones have to be a whole word or its beginning.
+fn called(word: &str, name: &str) -> bool {
+    let n = word.chars().count();
+    name.split(|c: char| !c.is_alphanumeric())
+        .any(|x| x == word || n >= 3 && x.starts_with(word))
+        || n >= 5 && name.contains(word)
+}
+
 /// what the person sees while it works
 pub fn doing(name: &str, a: &Value) -> String {
     let s = |k: &str| {
@@ -151,10 +210,24 @@ impl Asisten {
                 })
                 .collect();
             l.sort_by_key(|i| (i.day().unwrap_or(i64::MAX), i.time.clone()));
+            let mut head = "";
+            if l.is_empty() && !word.is_empty() {
+                // the word may have been the model's own: then it sees what there is
+                l = d
+                    .items
+                    .iter()
+                    .filter(|i| i.open() && Kind::read(kind).map_or(true, |k| k == i.kind))
+                    .filter(|i| i.kind != Kind::Plan || i.day().map_or(true, |x| x >= today))
+                    .collect();
+                l.sort_by_key(|i| (i.day().unwrap_or(i64::MAX), i.time.clone()));
+                l.truncate(12);
+                head = "Tidak ada yang cocok dengan kata itu. Yang ada:\n";
+            }
             if l.is_empty() {
                 return "Tidak ada catatan yang cocok.".into();
             }
-            l.iter()
+            let l: String = l
+                .iter()
                 .take(40)
                 .map(|i| {
                     format!(
@@ -176,7 +249,8 @@ impl Asisten {
                             .map_or(String::new(), |s| format!(" (dari chat {})", s.chat))
                     )
                 })
-                .collect()
+                .collect();
+            format!("{head}{l}")
         })
     }
 
@@ -330,18 +404,15 @@ impl Asisten {
     // ------------------------------------------------------------------------------------------- chats
     /// chats whose name has these words, the one with the newest message first
     fn chats_named(&self, name: &str) -> Vec<(String, String)> {
+        let want = name.to_lowercase();
+        let (words, net) = name_in(&want);
         let ids: Vec<(String, i64)> = self
             .rooms
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, r)| !r.talk)
+            .filter(|(_, r)| !r.talk && (net.is_empty() || r.net == net))
             .map(|(id, r)| (id.clone(), r.last))
-            .collect();
-        let want = name.to_lowercase();
-        let words: Vec<&str> = want
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() > 1 && !["pak", "bu", "mas", "mbak", "chat", "grup"].contains(w))
             .collect();
         let mut l: Vec<(usize, i64, String, String)> = ids
             .into_iter()
@@ -351,7 +422,7 @@ impl Asisten {
                 // what the person calls it on the page counts as well ("pasangan", a client)
                 let c = self.with(|d| d.chat(&id));
                 let more = format!("{low} {} {}", c.kind, c.client.to_lowercase());
-                let hits = words.iter().filter(|w| more.contains(**w)).count();
+                let hits = words.iter().filter(|w| called(w, &more)).count();
                 (hits > 0 || !want.is_empty() && low.contains(&want)).then_some((
                     hits + usize::from(low == want) * 9,
                     last,
@@ -575,7 +646,7 @@ impl Asisten {
     }
 
     // --------------------------------------------------------------------------------------------- web
-    async fn search_web(&self, word: &str) -> Result<String, String> {
+    pub(super) async fn search_web(&self, word: &str) -> Result<String, String> {
         if word.is_empty() {
             return Err("kata kuncinya kosong".into());
         }
@@ -1018,6 +1089,16 @@ pub fn number(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_is_meant() {
+        assert_eq!(name_in("chat wa pak andi"), (vec!["andi"], "WhatsApp"));
+        assert_eq!(name_in("grup alumni ui"), (vec!["alumni", "ui"], ""));
+        assert_eq!(name_in("dm rina"), (vec!["rina"], "Instagram"));
+        assert!(called("andi", "pak andi (maju jaya)") && called("and", "pak andi"));
+        assert!(called("ui", "alumni ui 2015") && !called("ui", "suite kerja"));
+        assert!(!called("an", "rina andriani") && called("jaya", "cv jayabaya"));
+    }
 
     #[test]
     fn sums() {

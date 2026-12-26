@@ -1,5 +1,8 @@
 //! Reading a chat: what a few new messages say that is worth remembering. The model finds what is meant; the calendar,
 //! the clock and what was really written are checked here.
+use std::sync::OnceLock;
+
+use regex_lite::Regex;
 use serde_json::{json, Value};
 
 use super::dates::{self, At};
@@ -391,6 +394,37 @@ fn says_when(s: &str, written: i64) -> bool {
         .any(|w| t.contains(w))
 }
 
+/// "kontraknya saya kirim": the one who writes this does it, and asks for nothing
+fn promised(s: &str) -> bool {
+    static YES: OnceLock<Regex> = OnceLock::new();
+    static ASKS: OnceLock<Regex> = OnceLock::new();
+    let t = s.to_lowercase();
+    YES.get_or_init(|| {
+        Regex::new(r"\b(?:saya|aku|gue|gua|gw|kami|kita)\s+(?:akan\s+|bakal\s+|yang\s+|yg\s+)?(?:kirim|kirimkan|kirimin|siapkan|siapin|buat|buatkan|bikin|urus|cek|kabari|transfer|bayar|atur|proses|share|submit|handle|kerjakan|kerjain)\b").unwrap()
+    })
+    .is_match(&t)
+        && !ASKS
+            .get_or_init(|| {
+                Regex::new(r"\b(?:tolong|mohon|minta|jangan lupa|bisa|boleh|harus|ditunggu|deadline|paling lambat|please|pls)\b").unwrap()
+            })
+            .is_match(&t)
+}
+
+/// Is it called by a name, "Ikkudo Ichi", and not just a word such as "ngopi"? Then it is written with a capital somewhere
+/// inside a sentence.
+fn a_name(title: &str, said: &str) -> bool {
+    let mut last = '.';
+    said.split_whitespace().any(|w| {
+        let begins = matches!(last, '.' | '!' | '?' | '\n' | ':');
+        last = w.chars().next_back().unwrap_or(' ');
+        let bare = w.trim_matches(|c: char| !c.is_alphanumeric());
+        !begins
+            && bare.chars().count() > 2
+            && bare.chars().next().is_some_and(char::is_uppercase)
+            && words(title).contains(&bare.to_lowercase())
+    })
+}
+
 /// called off, in the words of a chat
 fn called_off(s: &str) -> bool {
     let t = s.to_lowercase();
@@ -503,6 +537,14 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             && lines.iter().all(|i| b.new[*i].who.to_lowercase() != whom)
             && asked.contains(&whom)
             && !asked.contains(&b.owner.to_lowercase())
+        {
+            continue;
+        }
+        // what the other one is going to do is nothing for the person to do
+        if kind == Kind::Task
+            && !b.order
+            && lines.iter().all(|i| b.new[*i].who != "Saya")
+            && promised(&said)
         {
             continue;
         }
@@ -622,7 +664,7 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         // a place has a name
         if kind == Kind::Place && what == What::New {
             item.date.clear();
-            if item.place.is_empty() && item.link.is_empty() {
+            if item.place.is_empty() && item.link.is_empty() && !a_name(&item.title, &said) {
                 continue;
             }
         }
@@ -721,6 +763,29 @@ mod tests {
             by_the_words(&mut i, said, day);
             assert_eq!(format!("{} {}", i.date, i.time), want, "{said}");
         }
+    }
+
+    #[test]
+    fn promises_and_names() {
+        assert!(
+            promised("harga 45jt oke, nanti kontraknya saya kirim") && promised("aku yang urus")
+        );
+        for s in [
+            "tolong kirim, nanti saya cek",
+            "invoice belum saya terima ya",
+            "bisa kami bayar besok?",
+            "kamu kirim ya",
+        ] {
+            assert!(!promised(s), "{s}");
+        }
+        assert!(a_name(
+            "Ikkudo Ichi",
+            "kata temenku ramen di Ikkudo Ichi enak lho"
+        ));
+        assert!(
+            !a_name("Ngopi", "bro minggu depan ngopi yuk")
+                && !a_name("Ngopi", "Ngopi yuk. Ngopi di mana?")
+        );
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub static PACKS: &[Pack] = &[
     Pack {
         id: "qwen4-35b",
         name: "Qwen4 35B A3B",
-        about: "jauh lebih pintar, tapi besar: unduhan 24 GB, perlu RAM 24 GB. Kecepatannya baru diketahui setelah dicoba di laptop ini",
+        about: "lebih pandai menjawab, tapi besar: unduhan 24 GB, perlu RAM 24 GB. Kecepatannya baru diketahui setelah dicoba di laptop ini",
         card: 3300,
         reads: 2600,
         ram: 24,
@@ -61,9 +61,9 @@ pub static PACKS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mtp-gemma-4-E4B-it.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 4_215_695_776, "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 990_372_672, "6a255159ee4b01b304f633a57f017dd7d5a69d30fff52abb2614bf0813cef034"),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mtp-gemma-4-E4B-it.gguf", 59_678_016, "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605"),
         ],
     },
     Pack {
@@ -75,9 +75,9 @@ pub static PACKS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mtp-gemma-4-E2B-it.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf", 2_620_370_976, "e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889"),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 985_654_080, "13c8966d1635d02e6727f27402880614906fa291850c07feda18dbcddf2291b6"),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mtp-gemma-4-E2B-it.gguf", 59_235_648, "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"),
         ],
     },
 ];
@@ -85,9 +85,22 @@ pub static PACKS: &[Pack] = &[
 /// what hears voice messages: small enough for the processor alone, so that the graphics card stays free for the other
 pub static EARS: &[Pack] = &[
     Pack {
+        id: "pendengaran-besar",
+        name: "Qwen3-ASR 1.7B",
+        about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
+        card: 0,
+        reads: 0,
+        ram: 0,
+        asked: false,
+        files: &[
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf", 2_165_035_232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 355_709_376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883"),
+        ],
+    },
+    Pack {
         id: "pendengaran",
         name: "Qwen3-ASR 0.6B",
-        about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
+        about: "untuk PC dengan RAM kecil; salah dengar kira-kira dua kali lebih sering",
         card: 0,
         reads: 0,
         ram: 0,
@@ -97,20 +110,24 @@ pub static EARS: &[Pack] = &[
             ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 214_392_544, "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d"),
         ],
     },
-    Pack {
-        id: "pendengaran-besar",
-        name: "Qwen3-ASR 1.7B",
-        about: "mendengar lebih teliti, tapi lebih lambat",
-        card: 0,
-        reads: 0,
-        ram: 0,
-        asked: true,
-        files: &[
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf", 0, ""),
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 0, ""),
-        ],
-    },
 ];
+
+/// "2,5 GB"
+pub fn gb(n: u64) -> String {
+    format!("{:.1} GB", n as f64 / 1e9).replace('.', ",")
+}
+
+/// which of them hears on this PC: the better one takes 2.5 GB of memory while it listens
+pub fn ears_here() -> &'static Pack {
+    let much = crate::util::memory().is_some_and(|m| m >= 12_000_000_000);
+    &EARS[usize::from(!much)]
+}
+
+impl Pack {
+    pub fn size(&self) -> u64 {
+        self.files.iter().map(|f| f.1).sum()
+    }
+}
 
 /// the SHA-256 of a file
 fn sum_of(file: &Path) -> Result<String, String> {
@@ -333,7 +350,7 @@ impl Engine {
             .iter()
             .map(|p| {
                 json!({"id": p.id, "name": p.name, "about": p.about, "here": self.has(p.id), "asked": p.asked,
-                       "size": p.files.iter().map(|f| f.1).sum::<u64>(), "speed": st.speeds.get(p.id)})
+                       "size": p.size(), "speed": st.speeds.get(p.id)})
             })
             .collect();
         for f in self.own() {
@@ -725,6 +742,24 @@ impl Engine {
             .map(|f| fs::metadata(f.0.with_extension("part")).map_or(0, |m| m.len()))
             .sum();
         let was = self.state();
+        let no = match (crate::util::free_disk(&self.dir), crate::util::memory()) {
+            // room for Windows itself is left
+            (Some(free), _) if free < size.saturating_sub(got) + 3_000_000_000 => Some(format!(
+                "disk tinggal {}, padahal perlu {} ditambah ruang kosong",
+                gb(free),
+                gb(size - got)
+            )),
+            (_, Some(ram)) if p.ram > 0 && ram < u64::from(p.ram) * 900_000_000 => Some(format!(
+                "RAM laptop ini {}, padahal model ini perlu {} GB",
+                gb(ram),
+                p.ram
+            )),
+            _ => None,
+        };
+        if let Some(why) = no {
+            self.set(|s| s.why = why.clone());
+            return Err(why);
+        }
         self.set(|s| {
             s.phase = Phase::Fetching;
             s.model = id.into();
@@ -951,11 +986,11 @@ impl Engine {
         let room = self.room();
         let l: Vec<&Pack> = self.packs.iter().filter(|p| !p.asked).collect();
         let p = l.iter().find(|p| p.card <= room).or(l.last());
-        let n: u64 = p.map_or(0, |p| p.files.iter().map(|f| f.1).sum());
+        let n: u64 = p.map_or(0, |p| p.size());
         if n == 0 {
             "beberapa GB".into()
         } else {
-            format!("sekitar {:.0} GB", n as f64 / 1e9)
+            format!("sekitar {}", gb(n))
         }
     }
 

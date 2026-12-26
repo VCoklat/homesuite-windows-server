@@ -316,6 +316,45 @@ class Game:
         ok(hashlib.sha256(gzip.decompress(parts["save"])).hexdigest() == save and hashlib.sha256(parts["state"]).hexdigest() == state, "Game: the save, and the place where it was left")
 
 
+class Assistant:
+    """there since 0.10.0, and it belongs to one person: whoever greets it first"""
+
+    def write(self, n, room, text, want):
+        """the answer to it that holds a word; what is tried here needs no model"""
+        t, r = n["token"], urllib.parse.quote(room)
+        since = int(time.time() * 1000) - 2000
+        self.mx("PUT", f"/_matrix/client/v3/rooms/{r}/send/m.room.message/as{time.time()}", {"msgtype": "m.text", "body": text}, t)
+
+        def heard():
+            got = self.mx("GET", f"/_matrix/client/v3/rooms/{r}/messages?dir=b&limit=10", token=t)["chunk"]
+            return any(e["sender"].startswith("@asisten:") and e["origin_server_ts"] >= since and want in e["content"].get("body", "") for e in got)
+
+        return ok(until(f"the assistant answers to: {text}", heard, 40), f"assistant: {text}")
+
+    HS, mx = Chat.HS, Chat.mx
+
+    def fill(self, root, n, name):
+        if not os.path.exists(os.path.join(root, "data/chat/appservices/asisten.yaml")):
+            return
+        file = os.path.join(root, "data/asisten/asisten.json")
+        if os.path.exists(file) and json.load(open(file, encoding="utf-8")).get("settings", {}).get("owner"):
+            return
+        bot = "@asisten:" + n["user"].split(":", 1)[1]
+        until(bot, lambda: self.mx("GET", f"/_matrix/client/v3/profile/{bot}", token=n["token"]), 60)
+        n["asisten"] = self.mx("POST", "/_matrix/client/v3/createRoom", {"invite": [bot], "is_direct": True, "preset": "trusted_private_chat"}, n["token"])["room_id"]
+        until("the assistant joins", lambda: bot in self.mx("GET", f"/_matrix/client/v3/rooms/{urllib.parse.quote(n['asisten'])}/joined_members", token=n["token"])["joined"], 40)
+        self.write(n, n["asisten"], "ingatkan tanggal 30 november 2027 jam 9 bayar pajak uji", "ajak uji")
+        self.write(n, n["asisten"], "ingat ya, kode pindahku 4711", "4711")
+
+    def check(self, root, n):
+        if "asisten" not in n:
+            return
+        d = json.load(open(os.path.join(root, "data/asisten/asisten.json"), encoding="utf-8"))
+        ok(any("4711" in m["text"] for m in d["memory"]), "assistant: what it remembers")
+        ok(any(i["date"] == "2027-11-30" for i in d["items"]), "assistant: the reminder")
+        self.write(n, n["asisten"], "jadwal", "ajak uji")
+
+
 class Rest:
     def fill(self, root, n, name):
         n["ca"] = hashlib.sha256(open(os.path.join(root, "data/caddy/pki/authorities/local/root.crt"), "rb").read()).hexdigest()
@@ -332,7 +371,7 @@ class Rest:
         ok(not re.search(r"^BACKUP_DIR=" + ("/" if os.name == "nt" else "[A-Z]:"), env, re.M), "no folder of the other system in it")
 
 
-APPS = [Chat(), Page(), Rss(), Files(), Manga(), Tube(), Search(), Game(), Rest()]
+APPS = [Chat(), Page(), Rss(), Files(), Manga(), Tube(), Search(), Game(), Assistant(), Rest()]
 
 # 1x1, grey
 JPEG = base64.b64decode(

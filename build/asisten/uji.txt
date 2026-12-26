@@ -1,7 +1,7 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
 gemma4-e4b
-gemma4-e2b
-qwen4-35b
-pendengaran
-pendengaran-besar
+# gemma4-e2b
+# qwen4-35b
+# pendengaran
+# pendengaran-besar

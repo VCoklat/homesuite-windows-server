@@ -567,7 +567,10 @@ impl Asisten {
 
     /// brings what hears voice messages onto this PC
     pub(self) async fn find_ears(self: Arc<Self>) {
-        if !self.ears.there() || self.can_hear() {
+        let pack = engine::ears_here();
+        // the small one hears no better than a model that hears by itself
+        let own = std::ptr::eq(pack, &engine::EARS[1]) && self.can_hear();
+        if !self.ears.there() || self.ears.first_here().is_some() || own {
             return;
         }
         if self
@@ -580,7 +583,7 @@ impl Asisten {
             return;
         }
         let e = self.ears.clone();
-        let r = tokio::task::spawn_blocking(move || e.fetch(engine::EARS[0].id))
+        let r = tokio::task::spawn_blocking(move || e.fetch(pack.id))
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
         *self.choosing.lock().unwrap() = None;
