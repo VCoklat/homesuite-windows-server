@@ -441,12 +441,7 @@ pub fn trial(port: u16, word: &str) -> i32 {
             Err(e) => println!("{name}: {e}"),
         }
     }
-    for (name, r) in super::shown::places(port, word) {
-        match r {
-            Ok(l) => println!("{name}: {} pictures, {:?}", l.len(), l.first()),
-            Err(e) => println!("{name}, pictures: {e}"),
-        }
-    }
+    super::shown::trial(port, word);
     0
 }
 

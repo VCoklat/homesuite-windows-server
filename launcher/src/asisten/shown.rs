@@ -37,12 +37,25 @@ fn read(v: &Value, title: &str, page: &str, large: &str, small: &str) -> Vec<Pic
             Pic {
                 title: s(title),
                 page: s(page),
-                large: s(large),
-                small: s(small),
+                large: itself(&s(large)),
+                small: itself(&s(small)),
             }
         })
         .filter(|p| p.page.starts_with("http") && !(p.large.is_empty() && p.small.is_empty()))
         .collect()
+}
+
+/// The search app hands pictures through itself, by a path of its own: "/api/proxy/image?url=https%3A%2F%2F...&sig=..."
+fn itself(url: &str) -> String {
+    match url.split_once("/api/proxy/image?") {
+        Some((_, q)) => q
+            .split('&')
+            .find_map(|p| p.strip_prefix("url="))
+            .and_then(|u| percent_encoding::percent_decode_str(u).decode_utf8().ok())
+            .map(|u| u.into_owned())
+            .unwrap_or_default(),
+        None => url.to_string(),
+    }
 }
 
 fn cari(port: u16, word: &str) -> Result<Vec<Pic>, String> {
@@ -109,25 +122,31 @@ fn wiki(lang: &str, word: &str) -> Result<Vec<Pic>, String> {
         .collect())
 }
 
-/// each place in turn, until one brings pictures; what is no longer there is noticed when they are fetched
-pub fn places(port: u16, word: &str) -> Vec<(&'static str, Result<Vec<Pic>, String>)> {
-    let mut out = vec![];
-    for name in ["Cari", "DuckDuckGo", "Wikipedia (id)", "Wikipedia (en)"] {
-        out.push((
-            name,
-            match name {
-                "Cari" if port == 0 => continue,
-                "Cari" => cari(port, word),
-                "DuckDuckGo" => duck(word),
-                "Wikipedia (id)" => wiki("id", word),
-                _ => wiki("en", word),
-            },
-        ));
-        if out.last().unwrap().1.as_ref().is_ok_and(|l| !l.is_empty()) {
-            break;
+/// where pictures are looked for, one after the other
+const PLACES: &[&str] = &["Cari", "DuckDuckGo", "Wikipedia (id)", "Wikipedia (en)"];
+
+fn at(place: &str, port: u16, word: &str) -> Result<Vec<Pic>, String> {
+    match place {
+        "Cari" if port == 0 => Err("not here".into()),
+        "Cari" => cari(port, word),
+        "DuckDuckGo" => duck(word),
+        "Wikipedia (id)" => wiki("id", word),
+        _ => wiki("en", word),
+    }
+}
+
+/// for the trial: what each place has, and how many of the first can be had
+pub fn trial(port: u16, word: &str) {
+    for name in PLACES {
+        match at(name, port, word) {
+            Ok(l) => {
+                let n = l.len();
+                let (got, why) = bring(l);
+                println!("{name}: {n} pictures, {} fetched {why}", got.len());
+            }
+            Err(e) => println!("{name}, pictures: {e}"),
         }
     }
-    out
 }
 
 /// What the bytes are, and how large the picture is. What they claim to be counts for nothing: an SVG or a page is none.
@@ -229,10 +248,12 @@ fn fetch(url: &str, page: &str) -> Result<Vec<u8>, String> {
 type Got = (Pic, Vec<u8>);
 
 /// the first few that can be had, each from a page of its own and none of them twice
-fn bring(l: Vec<Pic>) -> Vec<Got> {
+fn bring(l: Vec<Pic>) -> (Vec<Got>, String) {
     let mut out: Vec<Got> = vec![];
+    let why = std::sync::Mutex::new(String::new());
     // several at once, in the order they were found
     for some in l.into_iter().take(12).collect::<Vec<_>>().chunks(4) {
+        let why = &why;
         let got: Vec<Option<Got>> = std::thread::scope(|s| {
             let l: Vec<_> = some
                 .iter()
@@ -242,7 +263,9 @@ fn bring(l: Vec<Pic>) -> Vec<Got> {
                             .into_iter()
                             .filter(|u| !u.is_empty())
                             .find_map(|u| {
-                                let b = fetch(u, &p.page).ok()?;
+                                let b = fetch(u, &p.page)
+                                    .map_err(|e| *why.lock().unwrap() = e)
+                                    .ok()?;
                                 // an icon or a counter is no picture
                                 let (_, w, h) = picture(&b)?;
                                 (w >= 100 && h >= 100).then(|| (p.clone(), b))
@@ -261,7 +284,8 @@ fn bring(l: Vec<Pic>) -> Vec<Got> {
             break;
         }
     }
-    out
+    let why = why.into_inner().unwrap();
+    (out, why)
 }
 
 /// Does it ask to see something from the web? Not to draw it, not a picture out of a chat, and not one to be sent on.
@@ -298,15 +322,15 @@ impl Asisten {
         let (port, w) = (self.search, word.to_string());
         let got = tokio::task::spawn_blocking(move || {
             let mut why = vec![];
-            for (name, l) in places(port, &w) {
-                match l {
+            for name in PLACES {
+                match at(name, port, &w) {
                     Ok(l) => {
                         let n = l.len();
-                        let got = bring(l);
+                        let (got, no) = bring(l);
                         if !got.is_empty() {
                             return got;
                         }
-                        why.push(format!("{name}: none of {n} could be fetched"));
+                        why.push(format!("{name}: none of {n} could be fetched ({no})"));
                     }
                     Err(e) => why.push(format!("{name}: {e}")),
                 }
@@ -408,5 +432,10 @@ mod tests {
     fn results_are_read() {
         let v = json!({"results": [{"title": "A", "url": "https://a.id/x", "imageUrl": "https://a.id/x.jpg"}, {"title": "B", "url": "javascript:1", "imageUrl": "x"}, {"title": "C", "url": "https://c.id"}]});
         assert_eq!(read(&v, "title", "url", "imageUrl", "thumbnail").len(), 1);
+        assert_eq!(
+            itself("/api/proxy/image?url=https%3A%2F%2Fa.id%2Fx.jpg%3Fw%3D1&sig=ab"),
+            "https://a.id/x.jpg?w=1"
+        );
+        assert_eq!(itself("https://a.id/x.jpg"), "https://a.id/x.jpg");
     }
 }
