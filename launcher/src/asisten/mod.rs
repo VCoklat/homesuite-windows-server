@@ -93,6 +93,8 @@ pub struct Asisten {
     asks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// what was to be done on a page and is not done yet, by chat: "ya" goes on with it
     unfinished: Mutex<HashMap<String, String>>,
+    /// a message or an email that was asked for and did not go out yet, by chat
+    to_send: Mutex<HashMap<String, String>>,
     rooms: Mutex<HashMap<String, Room>>,
     /// answers that are being written: how to stop them; and whose turn it is in a chat
     answers: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -192,6 +194,7 @@ async fn serve(
         painter: Arc::new(browser::Browser::new(dir.join("tmp-gambar"))),
         asks: Default::default(),
         unfinished: Default::default(),
+        to_send: Default::default(),
         rooms: Default::default(),
         answers: Default::default(),
         turns: Default::default(),

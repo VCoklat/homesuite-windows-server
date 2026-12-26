@@ -29,6 +29,8 @@ pub struct Leave {
     pub checked: Vec<(String, usize)>,
     /// something was sent, ordered or changed on a page, after a yes
     pub sent: bool,
+    /// the page is on this PC or its network
+    home: bool,
     /// the person said no to something
     pub refused: bool,
 }
@@ -492,6 +494,7 @@ impl Asisten {
                     return Err(format!("belum ditekan, karena {}. Isi dulu yang diketahui dari permintaan pemilik; yang memang tidak perlu, biarkan. Lalu tekan [{n}] sekali lagi", l.join("; ")));
                 }
             }
+            leave.home = b.is_allowed_home(&url);
             let (site, title) = (site(&url), b.title());
             if let Some(question) = weigh(&act, &t, &site, &text, asked, leave, &all)? {
                 draft
@@ -628,7 +631,9 @@ fn weigh(
             calm(&docs::cut(text, 300))
         )));
     }
-    if act != "klik" || !weighs(t) {
+    // at home a button may do anything
+    let home = leave.home && t.kind == "tombol";
+    if act != "klik" || !weighs(t) && !home {
         return Ok(None);
     }
     let form = if t.kind == "tombol" {

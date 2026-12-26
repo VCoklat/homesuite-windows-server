@@ -549,6 +549,10 @@ pub const READ_IT: &str =
     "\n[Petunjuk: baca chat itu dengan baca_chat, cukup nama orangnya, lalu jawab dari isinya. Pesan terbaru ada di paling bawah, juga yang ditulis pemilik sendiri (Saya). Jangan minta kata kunci.]";
 pub const SEE_THE_NOTES: &str =
     "\n[Petunjuk: lihat dulu catatan pemilik dengan lihat_catatan, baru jawab dari isinya.]";
+pub const SEND_IT: &str =
+    "\n[Petunjuk: panggil kirim_chat sekarang. Jangan bertanya dulu apakah isinya benar: pemilik otomatis ditanya sebelum terkirim.]";
+pub const MAIL_IT: &str =
+    "\n[Petunjuk: panggil kirim_email sekarang. Jangan bertanya dulu apakah isinya benar: pemilik otomatis ditanya sebelum terkirim.]";
 pub const OPEN_IT: &str =
     "\n[Petunjuk: baca dulu halaman itu dengan buka_halaman, jangan menebak isinya.]";
 pub const USE_IT: &str =
@@ -589,6 +593,9 @@ pub fn says_sent(text: &str, asked: &str) -> bool {
 
 /// the web page that a person names, "tokopedia.com" or a whole address
 fn names_a_page(text: &str) -> bool {
+    if !super::browser::home_addresses(text).is_empty() {
+        return true;
+    }
     static PAGE: OnceLock<Regex> = OnceLock::new();
     PAGE.get_or_init(|| {
         Regex::new(r"(?i)https?://\S|(?:^|[\s(])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|id|io|ai|dev|app|me|info|xyz|shop|store|tv|gov|edu|co|sg|my|us|uk|jp|news|site|online|blog|cloud)(?:[/\s,?!.)]|$)").unwrap()
@@ -705,6 +712,14 @@ fn about_the_notes(a: &str) -> bool {
             .is_match(a)
 }
 
+/// A message was asked for and did not go out. Does this short answer belong to that? Then both together say what is to
+/// be done.
+fn goes_on(before: &str, now: &str) -> Option<String> {
+    let short = now.split_whitespace().count() <= 14 && !now.contains('?');
+    (short && !super::browse::no(now) && needs_tool(now).is_none())
+        .then(|| format!("{before}\n{now}"))
+}
+
 /// the tools of which it takes one, or this cannot be done; the fitting one first
 pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
@@ -786,6 +801,8 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
     let first = needs_tool(asked)?[0];
     match first {
         _ if !offered(first) => None,
+        "kirim_chat" => Some(SEND_IT),
+        "kirim_email" => Some(MAIL_IT),
         "browser" => Some(USE_IT),
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
@@ -1214,6 +1231,11 @@ impl Asisten {
             .call(As::Ours(&bot), Method::POST, &path, Some(json!({})))
             .await;
         let mut said = c["msgtype"] == "m.text";
+        if said && !group {
+            for h in super::browser::home_addresses(&text) {
+                self.browser.allow(h);
+            }
+        }
         if let Some(f) = file_in(c).filter(|f| f.kind == "suara") {
             match self.listen(&room, &id, &f).await {
                 Some(t) if is_voice(c) => {
@@ -1474,6 +1496,8 @@ impl Asisten {
             }
             Order::New => {
                 self.unfinished.lock().unwrap().remove(room);
+                self.to_send.lock().unwrap().remove(room);
+                self.browser.forget_homes();
                 self.say(
                     room,
                     "Obrolan baru. Yang sebelumnya tidak saya lihat lagi.",
@@ -1987,6 +2011,9 @@ impl Asisten {
         // "ya", after it stopped halfway through a page: what was asked for before goes on
         let before = self.unfinished.lock().unwrap().remove(room);
         let before = before.filter(|_| super::browse::yes(asked));
+        // "ke yang WhatsApp", "iya": the message that was asked for before is still to go out
+        let waits = self.to_send.lock().unwrap().remove(room);
+        let before = before.or_else(|| waits.and_then(|w| goes_on(&w, asked)));
         let asked = before.as_deref().unwrap_or(asked);
         let (mut mind, online) = self.mind_for(room).await?;
         let secret = self.with(|d| d.chat(room).secret);
@@ -2047,6 +2074,8 @@ impl Asisten {
             l.map(|m| words_of(m).to_lowercase() + "\n").collect()
         };
         let (mut filled, mut relinked) = (false, false);
+        let sends = matches!(needs_tool(asked), Some(["kirim_chat" | "kirim_email", ..]));
+        let (mut sent, mut kept_back) = (false, false);
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
@@ -2173,7 +2202,18 @@ impl Asisten {
                         .await
                         .unwrap_or_else(|e| format!("Gagal: {e}."))
                 } else {
-                    let got = self.tool(room, &c.name, &c.args, asked).await;
+                    let home = c.name == "buka_halaman"
+                        && self
+                            .browser
+                            .is_allowed_home(c.args["alamat"].as_str().unwrap_or(""));
+                    let got = if home {
+                        let a = json!({"aksi": "buka", "alamat": c.args["alamat"]});
+                        self.browse(room, &a, &words, &mut leave, draft)
+                            .await
+                            .unwrap_or_else(|e| format!("Gagal: {e}."))
+                    } else {
+                        self.tool(room, &c.name, &c.args, asked).await
+                    };
                     // a page that is empty without its scripts, or that only lets browsers in
                     let more = if c.name == "buka_halaman" && offered("browser") && thin(&got) {
                         let a = json!({"aksi": "buka", "alamat": c.args["alamat"]});
@@ -2188,6 +2228,11 @@ impl Asisten {
                 } else if !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal") {
                     did = true;
                     done = got.clone();
+                }
+                if c.name.starts_with("kirim_") {
+                    sent |= !got.starts_with("Gagal");
+                    // asked, and not allowed
+                    kept_back |= got.contains("pemilik ");
                 }
                 if stop.load(Ordering::SeqCst) {
                     return Err("stopped".into());
@@ -2217,6 +2262,17 @@ impl Asisten {
         }
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
+        }
+        if sends && !sent {
+            if says_sent(&text, asked) {
+                text = "⚠️ Pesannya BELUM terkirim. Balas *kirim* untuk mencoba lagi; sebelum terkirim saya tampilkan dulu isinya.".into();
+            }
+            if !kept_back {
+                self.to_send
+                    .lock()
+                    .unwrap()
+                    .insert(room.into(), asked.into());
+            }
         }
         if orders && most > 9 && !leave.sent {
             if says_ordered(&text) {
@@ -2269,6 +2325,9 @@ impl Asisten {
     /// Only addresses that somebody or something here has named are opened, and never one that the model made up: a page
     /// that it reads could otherwise talk it into carrying what it knows to somewhere else in an address.
     async fn may_open(&self, url: &str, msgs: &[Value]) -> bool {
+        if self.browser.is_allowed_home(url) {
+            return true;
+        }
         let named: String = msgs
             .iter()
             .filter(|m| m["role"] == "user" || m["role"] == "tool")
@@ -3197,6 +3256,19 @@ mod tests {
         let (s, l) = t("Baca [panduan](https://contoh.com/panduan) dan https://x.id/ab.");
         assert_eq!(s, "Baca panduan dan (tautan dihapus).");
         assert_eq!(l, ["https://contoh.com/panduan", "https://x.id/ab"]);
+    }
+
+    #[test]
+    fn a_message_that_still_waits() {
+        let first = "coba kirim pesan ke jeany : Halo ini asisten VHAI";
+        assert_eq!(needs_tool(first).unwrap()[0], "kirim_chat");
+        let second = goes_on(first, "ke 🩹(Jeany) (WhatsApp)").unwrap();
+        let third = goes_on(&second, "iya").unwrap();
+        assert_eq!(needs_tool(&third).unwrap()[0], "kirim_chat");
+        assert!(says_sent("Pesan sudah dikirim.", &third));
+        for t in ["tidak jadi", "besok hujan?", "rangkum email hari ini"] {
+            assert_eq!(goes_on(first, t), None, "{t}");
+        }
     }
 
     #[test]

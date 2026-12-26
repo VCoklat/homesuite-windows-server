@@ -402,6 +402,7 @@ struct Open {
     shown: bool,
     used: Instant,
     page: Page,
+    typed: Typed,
     /// the numbers of what stood on the page last (LOOK)
     numbers: Value,
     /// how far the page was given already, in letters
@@ -415,6 +416,7 @@ pub struct Browser {
     open: Mutex<Option<Open>>,
     /// the person is being asked about the page that is open: it stays open meanwhile
     pub held: AtomicBool,
+    typed: Typed,
 }
 
 impl Drop for Open {
@@ -493,7 +495,7 @@ impl Open {
                 return Ok(());
             }
             let _ = self.top("Target.closeTarget", json!({"targetId": id}));
-            if url.starts_with("http") && may_go(url) {
+            if url.starts_with("http") && may_go(url, &self.typed) {
                 self.told.clear();
                 self.call_for(
                     "Page.navigate",
@@ -591,7 +593,7 @@ impl Open {
         self.at = 0;
         // it may have gone on by itself to where nobody may
         if !self.page.url.starts_with("http") && self.page.url != "about:blank"
-            || !may_go(&self.page.url)
+            || !may_go(&self.page.url, &self.typed)
         {
             let _ = self.call("Page.navigate", json!({"url": "about:blank"}));
             self.page = Page::default();
@@ -631,8 +633,39 @@ impl Open {
     }
 }
 
-/// on the open internet, and not on this PC or its network
-fn may_go(url: &str) -> bool {
+/// hosts that the person wrote themselves in the chat: they may be on this PC or its network
+type Typed = std::sync::Arc<Mutex<Vec<String>>>;
+
+/// "localhost" and 127.0.0.1 are one
+fn same_host(host: &str) -> String {
+    let h = host.trim_matches(['[', ']']).to_lowercase();
+    match h.as_str() {
+        "127.0.0.1" | "::1" => "localhost".into(),
+        _ => h,
+    }
+}
+
+/// this PC, or something at home
+fn at_home(url: &str) -> bool {
+    host_of(url).is_some_and(|(h, p)| same_host(&h) == "localhost" || !open_to_all(&h, p))
+}
+
+/// The addresses in what a person wrote that lead to a PC and not to a public name: "localhost:9400", "192.168.1.5",
+/// "http://nas:5000", "router.lan"
+pub fn home_addresses(text: &str) -> Vec<String> {
+    use std::sync::OnceLock;
+    static AT: OnceLock<Regex> = OnceLock::new();
+    AT.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[\s(<\x22'`])(?:https?://(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)|(localhost|\d{1,3}(?:\.\d{1,3}){3}|[a-z0-9][a-z0-9-]*\.(?:lan|local|home|internal)))(?:[:/\s?!,.)>\x22'`]|$)").unwrap()
+    })
+    .captures_iter(text)
+    .filter_map(|c| c.get(1).or(c.get(2)))
+    .map(|m| same_host(m.as_str().trim_end_matches('.')))
+    .collect()
+}
+
+/// on the open internet, and not on this PC or its network; or where the person said
+fn may_go(url: &str, typed: &Typed) -> bool {
     // ASISTEN_BROWSER_LOCAL: for the trial
     if url == "about:blank" || std::env::var_os("ASISTEN_BROWSER_LOCAL").is_some() {
         return true;
@@ -640,6 +673,9 @@ fn may_go(url: &str) -> bool {
     let Some((host, port)) = host_of(url) else {
         return false;
     };
+    if typed.lock().unwrap().contains(&same_host(&host)) {
+        return true;
+    }
     if host.parse::<std::net::IpAddr>().is_err()
         && host != "localhost"
         && !host.ends_with(".localhost")
@@ -658,7 +694,30 @@ impl Browser {
             profile: std::path::absolute(&profile).unwrap_or(profile),
             open: Mutex::new(None),
             held: AtomicBool::new(false),
+            typed: Default::default(),
         }
+    }
+
+    /// the person wrote this address themselves
+    pub fn allow(&self, host: String) {
+        let mut l = self.typed.lock().unwrap();
+        if !l.contains(&host) {
+            l.push(host);
+        }
+        let n = l.len().saturating_sub(30);
+        l.drain(..n);
+    }
+
+    /// a new talk: what was written before does not count any more
+    pub fn forget_homes(&self) {
+        self.typed.lock().unwrap().clear();
+    }
+
+    /// is this at home, and did the person write it?
+    pub fn is_allowed_home(&self, url: &str) -> bool {
+        let url = with_scheme(url);
+        let host = host_of(&url).map(|h| same_host(&h.0));
+        host.is_some_and(|h| self.typed.lock().unwrap().contains(&h)) && at_home(&url)
     }
 
     /// starts it if it does not run; `shown`: with a window on the screen of this PC
@@ -739,6 +798,7 @@ impl Browser {
             shown,
             used: Instant::now(),
             page: Page::default(),
+            typed: self.typed.clone(),
             numbers: json!({}),
             at: 0,
             told: VecDeque::new(),
@@ -818,17 +878,18 @@ impl Browser {
     }
 
     pub fn go(&self, own: &str, url: &str) -> Result<String, String> {
-        let url = url.trim();
-        let url = if url.contains("://") {
-            url.to_string()
-        } else {
-            format!("https://{url}")
-        };
-        if !may_go(&url) {
-            return Err("alamat ini bukan halaman di internet".into());
+        let url = with_scheme(url);
+        if !may_go(&url, &self.typed) {
+            return Err("alamat di PC atau jaringan sendiri hanya dibuka kalau pemilik mengetiknya sendiri di obrolan".into());
         }
+        let home = at_home(&url);
         self.with(own, |b| {
             b.told.clear();
+            // what stands at home has a certificate of its own making
+            let _ = b.call(
+                "Security.setIgnoreCertificateErrors",
+                json!({"ignore": home}),
+            );
             let r = b.call_for(
                 "Page.navigate",
                 json!({"url": url}),
@@ -1006,6 +1067,16 @@ impl Browser {
 }
 
 // ------------------------------------------------------------------------------------ what needs a yes
+/// "localhost:9400" > "http://localhost:9400"; what is on the internet has https
+fn with_scheme(url: &str) -> String {
+    let url = url.trim();
+    if url.contains("://") {
+        return url.to_string();
+    }
+    let home = home_addresses(url).len() == 1;
+    format!("{}://{url}", if home { "http" } else { "https" })
+}
+
 /// A page that asks for a password
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Password {
@@ -1343,6 +1414,31 @@ mod tests {
             "[13] tombol \"Hapus semua\" bukan itu. \"Bandung\" ada di [9] pilihan \"Kota\""
         );
         assert!(f("isi", 5, "ya").unwrap_err().contains("diklik"));
+    }
+
+    #[test]
+    fn addresses_at_home() {
+        for (t, want) in [
+            ("buka http://localhost:9400 dong", vec!["localhost"]),
+            (
+                "cek 192.168.1.5:8080/a, lalu 127.0.0.1",
+                vec!["192.168.1.5", "localhost"],
+            ),
+            ("buka nas.lan", vec!["nas.lan"]),
+            ("versi 1.2.3", vec![]),
+            ("dedy@localhost", vec![]),
+        ] {
+            assert_eq!(home_addresses(t), want, "{t}");
+        }
+        let b = Browser::new("x".into());
+        assert!(!b.is_allowed_home("http://localhost:9400"));
+        b.allow("localhost".into());
+        assert!(b.is_allowed_home("127.0.0.1:4567") && !b.is_allowed_home("http://192.168.1.5"));
+        assert!(
+            may_go("http://localhost:9400/x", &b.typed) && !may_go("http://10.0.0.1", &b.typed)
+        );
+        assert_eq!(with_scheme("localhost:9400"), "http://localhost:9400");
+        assert_eq!(with_scheme("detik.com"), "https://detik.com");
     }
 
     #[test]
