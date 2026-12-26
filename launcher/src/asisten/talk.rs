@@ -407,6 +407,10 @@ fn thin(got: &str) -> bool {
             < 200
 }
 
+fn has(tools: &[Value], n: &str) -> bool {
+    tools.iter().any(|t| t["function"]["name"] == n)
+}
+
 /// is this very address in the text, or the beginning of one there?
 fn linked(url: &str, text: &str) -> bool {
     let u = bare_address(url);
@@ -532,6 +536,9 @@ pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi 
 pub const DRAW_IT: &str =
     "\n[Petunjuk: kamu bisa membuat gambar. Panggil buat_gambar dengan HTML-nya sekarang.]";
 /// addresses that stand nowhere in what was read
+pub const ASK_ONLINE: &str = "[Pesan sistem, bukan dari pemilik: kamu ragu, padahal ada AI online yang bisa membantu. Panggil tanya_ai_online dengan pertanyaan yang lengkap, lalu jawab dari hasilnya.]";
+/// stands in what an online model brought from the web (helper::told), in small letters
+const ONLINE_SAID: &str = "dicari di web oleh ";
 pub const MADE_UP: &str =
     "[Pesan sistem, bukan dari pemilik: tautan ini kamu karang, tidak ada di hasil yang kamu baca:";
 pub const NOTHING_FOUND: &str = "[Pesan sistem, bukan dari pemilik: pencariannya sedang gagal. Katakan begitu, dan bahwa bisa dicoba lagi nanti.";
@@ -1481,10 +1488,26 @@ impl Asisten {
                      - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto, video, dan dokumen lalu tanya isinya\n\
                      - semuanya bisa juga diucapkan: tekan tombol mikrofon\n\n\
                      Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
-                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /laptop (periksa laptop ini), /baru (mulai obrolan baru), stop.\n\n\
+                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /laptop (periksa laptop ini), /belajar topik (belajar dari AI online), /baru (mulai obrolan baru), stop.\n\n\
                      Semua catatan, ingatan, dan pengaturan ada di [halaman Asisten]({}/).",
                     page::HERE
                 );
+                self.say(room, &t, quiet).await;
+            }
+            Order::Study(topic) => {
+                let page = format!("[halaman Asisten]({}/#model)", page::HERE);
+                let t = if self.with(|d| d.chat(room).secret) {
+                    "Mode rahasia sedang menyala, jadi saya tidak bertanya ke AI online. Matikan dulu dengan /rahasia.".to_string()
+                } else if self.helper().is_none() {
+                    format!("Belum ada AI online yang membantu. Tambahkan dan pilih di {page}, lalu tulis lagi */belajar topiknya*.")
+                } else if topic.is_empty() {
+                    "Tulis topiknya, misalnya */belajar dasar fotografi*.".to_string()
+                } else {
+                    match self.study(&topic).await {
+                        Ok(l) => format!("Sudah saya pelajari dan simpan {} catatan:\n- {}\n\nSaya pakai kalau Anda bertanya tentang itu. Bisa keliru, jadi periksa atau hapus yang salah di [Ingatan]({}/#ingatan).", l.len(), l.join("\n- "), page::HERE),
+                        Err(e) => format!("Belum bisa belajar: {e}"),
+                    }
+                };
                 self.say(room, &t, quiet).await;
             }
             Order::Laptop => {
@@ -2019,12 +2042,25 @@ impl Asisten {
         let (mut mind, online) = self.mind_for(room).await?;
         let secret = self.with(|d| d.chat(room).secret);
         let knows = !group && online.as_ref().map_or(true, |o| o.knows);
-        let tools: Vec<Value> = serde_json::from_str::<Vec<Value>>(TOOLS)
+        let helper = self.helper().filter(|_| mind.local && !secret && !group);
+        let skills = self.skills();
+        let links = self.with(|d| {
+            d.settings
+                .links
+                .iter()
+                .filter(|l| !l.off)
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        let mut tools: Vec<Value> = serde_json::from_str::<Vec<Value>>(TOOLS)
             .map_err(|e| e.to_string())?
             .into_iter()
             .filter(|t| {
                 let n = t["function"]["name"].as_str().unwrap_or("");
-                (knows || !PRIVATE.contains(&n))
+                (n != "tanya_ai_online" || helper.is_some())
+                    && (n != "pakai_skill" || !skills.is_empty())
+                    && (n != "layanan" || !links.is_empty())
+                    && (knows || !PRIVATE.contains(&n))
                     && !(secret && (OUTSIDE.contains(&n) || ["ingat", "lupakan"].contains(&n)))
             })
             .collect();
@@ -2033,13 +2069,22 @@ impl Asisten {
         } else {
             60_000
         };
-        let room_for = ctx - ctx / 8 - tokens(&json!(tools));
-        let mut msgs = vec![json!({"role": "system", "content": self.rules(knows, secret)})];
+        // the tools of the services that he names are there at once. They stand behind the others, and take no more than
+        // a quarter of what fits
+        let letters = ctx as usize / 4 * 3;
+        if knows && !secret {
+            for l in super::connect::named(&links, asked).into_iter().take(2) {
+                tools.extend(super::connect::offer(l, asked, letters / 2).0);
+            }
+        }
+        let mut room_for = ctx - ctx / 8 - tokens(&json!(tools));
+        let mut rules = self.rules(knows, secret);
+        rules.push_str(&self.aids_told(knows && !secret));
+        let mut msgs = vec![json!({"role": "system", "content": rules})];
         msgs.extend(self.said(room, room_for, mind.local, knows).await?);
         if msgs.len() < 2 {
             return Err("pesannya kosong".into());
         }
-        let offered = |n: &str| tools.iter().any(|t| t["function"]["name"] == n);
         // the person's own words, for what may be typed into a page without a question: not the time that stands in
         // front of them, and not what is put behind them here
         let words: String = msgs
@@ -2048,12 +2093,28 @@ impl Asisten {
             .map(|m| without_times(&words_of(m)))
             .collect::<Vec<_>>()
             .join("\n");
-        if let Some(t) = hint(asked, offered).filter(|_| mind.local) {
+        if let Some(t) = hint(asked, |n| has(&tools, n)).filter(|_| mind.local) {
             add(msgs.last_mut(), t);
         }
+        if mind.local {
+            if let Some(k) = super::skills::named(&skills, asked) {
+                add(
+                    msgs.last_mut(),
+                    &format!(
+                        "\n[Petunjuk: panggil pakai_skill dengan nama \"{}\" dulu, lalu ikuti.]",
+                        k.name
+                    ),
+                );
+            }
+            if let Some(t) = self.lessons_for(asked).filter(|_| !group) {
+                add(msgs.last_mut(), &t);
+            }
+        }
+        // what was read for this answer may be private; long addresses that were made short; and whether it asked for help
+        let (mut sees, mut kept, mut consulted) = (false, vec![], false);
         // was anything written down, changed or made? And was it told already that it was not?
         let mut did = false;
-        let mut told = if mind.local && offered("catat") {
+        let mut told = if mind.local && has(&tools, "catat") {
             0
         } else {
             99
@@ -2070,7 +2131,7 @@ impl Asisten {
         let told_it = msgs.iter().filter(|m| m["role"] != "assistant");
         let mut read = Read::new(&told_it.map(words_of).collect::<Vec<_>>().join("\n"));
         // its own answers before this one count too: their addresses were looked at then
-        let links: String = {
+        let said_links: String = {
             let l = msgs.iter().filter(|m| m["role"] == "assistant");
             l.map(|m| words_of(m).to_lowercase() + "\n").collect()
         };
@@ -2120,7 +2181,7 @@ impl Asisten {
                 said.calls.clear();
             }
             if said.calls.is_empty() {
-                let missing = needs_tool(asked).filter(|t| t.iter().any(|t| offered(t)));
+                let missing = needs_tool(asked).filter(|t| t.iter().any(|t| has(&tools, t)));
                 let open = orders && most > 9 && !leave.sent;
                 let early = open && says_ordered(&said.text);
                 let shy = open
@@ -2138,16 +2199,29 @@ impl Asisten {
                         back.then(|| FILL_IT.into())
                     })
                     .or_else(|| {
-                        let l = without_made_up(&said.text, &format!("{links}{}", read.text)).1;
-                        let again = !l.is_empty() && !relinked && offered("cari_web");
+                        let l = without_made_up(&said.text, &format!("{said_links}{}", read.text)).1;
+                        let again = !l.is_empty() && !relinked && has(&tools, "cari_web");
                         relinked |= again;
                         again.then(|| format!("{MADE_UP} {}. Cari yang benar dengan cari_web dan pakai alamat persis dari hasilnya, atau jawab tanpa tautan.]", l.join(" , ")))
                     });
+                let n = n.or_else(|| {
+                    let lost = helper.is_some()
+                        && !consulted
+                        && !orders
+                        && !sends
+                        && super::helper::stuck(&said.text);
+                    let lost = lost && !needs_tool(asked).is_some_and(|t| PRIVATE.contains(&t[0]));
+                    consulted |= lost;
+                    lost.then(|| ASK_ONLINE.into())
+                });
                 // the way through a page is long, and small models stop to tell of each step
                 if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
                     told += 1;
                     must = !n.starts_with(NOTHING_FOUND)
-                        && (missing.is_some() || wants_doing(asked) || n == ONLY_SAID);
+                        && (n == ASK_ONLINE
+                            || missing.is_some()
+                            || wants_doing(asked)
+                            || n == ONLY_SAID);
                     if tells() {
                         println!("   told: {n}");
                     }
@@ -2177,7 +2251,7 @@ impl Asisten {
                     draft.show(&format!("*{}*", what.replace('*', ""))).await;
                 }
                 // a model may name one that is not offered here
-                let got = if !offered(&c.name) {
+                let got = if !has(&tools, &c.name) {
                     "Gagal: alat ini tidak bisa dipakai di obrolan ini".into()
                 } else if (c.name == "buka_halaman"
                     || c.name == "browser" && c.args["aksi"] == "buka")
@@ -2186,6 +2260,63 @@ impl Asisten {
                         .await
                 {
                     "Gagal: alamat ini belum pernah disebut. Cari dulu dengan cari_web, lalu buka salah satu hasilnya.".into()
+                } else if c.name == "tanya_ai_online" {
+                    consulted = true;
+                    let q = c.args["pertanyaan"].as_str().unwrap_or("");
+                    // it knows him only if he allowed that
+                    let may = match &helper {
+                        Some(o) if sees && !o.knows => {
+                            let q2 =
+                                format!("Boleh saya tanyakan ini ke AI online **{}**?", o.name);
+                            self.may(room, &q2, Some(q)).await
+                        }
+                        _ => Ok(()),
+                    };
+                    match may {
+                        Ok(()) => self
+                            .consult(q)
+                            .await
+                            .unwrap_or_else(|e| format!("Gagal: {e}.")),
+                        Err(e) => format!("Gagal: {e}."),
+                    }
+                } else if c.name == "layanan" {
+                    let name = c.args["nama"].as_str().unwrap_or("");
+                    let work = format!("{asked} {}", c.args["tugas"].as_str().unwrap_or(""));
+                    match super::connect::named(&links, name).first() {
+                        None => {
+                            let l: Vec<&str> = links.iter().map(|l| l.name.as_str()).collect();
+                            format!(
+                                "Gagal: tidak ada layanan {name}. Yang tersambung: {}.",
+                                l.join(", ")
+                            )
+                        }
+                        Some(l) => {
+                            let (new, rest) = super::connect::offer(l, &work, letters / 2);
+                            let begin = super::connect::name_for(l, "");
+                            tools.retain(|t| {
+                                !t["function"]["name"]
+                                    .as_str()
+                                    .is_some_and(|n| n.starts_with(&begin))
+                            });
+                            let names: Vec<String> = new
+                                .iter()
+                                .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+                                .collect();
+                            tools.extend(new);
+                            room_for = ctx - ctx / 8 - tokens(&json!(tools));
+                            most = most.max(16);
+                            let mut t = format!("Sekarang bisa dipanggil: {}.", names.join(", "));
+                            if !rest.is_empty() {
+                                t.push_str(&format!(" Yang lain di sana: {}; panggil layanan lagi dengan tugas yang menyebutnya kalau perlu.", rest.join(", ")));
+                            }
+                            t
+                        }
+                    }
+                } else if c.name.contains("__") {
+                    most = most.max(16);
+                    self.at_service(room, &c.name, &c.args, sees, &mut kept)
+                        .await
+                        .unwrap_or_else(|e| format!("Gagal: {e}."))
                 } else if c.name == "kirim_email" {
                     let known = format!("{words}\n{}", read.text);
                     self.write_mail(room, &c.args, &known, draft)
@@ -2216,7 +2347,7 @@ impl Asisten {
                         self.tool(room, &c.name, &c.args, asked).await
                     };
                     // a page that is empty without its scripts, or that only lets browsers in
-                    let more = if c.name == "buka_halaman" && offered("browser") && thin(&got) {
+                    let more = if c.name == "buka_halaman" && has(&tools, "browser") && thin(&got) {
                         let a = json!({"aksi": "buka", "alamat": c.args["alamat"]});
                         self.browse(room, &a, &words, &mut leave, draft).await.ok()
                     } else {
@@ -2235,6 +2366,13 @@ impl Asisten {
                     // asked, and not allowed
                     kept_back |= got.contains("pemilik ");
                 }
+                sees |= ["cari_chat", "baca_chat", "lihat_catatan", "periksa_laptop"]
+                    .contains(&c.name.as_str());
+                let got = if c.name == "cari_web" {
+                    super::connect::shorten(&got, &mut kept)
+                } else {
+                    got
+                };
                 if stop.load(Ordering::SeqCst) {
                     return Err("stopped".into());
                 }
@@ -2261,6 +2399,7 @@ impl Asisten {
         if !done.is_empty() && text.chars().count() < 25 {
             text = plainly(&done);
         }
+        text = super::connect::lengthen(&text, &kept);
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
         }
@@ -2292,7 +2431,12 @@ impl Asisten {
                 text.push_str(&format!("\n\n⚠️ Pencarian di internet sedang gagal. {l} hanya dari ingatan model, jadi mungkin sudah tidak berlaku."));
             }
         }
-        let (clean, gone) = without_made_up(&text, &format!("{links}{}", read.text));
+        let known = format!(
+            "{said_links}{}{}",
+            read.text,
+            kept.join("\n").to_lowercase()
+        );
+        let (clean, gone) = without_made_up(&text, &known);
         if !gone.is_empty() {
             println!("addresses it made up: {}", gone.join(" "));
             text = clean + "\n\n⚠️ Tautan yang tidak ada di hasil yang saya baca sudah saya hapus.";
@@ -2302,6 +2446,8 @@ impl Asisten {
             .iter()
             .filter(|(_, u)| !text.contains(u.as_str()))
             .take(4)
+            .map(|(t, u)| (t, super::connect::lengthen(u, &kept)))
+            .filter(|(_, u)| !text.contains(u.as_str()))
             .map(|(t, u)| format!("[{}]({u})", t.replace(['[', ']', '*'], "")))
             .collect();
         if !from.is_empty() {
@@ -2317,7 +2463,12 @@ impl Asisten {
                     _ => "GPU",
                 },
                 last.speed,
-                if secret { " · 🔒 rahasia" } else { "" }
+                match &helper {
+                    _ if secret => " · 🔒 rahasia".to_string(),
+                    Some(o) if consulted || read.text.contains(ONLINE_SAID) =>
+                        format!(" · dibantu ☁ {}", o.name),
+                    _ => String::new(),
+                }
             ),
         };
         Ok((text, by))

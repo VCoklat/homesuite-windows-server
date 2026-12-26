@@ -100,7 +100,12 @@ fn calm(s: &str) -> String {
 
 impl Asisten {
     /// asks in the chat, and waits for a yes. `exact`: what it is about, shown letter by letter
-    async fn may(&self, room: &str, question: &str, exact: Option<&str>) -> Result<(), String> {
+    pub(super) async fn may(
+        &self,
+        room: &str,
+        question: &str,
+        exact: Option<&str>,
+    ) -> Result<(), String> {
         let (tx, rx) = tokio::sync::oneshot::channel::<String>();
         self.asks.lock().unwrap().insert(room.into(), tx);
         let (body, html) = match exact {

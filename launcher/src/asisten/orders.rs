@@ -22,6 +22,8 @@ pub enum Order {
     Stop,
     /// what runs on this PC, and what could go
     Laptop,
+    /// a topic to learn from an online model
+    Study(String),
     Remember(String),
     Remind(Box<Item>),
     /// "catat ...": what is to be noted, in the person's words
@@ -65,7 +67,21 @@ pub fn read(text: &str, now: At) -> Option<Order> {
         "/lokal" | "/local" => return Some(Order::Local),
         "/stop" => return Some(Order::Stop),
         "/laptop" | "/pc" => return Some(Order::Laptop),
+        "/belajar" => {
+            let topic = t.split_once(char::is_whitespace).map_or("", |x| x.1);
+            return Some(Order::Study(topic.trim().into()));
+        }
         _ => {}
+    }
+    static STUDY: OnceLock<Regex> = OnceLock::new();
+    if let Some(c) = re(
+        &STUDY,
+        r"(?i)^(?:pelajari|belajar|belajarlah)\s+(?:(?:tentang|soal|topik|mengenai)\s+(.+?)(?:\s+(?:dari|ke|lewat)\s+ai\s+online)?|(.+?)\s+(?:dari|ke|lewat)\s+ai\s+online)[.!]*$",
+    )
+    .captures(t)
+    {
+        let topic = c.get(1).or(c.get(2)).map_or("", |m| m.as_str());
+        return Some(Order::Study(topic.into()));
     }
     static LAPTOP: OnceLock<Regex> = OnceLock::new();
     if re(
@@ -727,6 +743,25 @@ mod tests {
                 _ => None,
             };
             assert_eq!(got.as_deref(), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn what_to_study() {
+        let now = At::now();
+        for (t, want) in [
+            ("/belajar Dasar Fotografi", "Dasar Fotografi"),
+            ("/belajar", ""),
+            (
+                "tolong pelajari tentang pajak UMKM dari AI online",
+                "pajak UMKM",
+            ),
+            ("belajar Rust dari AI online", "Rust"),
+        ] {
+            assert_eq!(read(t, now), Some(Order::Study(want.into())), "{t}");
+        }
+        for t in ["pelajari dokumen ini", "belajar jam 7 besok"] {
+            assert!(!matches!(read(t, now), Some(Order::Study(_))), "{t}");
         }
     }
 

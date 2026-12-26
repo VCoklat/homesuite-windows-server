@@ -322,10 +322,16 @@ $('#add').addEventListener('click', () => {
 // ------------------------------------------------------------------------------------------ memory
 function memoryView() {
   const l = [...D.memory].reverse().filter((m) => m.text.toLowerCase().includes(find.toLowerCase()));
+  const topic = text('topik', '', { placeholder: 'Topik, misalnya dasar fotografi', 'aria-label': 'Topik untuk dipelajari' });
+  const study = async (e) => { const b = e.target; b.disabled = true; b.textContent = 'Belajar…'; const r = await send('pelajaran', { topik: topic.value }); b.disabled = false; b.textContent = 'Pelajari'; if (r) toast(`${r.kept.length} catatan disimpan`); };
+  const learnt = [h('h2', {}, 'Yang dipelajari dari AI online'), h('div', { class: 'card' },
+    h('p', { class: 'note' }, 'Dipakai lagi kalau pertanyaannya cocok. AI online bisa keliru, jadi hapus yang salah.'),
+    D.helper ? h('div', { class: 'in' }, h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px' }, topic, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: (e) => topic.value.trim() && study(e) }, 'Pelajari'))) : h('p', { class: 'note' }, 'Pilih dulu AI online yang membantu di Atur.'),
+    [...(D.lessons ?? [])].reverse().slice(0, 100).map((x) => h('details', { class: 'in' }, h('summary', {}, x.about), h('p', { style: 'white-space:pre-wrap' }, x.text), h('p', { class: 'note' }, `${x.from} · ${ago(x.at)}`), h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: () => send('pelajaran', { id: x.id }, 'Dihapus') }, 'Hapus'))))];
   return [h('p', { class: 'big' }, 'Yang saya ingat tentang Anda'),
     h('p', { class: 'sub' }, 'Hanya yang Anda katakan sendiri ke asisten. Tersimpan di PC ini dan ikut di backup. Tekan untuk mengubah atau menghapus.'),
-    D.memory.length > 8 && h('p', {}, h('input', { type: 'search', placeholder: 'Cari', 'aria-label': 'Cari ingatan', value: find, oninput: (e) => { find = e.target.value; const v = memoryView(); main.lastChild.replaceWith(v.at(-1)); } })),
-    l.length ? h('div', { class: 'card' }, l.map((m) => h('div', { class: 'item nodo' }, h('button', { class: 'body', type: 'button', onclick: () => remember(m) }, h('span', {}, m.text), h('span', { class: 'm' }, h('span', {}, `${m.from === 'kamu' ? 'Anda minta diingat' : 'dari obrolan'} · ${ago(m.at)}`)))))) : h('p', { class: 'empty' }, D.memory.length ? 'Tidak ada yang cocok.' : 'Belum ada. Tulis ke asisten: "ingat ya, aku tidak suka kopi asam".')].filter(Boolean);
+    D.memory.length > 8 && h('p', {}, h('input', { type: 'search', placeholder: 'Cari', 'aria-label': 'Cari ingatan', value: find, oninput: (e) => { find = e.target.value; const v = memoryView(); main.children[3].replaceWith(v[3]); } })),
+    l.length ? h('div', { class: 'card' }, l.map((m) => h('div', { class: 'item nodo' }, h('button', { class: 'body', type: 'button', onclick: () => remember(m) }, h('span', {}, m.text), h('span', { class: 'm' }, h('span', {}, `${m.from === 'kamu' ? 'Anda minta diingat' : 'dari obrolan'} · ${ago(m.at)}`)))))) : h('p', { class: 'empty' }, D.memory.length ? 'Tidak ada yang cocok.' : 'Belum ada. Tulis ke asisten: "ingat ya, aku tidak suka kopi asam".'), ...learnt].filter(Boolean);
 }
 function remember(m) {
   const t = h('textarea', { name: 'text', required: true, maxlength: 400 }, m.text ?? '');
@@ -520,15 +526,71 @@ function settingsView() {
   out.push(h('div', { class: 'card' }, rows), m.battery && h('p', { class: 'note' }, 'Laptop sedang memakai baterai: chat dibaca nanti, waktu dicas. Pertanyaan tetap dijawab.'), m.there && h('p', { class: 'note' }, 'Hanya format .gguf yang jalan, bukan .safetensors. Bisa juga ditaruh di ', h('code', {}, m.folder), '. File mmproj di sebelahnya membuat model bisa melihat gambar.'));
   out.push(h('h2', {}, 'Browser untuk asisten'), browserCard());
   // services on the internet
-  out.push(h('h2', {}, 'AI online (kalau perlu)'), h('div', { class: 'card' },
-    h('p', { class: 'note' }, 'Dipakai hanya di obrolan yang Anda alihkan dengan /online, dan jawabannya selalu ditandai ☁. Membaca chat tidak pernah lewat AI online.'),
+  const helps = D.online.find((o) => o.id === D.helper);
+  out.push(h('h2', {}, 'AI online'), h('div', { class: 'card' },
+    h('p', { class: 'note' }, 'AI online bisa membantu AI di laptop ini: mencari di Google dan menjawab yang sulit. Yang dikirim hanya kata yang dicari dan pertanyaannya. Obrolan utuh hanya ke sana kalau Anda alihkan dengan /online. Jawabannya ditandai ☁.'),
+    D.online.length > 0 && h('div', { class: 'in' }, field('Yang membantu AI lokal', h('select', { disabled: !!off, onchange: (e) => send('bantuan', { helper: e.target.value }, 'Disimpan') }, h('option', { value: '', selected: !helps }, 'Tidak ada'), D.online.map((o) => h('option', { value: o.id, selected: o.id === D.helper }, o.name))))),
+    helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Mencari di web lewat AI online'), h('small', {}, helps.searches ? 'Google AI Studio mencari dengan Google. Kalau gagal atau jatahnya habis, dipakai pencarian biasa.' : `${helps.name} tidak bisa mencari di web. Pakai Google AI Studio atau OpenRouter.`)), toggle('Mencari di web lewat AI online', D.web_online && helps.searches, (on) => send('bantuan', { web: on }))),
+    helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Simpan yang dipelajari'), h('small', {}, 'Jawaban AI online untuk soal sulit disimpan di PC ini dan dipakai lagi. Daftarnya di Ingatan.')), toggle('Simpan yang dipelajari', D.learns, (on) => send('bantuan', { learns: on }))),
     D.online.map((o) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, o.name), h('small', {}, `${o.model} · ${o.knows ? 'boleh melihat catatan dan ingatan' : 'tidak tahu catatan dan ingatan'}`)), h('button', { class: 'btn', type: 'button', onclick: () => online(o) }, 'Ubah'))),
     h('div', { class: 'in' }, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => online({}) }, '+ Tambah AI online'))));
+  out.push(h('h2', { id: 'layanan' }, 'Layanan tersambung'), h('div', { class: 'card' },
+    h('p', { class: 'note' }, 'Canva, Notion, dan layanan lain yang punya server MCP. Sebut namanya di obrolan, misalnya "cari desain undangan di Canva". Yang mengubah sesuatu di sana selalu ditanyakan dulu.'),
+    (D.links ?? []).map((l) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, l.name), h('small', {}, `${l.tools} alat · ${new URL(l.url).host}`)), h('button', { class: 'btn', type: 'button', onclick: () => link(l) }, 'Ubah'), toggle(l.name, !l.off, (on) => send('koneksi', { do: 'nyala', id: l.id, on })))),
+    h('div', { class: 'in' }, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => link({}) }, '+ Sambungkan layanan'))));
+  const folder = text('skill', '', { placeholder: 'D:\\Skill\\laporan atau laporan.zip', 'aria-label': 'Folder atau file skill' });
+  const put = async (what) => { const r = await send('skill', what); if (r) toast(`Terpasang: ${r.names.join(', ')}`); };
+  const file = h('input', { type: 'file', accept: '.zip,.skill,.md', hidden: true, onchange: (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (f.size > 20 << 20) { toast('Paling besar 20 MB'); return; }
+    const r = new FileReader();
+    r.onload = () => put({ do: 'file', data: r.result.split(',')[1] ?? '' });
+    r.readAsDataURL(f);
+  } });
+  out.push(h('h2', { id: 'skill' }, 'Skill'), h('div', { class: 'card' },
+    h('p', { class: 'note' }, 'Panduan kerja berisi SKILL.md, format yang sama dengan skill Claude. Asisten membacanya kalau pekerjaannya cocok, atau tulis "pakai skill" dan namanya. Skrip di dalamnya tidak dijalankan. Pasang hanya dari sumber yang Anda percaya.'),
+    (D.skills ?? []).map((k) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, k.name), h('small', {}, k.about.length > 160 ? `${k.about.slice(0, 160)}…` : k.about)), h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: () => { if (confirm(`Hapus skill ${k.name}?`)) send('skill', { do: 'hapus', id: k.id }, 'Dihapus'); } }, 'Hapus'))),
+    h('div', { class: 'in' }, file, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => file.click() }, 'Pilih file (.zip, .skill, .md)'),
+      h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px;margin-top:12px' }, folder, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => folder.value.trim() && put({ do: 'folder', path: folder.value }) }, 'Pasang')))));
   return out.filter(Boolean);
 }
 
+const PLACES = [
+  { name: 'Canva', url: 'https://mcp.canva.com/mcp', help: 'Kalau Canva menolak HomeSuite: buat aplikasi di canva.com/developers/apps, buka Outside Canva, nyalakan Canva MCP, tambahkan Redirect URL di bawah, lalu isi Client ID dan Client Secret dengan alamat https://api.canva.com/connect/v1/mcp.' },
+  { name: 'Notion', url: 'https://mcp.notion.com/mcp' },
+  { name: 'Linear', url: 'https://mcp.linear.app/mcp' },
+  { name: '', url: '', help: 'Alamat server MCP jarak jauh, diawali https://.' },
+];
+function link(l) {
+  const url = h('input', { type: 'url', name: 'url', required: true, value: l.url ?? PLACES[0].url }), name = text('name', l.name ?? PLACES[0].name, { required: true });
+  const about = h('p', { class: 'note' }), next = h('div', {});
+  const pick = (p) => { about.textContent = p?.help ?? ''; };
+  pick(PLACES.find((p) => p.url === url.value) ?? PLACES[0]);
+  const go = h('button', { class: 'btn main', disabled: !!off }, 'Sambungkan');
+  const paste = text('balik', '', { placeholder: `${D.back}?code=…`, 'aria-label': 'Alamat sesudah masuk' });
+  const form = h('form', { method: 'dialog', autocomplete: 'off', onsubmit: async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    const v = Object.fromEntries(new FormData(form));
+    const r = await send('koneksi', { do: 'tambah', id: l.id ?? '', name: v.name, url: v.url, client: v.client, secret: v.secret, key: v.key });
+    go.disabled = false;
+    if (r?.ready) { dlg.close(); toast(`Tersambung (${r.tools} alat)`); }
+    // the address comes from the service: only a web page is opened
+    if (r?.open && /^https?:\/\//.test(r.open)) next.replaceChildren(h('p', {}, h('a', { class: 'btn main', href: r.open, target: '_blank', rel: 'noopener noreferrer' }, `Masuk ke ${v.name}`)),
+      h('p', { class: 'note' }, 'Buka di browser PC HomeSuite, lalu tutup jendela ini sesudah tertulis tersambung. Dari HP atau PC lain, halaman terakhirnya tidak akan terbuka: salin alamatnya ke sini.'),
+      h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px' }, paste, h('button', { class: 'btn', type: 'button', onclick: async () => { const x = await send('koneksi', { do: 'kode', path: paste.value }); if (x) { dlg.close(); toast(x.said); } } }, 'Kirim')));
+  } }, h('h2', {}, l.id ? 'Sambungkan ulang' : 'Sambungkan layanan'),
+    !l.id && field('Layanan', h('select', { onchange: (e) => { const p = PLACES[e.target.value]; url.value = p.url; name.value = p.name; pick(p); } }, PLACES.map((p, n) => h('option', { value: String(n) }, p.name || 'Lainnya (server MCP)')))),
+    field('Nama', name), field('Alamat', url), about,
+    h('details', {}, h('summary', {}, 'Client ID atau kunci (hanya kalau diminta)'), field('Client ID', text('client', '', { placeholder: l.client ? 'tersimpan' : '' })), field('Client Secret', h('input', { type: 'password', name: 'secret', autocomplete: 'off' })), field('Atau kunci akses langsung', h('input', { type: 'password', name: 'key', autocomplete: 'off' })), h('p', { class: 'note' }, 'Redirect URL: ', h('code', {}, D.back))),
+    next,
+    h('div', { class: 'acts' }, l.id && h('button', { class: 'btn bad', type: 'button', onclick: () => { dlg.close(); send('koneksi', { do: 'hapus', id: l.id }, 'Dilepas'); } }, 'Lepas'), h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => { dlg.close(); load(true); } }, 'Tutup'), go));
+  show(form);
+}
+
 const SERVICES = [
-  { name: 'Google AI Studio', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemma-4-31b-it', keys: 'https://aistudio.google.com/apikey' },
+  { name: 'Google AI Studio', url: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash', keys: 'https://aistudio.google.com/apikey' },
   { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', model: 'google/gemma-4-26b-a4b-it:free', keys: 'https://openrouter.ai/settings/keys' },
   { name: 'Groq', url: 'https://api.groq.com/openai/v1', model: '', keys: 'https://console.groq.com/keys' },
   { name: 'Lainnya (format OpenAI)', url: '', model: '' },
@@ -544,7 +606,7 @@ function online(o) {
     go.disabled = true;
     go.textContent = 'Mencoba…';
     const v = Object.fromEntries(new FormData(form));
-    const r = await send('online', { id: o.id ?? '', url: v.url, model: v.model, name: v.name, key: v.kunci, knows: v.knows === 'on' }, 'Tersambung. Alihkan obrolan dengan /online.');
+    const r = await send('online', { id: o.id ?? '', url: v.url, model: v.model, name: v.name, key: v.kunci, knows: v.knows === 'on', helps: v.helps === 'on' }, 'Tersambung');
     go.disabled = false;
     go.textContent = 'Simpan dan coba';
     if (r) dlg.close();
@@ -552,6 +614,7 @@ function online(o) {
     !o.id && field('Layanan', h('select', { onchange: (e) => { const s = SERVICES[e.target.value]; url.value = s.url; model.value = s.model; name.value = s.url ? s.name : ''; pick(s); } }, SERVICES.map((s, n) => h('option', { value: String(n) }, s.name)))),
     field('Alamat', url), field('Model', model), field('Kunci API', h('input', { type: 'password', name: 'kunci', autocomplete: 'off', placeholder: o.key ? 'tersimpan; isi hanya untuk mengganti' : '' })), where, field('Nama', name),
     h('div', { class: 'row', style: 'padding:14px 0 0' }, h('div', { class: 'g' }, h('b', {}, 'Boleh melihat catatan dan ingatan'), h('small', {}, 'Kalau mati, ia hanya melihat obrolan itu sendiri. Layanan gratis bisa memakai isi obrolan untuk melatih modelnya, jadi jangan dipakai untuk hal rahasia.')), h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', name: 'knows', 'aria-label': 'Boleh melihat catatan dan ingatan', checked: !!o.knows }), h('i'))),
+    h('div', { class: 'row', style: 'padding:14px 0 0' }, h('div', { class: 'g' }, h('b', {}, 'Membantu AI lokal'), h('small', {}, 'AI lokal mencari di web lewat ia dan bertanya kepadanya kalau soalnya sulit.')), h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', name: 'helps', 'aria-label': 'Membantu AI lokal', checked: o.id ? D.helper === o.id : !D.helper }), h('i'))),
     h('div', { class: 'acts' }, o.id && h('button', { class: 'btn bad', type: 'button', onclick: () => { dlg.close(); send('online', { id: o.id, hapus: true }, 'Dihapus'); } }, 'Hapus'), h('span', { class: 'sp' }), h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Batal'), go));
   show(form);
 }

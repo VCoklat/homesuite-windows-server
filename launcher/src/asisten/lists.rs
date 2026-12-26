@@ -299,6 +299,12 @@ pub struct Settings {
     /// how it is to be and to answer, in the person's own words
     pub prompt: String,
     pub online: Vec<Online>,
+    /// the online model (its id) that helps the one here; whether it searches the web, and whether what it says is kept
+    pub helper: String,
+    pub web_online: bool,
+    pub learns: bool,
+    /// services that the person connected
+    pub links: Vec<super::connect::Link>,
     /// which browser it uses: a program or its folder; nothing: whichever is found
     pub browser: String,
 }
@@ -318,6 +324,10 @@ impl Default for Settings {
             models: String::new(),
             prompt: String::new(),
             online: vec![],
+            helper: String::new(),
+            web_online: true,
+            learns: true,
+            links: vec![],
             browser: String::new(),
         }
     }
@@ -339,6 +349,8 @@ pub struct Data {
     pub settings: Settings,
     pub items: Vec<Item>,
     pub memory: Vec<Memory>,
+    /// what online models explained
+    pub lessons: Vec<super::helper::Lesson>,
     pub work: Vec<Work>,
     /// where the reading of the chats is, and the talk with the person
     pub since: String,

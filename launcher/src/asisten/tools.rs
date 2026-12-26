@@ -27,8 +27,37 @@ pub const PRIVATE: &[&str] = &[
     "browser",
     "kirim_chat",
     "kirim_email",
+    "layanan",
 ];
-pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman", "browser"];
+pub const OUTSIDE: &[&str] = &[
+    "cari_web",
+    "buka_halaman",
+    "browser",
+    "tanya_ai_online",
+    "layanan",
+];
+
+/// The day that a model wrote down, where the person said "hari ini" or "kemarin": models get the year wrong
+fn day_meant(day: String, asked: &str) -> String {
+    let a = asked.to_lowercase();
+    let today = At::now().day;
+    let has = |w: &str| a.contains(w);
+    let (now, last) = (
+        has("hari ini") || has("tadi") || has("barusan"),
+        has("kemarin"),
+    );
+    if now != last && !has("sampai") && !has("sejak") {
+        return crate::util::date_of(today - i64::from(last));
+    }
+    match dates::day_of(&day) {
+        // a year that the person did not write, and that is not this or the last one
+        Some(d) if (today - d) > 370 && !a.contains(&day[..4]) => {
+            let this = format!("{}{}", &crate::util::date_of(today)[..4], &day[4..]);
+            dates::day_of(&this).map_or(day, |_| this)
+        }
+        _ => day,
+    }
+}
 
 /// how much of an answer goes back to the model
 const MOST: usize = 7000;
@@ -117,6 +146,10 @@ pub fn doing(name: &str, a: &Value) -> String {
                 .trim_start_matches("http://")
                 .trim_start_matches("www.")
         ),
+        "tanya_ai_online" => "Bertanya ke AI online…".into(),
+        "pakai_skill" => format!("Membaca skill {}…", s("nama")),
+        "layanan" => format!("Membuka {}…", s("nama")),
+        n if n.contains("__") => format!("Bekerja di {}…", n.split("__").next().unwrap_or("")),
         "cari_chat" => format!("Mencari \"{}\" di chat…", s("kata")),
         "baca_chat" if s("chat").is_empty() => "Melihat siapa yang mengirim pesan…".into(),
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
@@ -177,7 +210,22 @@ impl Asisten {
                 }
             }
             "cari_chat" => self.search_chats(&s("kata"), &s("chat")).await,
-            "baca_chat" => self.read_chat(&s("chat"), &s("dari"), &s("sampai")).await,
+            "baca_chat" => {
+                let day = |k: &str| {
+                    Some(s(k))
+                        .filter(|d| !d.is_empty())
+                        .map_or(String::new(), |d| day_meant(d, asked))
+                };
+                self.read_chat(&s("chat"), &day("dari"), &day("sampai"))
+                    .await
+            }
+            "pakai_skill" => {
+                let n = a["bagian"]
+                    .as_u64()
+                    .or_else(|| s("bagian").parse().ok())
+                    .unwrap_or(1);
+                super::skills::read(&self.skills(), &s("nama"), &s("berkas"), n as usize)
+            }
             "cari_web" => self.search_web(&s("kata")).await,
             "buka_halaman" => {
                 let url = s("alamat");
@@ -867,6 +915,12 @@ impl Asisten {
     pub(super) async fn search_web(&self, word: &str) -> Result<String, String> {
         if word.is_empty() {
             return Err("kata kuncinya kosong".into());
+        }
+        // with Google, by the online model that helps; where that fails, as without it
+        match self.search_online(word).await {
+            Some(Ok(t)) => return Ok(t),
+            Some(Err(e)) => println!("the online helper could not search: {e}"),
+            None => {}
         }
         let (port, w) = (self.search, word.to_string());
         let l = tokio::task::spawn_blocking(move || super::search::find(port, &w))

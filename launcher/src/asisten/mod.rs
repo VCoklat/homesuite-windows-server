@@ -5,11 +5,14 @@
 //! It is a process of its own (HomeSuite-Server --asisten), so nothing that a model or a strange file does to it stops
 //! anything else. What it reads stays on this PC: reading chats always uses the model here. A service on the internet
 //! is used only in the talks for which the person chose one, with their own key.
+mod aids;
 mod browse;
 mod browser;
+mod connect;
 mod dates;
 mod docs;
 mod engine;
+mod helper;
 mod lists;
 mod llm;
 mod orders;
@@ -17,6 +20,7 @@ pub mod page;
 mod read;
 mod search;
 mod senses;
+mod skills;
 mod talk;
 mod tools;
 mod trial;
@@ -95,6 +99,11 @@ pub struct Asisten {
     unfinished: Mutex<HashMap<String, String>>,
     /// a message or an email that was asked for and did not go out yet, by chat
     to_send: Mutex<HashMap<String, String>>,
+    /// talks with connected services; a sign-in that waits for the browser, and the port at which it comes back
+    sessions: connect::Sessions,
+    pending: Mutex<Option<connect::Pending>>,
+    waiting: AtomicBool,
+    back_port: u16,
     rooms: Mutex<HashMap<String, Room>>,
     /// answers that are being written: how to stop them; and whose turn it is in a chat
     answers: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -195,6 +204,10 @@ async fn serve(
         asks: Default::default(),
         unfinished: Default::default(),
         to_send: Default::default(),
+        sessions: Default::default(),
+        pending: Default::default(),
+        waiting: Default::default(),
+        back_port: model + 3,
         rooms: Default::default(),
         answers: Default::default(),
         turns: Default::default(),
@@ -212,6 +225,14 @@ async fn serve(
             if let Some(k) = crate::email::state::lock_here(&o.key) {
                 o.key = k;
                 n += 1;
+            }
+        }
+        for l in &mut d.settings.links {
+            for k in [&mut l.secret, &mut l.access, &mut l.refresh] {
+                if let Some(new) = crate::email::state::lock_here(k) {
+                    *k = new;
+                    n += 1;
+                }
             }
         }
         n
@@ -312,6 +333,7 @@ impl Asisten {
             ),
             ("online", "Jawab lewat AI online", "nama"),
             ("lokal", "Jawab dengan AI di laptop ini", ""),
+            ("belajar", "Pelajari sebuah topik dari AI online", "topik"),
             ("baru", "Mulai obrolan baru", ""),
             ("stop", "Hentikan jawaban yang sedang ditulis", ""),
         ] {

@@ -81,7 +81,13 @@ pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
             _ => text(StatusCode::NOT_FOUND, "not found"),
         }
     } else if req.method() == Method::POST {
-        let Ok(b) = Limited::new(req.into_body(), 1 << 20).collect().await else {
+        let Ok(b) = Limited::new(
+            req.into_body(),
+            if what == "skill" { 30 << 20 } else { 1 << 20 },
+        )
+        .collect()
+        .await
+        else {
             return text(StatusCode::BAD_REQUEST, "too much");
         };
         let v: Value = serde_json::from_slice(&b.to_bytes()).unwrap_or(Value::Null);
@@ -172,12 +178,16 @@ impl Asisten {
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
                 "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
-                "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty()})).collect::<Vec<_>>(),
+                "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
+                "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "lessons": d.lessons,
+                "links": s.links.iter().map(|l| json!({"id": l.id, "name": l.name, "url": l.url, "off": l.off, "client": !l.client.is_empty(), "tools": l.tools.len()})).collect::<Vec<_>>(),
             })
         })
         .as_object_mut()
         .map(|o| {
             o.insert("model".into(), self.model_state());
+            o.insert("skills".into(), super::skills::told(&self.skills()));
+            o.insert("back".into(), json!(self.back()));
             Value::Object(o.clone())
         })
         .unwrap_or(Value::Null)
@@ -230,6 +240,133 @@ impl Asisten {
                 .await
                 .map_err(|e| e.to_string())??;
                 Ok(json!({}))
+            }
+            // what the online model does for the one here
+            "bantuan" => {
+                self.with(|d| {
+                    let o = &mut d.settings;
+                    if let Some(h) = v["helper"].as_str() {
+                        o.helper = o
+                            .online
+                            .iter()
+                            .find(|x| x.id == h)
+                            .map_or(String::new(), |x| x.id.clone());
+                    }
+                    if let Some(b) = v["web"].as_bool() {
+                        o.web_online = b;
+                    }
+                    if let Some(b) = v["learns"].as_bool() {
+                        o.learns = b;
+                    }
+                });
+                self.save();
+                Ok(json!({}))
+            }
+            "pelajaran" => {
+                if v["semua"] == true {
+                    self.with(|d| d.lessons.clear());
+                } else if s("topik").is_empty() {
+                    self.with(|d| d.lessons.retain(|l| l.id != s("id")));
+                } else {
+                    let l = self.study(&s("topik")).await?;
+                    return Ok(json!({"kept": l}));
+                }
+                self.save();
+                Ok(json!({}))
+            }
+            "skill" => {
+                let (dir, act, id, path) = (self.skill_dir(), s("do"), s("id"), s("path"));
+                let data = v["data"].as_str().unwrap_or("").to_string();
+                tokio::task::spawn_blocking(move || {
+                    use base64::Engine;
+                    match act.as_str() {
+                        "hapus" => super::skills::remove(&dir, &id).map(|()| json!({})),
+                        "folder" => super::skills::install_from(
+                            &dir,
+                            std::path::Path::new(path.trim_matches('"')),
+                        )
+                        .map(|l| json!({"names": l})),
+                        "file" => {
+                            let b = base64::engine::general_purpose::STANDARD
+                                .decode(data)
+                                .map_err(|e| e.to_string())?;
+                            super::skills::install(&dir, &b).map(|l| json!({"names": l}))
+                        }
+                        _ => Err("tidak dikenal".into()),
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
+            "koneksi" => {
+                let id = s("id");
+                match s("do").as_str() {
+                    "hapus" => {
+                        self.with(|d| d.settings.links.retain(|l| l.id != id));
+                        self.sessions.forget(&id);
+                        self.save();
+                        Ok(json!({}))
+                    }
+                    "nyala" => {
+                        self.with(|d| {
+                            if let Some(l) = d.settings.links.iter_mut().find(|l| l.id == id) {
+                                l.off = v["on"] != true;
+                            }
+                        });
+                        self.save();
+                        Ok(json!({}))
+                    }
+                    // the address that the browser of another device could not open
+                    "kode" => {
+                        let url = s("path");
+                        let q = url.split_once('?').map_or(url.as_str(), |x| x.1);
+                        self.came_back(q).await.map(|t| json!({"said": t}))
+                    }
+                    "tambah" => {
+                        let old =
+                            self.with(|d| d.settings.links.iter().find(|l| l.id == id).cloned());
+                        let name = s("name");
+                        let same =
+                            |a: &str| a.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+                        if same(&name).is_empty() {
+                            return Err("namanya kosong".into());
+                        }
+                        if self.with(|d| {
+                            d.settings
+                                .links
+                                .iter()
+                                .any(|l| l.id != id && same(&l.name) == same(&name))
+                        }) {
+                            return Err("sudah ada layanan bernama itu".into());
+                        }
+                        let locked = |t: String| {
+                            if t.is_empty() {
+                                Ok(String::new())
+                            } else {
+                                crate::email::state::lock(&t).ok_or("kuncinya tidak bisa disimpan")
+                            }
+                        };
+                        let url = s("url");
+                        // what was given for another address is not used for this one
+                        let old = old.filter(|o| o.url == url);
+                        let mut l = super::connect::Link {
+                            id: old
+                                .as_ref()
+                                .map_or_else(|| random_token(6), |o| o.id.clone()),
+                            name,
+                            url,
+                            client: s("client"),
+                            secret: locked(s("secret"))?,
+                            access: locked(s("key"))?,
+                            ..Default::default()
+                        };
+                        if let Some(o) = old.filter(|_| l.client.is_empty()) {
+                            (l.client, l.secret, l.issuer) = (o.client, o.secret, o.issuer);
+                        }
+                        self.connect(l).await
+                    }
+                    _ => Err("tidak dikenal".into()),
+                }
             }
             // one thing at a time, and only what the person pressed
             "laptop" => {
@@ -486,6 +623,9 @@ impl Asisten {
                 if v["hapus"] == true {
                     self.with(|d| {
                         d.settings.online.retain(|o| o.id != id);
+                        if d.settings.helper == id {
+                            d.settings.helper.clear();
+                        }
                         for c in d.settings.chats.values_mut() {
                             if c.mind == id {
                                 c.mind.clear();
@@ -555,6 +695,13 @@ impl Asisten {
                         None => d.settings.online.push(o),
                     },
                 );
+                self.with(|d| {
+                    if v["helps"] == true {
+                        d.settings.helper = id.clone();
+                    } else if d.settings.helper == id {
+                        d.settings.helper.clear();
+                    }
+                });
                 self.save();
                 Ok(json!({"id": id}))
             }
