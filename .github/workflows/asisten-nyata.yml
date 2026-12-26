@@ -77,7 +77,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force C:\hs | Out-Null
-          gh release download --repo $env:GITHUB_REPOSITORY -p HomeSuite-Server-win64.zip -D C:\hs
+          # 800 MB: a line that breaks is no reason to stop
+          foreach ($i in 1..5) {
+            gh release download --repo $env:GITHUB_REPOSITORY -p HomeSuite-Server-win64.zip -D C:\hs --clobber
+            if (-not $LASTEXITCODE) { break }
+            Start-Sleep 20
+          }
           if ($LASTEXITCODE) { exit 1 }
           7z x -bd -bso0 -oC:\hs C:\hs\HomeSuite-Server-win64.zip
           if ($LASTEXITCODE) { exit 1 }
@@ -98,7 +103,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir ~/hs
-          gh release download --repo "$GITHUB_REPOSITORY" -p HomeSuite-Server-linux-x64.tar.gz -D ~/hs
+          # 800 MB: a line that breaks is no reason to stop
+          for i in 1 2 3 4 5; do
+            gh release download --repo "$GITHUB_REPOSITORY" -p HomeSuite-Server-linux-x64.tar.gz -D ~/hs --clobber && break
+            sleep 20
+          done
           tar -xf ~/hs/*.tar.gz -C ~/hs && rm ~/hs/*.tar.gz
           d=$(dirname "$(find ~/hs -maxdepth 2 -name HomeSuite-Server -type f | head -1)")
           cp launcher/target/release/HomeSuite-Server "$d/"

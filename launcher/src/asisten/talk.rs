@@ -478,6 +478,8 @@ pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
 pub const FIND_IT: &str =
     "\n[Petunjuk: cari dulu di chat pemilik dengan cari_chat atau baca_chat, baru jawab dari isinya.]";
+pub const SEE_THE_NOTES: &str =
+    "\n[Petunjuk: lihat dulu catatan pemilik dengan lihat_catatan, baru jawab dari isinya.]";
 pub const OPEN_IT: &str =
     "\n[Petunjuk: baca dulu halaman itu dengan buka_halaman, jangan menebak isinya.]";
 pub const USE_IT: &str =
@@ -578,6 +580,31 @@ fn about_a_chat(a: &str) -> bool {
             .is_match(a)
 }
 
+/// Is it about a contest, a scholarship or a place that was noted? A small model looks for it on the internet otherwise,
+/// and finds those of others.
+fn about_the_notes(a: &str) -> bool {
+    static NOTED: OnceLock<Regex> = OnceLock::new();
+    static ASKS: OnceLock<Regex> = OnceLock::new();
+    static NOT: OnceLock<Regex> = OnceLock::new();
+    NOTED
+        .get_or_init(|| {
+            Regex::new(r"\b(?:lomba|beasiswa|lowongan|hackathon|peluang|wishlist)(?:ku|nya)?\b").unwrap()
+        })
+        .is_match(a)
+        && (a.contains('?')
+            || ASKS
+                .get_or_init(|| {
+                    Regex::new(r"^\W*(?:apa|kapan|ada|mana|di ?mana|berapa|kamu|ingat|inget|lihat|liat|tampilkan|tunjukkan|sebutkan)\b").unwrap()
+                })
+                .is_match(a))
+        // to be written down, looked for elsewhere, or a word of advice
+        && !NOT
+            .get_or_init(|| {
+                Regex::new(r"\b(?:catat|catet|simpan|simpen|tambah\w*|masukkan|masukin|hapus\w*|ubah|ganti|batal\w*|pindah\w*|tandai\w*|buat\w*|bikin\w*|tulis\w*|terjemah\w*|translate|internet|web|google|googling|online|carikan|cariin|rekomendasi|terbaru|menurut\w*|cara|tips|strategi|supaya|biar)\b").unwrap()
+            })
+            .is_match(a)
+}
+
 /// the tools of which it takes one, or this cannot be done; the fitting one first
 pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
@@ -614,6 +641,9 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     if about_a_chat(&a) {
         return Some(&["cari_chat", "baca_chat"]);
     }
+    if about_the_notes(&a) {
+        return Some(&["lihat_catatan", "cari_chat", "baca_chat"]);
+    }
     needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
 }
 
@@ -626,6 +656,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
         "cari_chat" => Some(FIND_IT),
+        "lihat_catatan" => Some(SEE_THE_NOTES),
         "cari_web" => Some(LOOK_IT_UP),
         _ => None,
     }
@@ -2766,6 +2797,22 @@ mod tests {
             ("tolong cek email dari dedy.van@ui.ac.id", Some("cari_chat")),
             ("kirim https://ui.ac.id ke Rina", Some("kirim_chat")),
             ("buka daftar lomba", None),
+            (
+                "kamu ingat apa tentang lomba yang dikirim Pak Andi? batas daftarnya kapan?",
+                Some("lihat_catatan"),
+            ),
+            (
+                "lomba apa yang masih buka bulan Maret?",
+                Some("lihat_catatan"),
+            ),
+            (
+                "ada wishlist tempat apa aja di Lembang?",
+                Some("lihat_catatan"),
+            ),
+            ("catat lomba Gemastik, daftar terakhir 15 maret", None),
+            ("ada lomba AI terbaru di internet?", None),
+            ("gimana cara menang lomba esai?", None),
+            ("apa aja yang kamu ingat tentang aku?", None),
         ] {
             assert_eq!(needs_tool(q).map(|t| t[0]), t, "{q}");
         }

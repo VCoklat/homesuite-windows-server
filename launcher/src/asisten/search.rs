@@ -215,9 +215,53 @@ fn gist(text: &str, word: &str, most: usize) -> String {
     out
 }
 
+/// Who holds an office now, as the box beside its article says: "| incumbent = [[Prabowo Subianto]]". The article itself
+/// often does not come to that.
+fn holder(wikitext: &str) -> Option<String> {
+    static ASIDE: OnceLock<Regex> = OnceLock::new();
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    static MARKS: OnceLock<Regex> = OnceLock::new();
+    let clean = |v: &str| -> String {
+        // sources and remarks
+        let v = ASIDE
+            .get_or_init(|| Regex::new(r"<!--.*?-->|<ref[^>]*/>|<ref.*?</ref>|<ref.*$").unwrap())
+            .replace_all(v, "");
+        // "[[Prabowo Subianto|Prabowo]]", "{{nowrap|20 Oktober 2024}}"
+        let v = LINK
+            .get_or_init(|| Regex::new(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]").unwrap())
+            .replace_all(&v, "$1");
+        let v = MARKS
+            .get_or_init(|| Regex::new(r"\{\{[^{}|]*\||\{\{|\}\}|'{2,}").unwrap())
+            .replace_all(&v, "");
+        plain(&v.replace("<br", ", <br"))
+    };
+    let (mut who, mut since) = (String::new(), String::new());
+    for l in wikitext.lines() {
+        let Some((k, v)) = l.trim().strip_prefix('|').and_then(|l| l.split_once('=')) else {
+            continue;
+        };
+        let to = match k.to_lowercase().replace([' ', '_', '\t'], "").as_str() {
+            "incumbent" | "petahana" | "pejabatsekarang" => &mut who,
+            "incumbentsince" | "petahanasejak" => &mut since,
+            _ => continue,
+        };
+        if to.is_empty() {
+            *to = clean(v);
+        }
+    }
+    if who.is_empty() || who.chars().count() > 160 {
+        return None;
+    }
+    Some(if since.is_empty() || since.chars().count() > 60 {
+        format!("Yang menjabat sekarang: {who}.")
+    } else {
+        format!("Yang menjabat sekarang: {who}, sejak {since}.")
+    })
+}
+
 fn wiki(lang: &str, word: &str) -> Result<Vec<Hit>, String> {
-    // the whole beginning of each: cut short, "Presiden Indonesia" does not come to who it is
-    let url = format!("https://{lang}.wikipedia.org/w/api.php?action=query&format=json&utf8=1&generator=search&gsrsearch={}&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exlimit=4", enc(word));
+    // the whole beginning of each, and the box beside it
+    let url = format!("https://{lang}.wikipedia.org/w/api.php?action=query&format=json&utf8=1&generator=search&gsrsearch={}&gsrlimit=4&prop=extracts%7Crevisions&exintro=1&explaintext=1&exlimit=4&rvprop=content&rvslots=main&rvsection=0", enc(word));
     let t = get(&url, OURSELVES, false, 15)?;
     let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
     Ok(wiki_hits(lang, &v, word))
@@ -233,6 +277,11 @@ fn wiki_hits(lang: &str, v: &Value, word: &str) -> Vec<Hit> {
     l.iter()
         .map(|p| {
             let title = p["title"].as_str().unwrap_or("");
+            let now = p["revisions"][0]["slots"]["main"]["*"]
+                .as_str()
+                .and_then(holder)
+                .map_or(String::new(), |h| h + " ");
+            let left = ABOUT.saturating_sub(now.chars().count());
             Hit {
                 title: format!("{title} - Wikipedia"),
                 when: String::new(),
@@ -240,7 +289,7 @@ fn wiki_hits(lang: &str, v: &Value, word: &str) -> Vec<Hit> {
                     "https://{lang}.wikipedia.org/wiki/{}",
                     title.split(' ').map(enc).collect::<Vec<_>>().join("_")
                 ),
-                about: gist(p["extract"].as_str().unwrap_or(""), word, ABOUT),
+                about: now + &gist(p["extract"].as_str().unwrap_or(""), word, left),
             }
         })
         .filter(|h| !h.about.is_empty())
@@ -296,8 +345,8 @@ fn an_office(word: &str) -> bool {
 
 /// what the encyclopedia says goes in front, and stands there once
 fn in_front(mut first: Vec<Hit>, mut rest: Vec<Hit>) -> Vec<Hit> {
+    first.truncate(3);
     rest.retain(|h| !first.iter().any(|f| f.url.eq_ignore_ascii_case(&h.url)));
-    first.truncate(2);
     first.append(&mut rest);
     first
 }
@@ -387,13 +436,16 @@ mod tests {
     fn results_of_wikipedia() {
         let v = json!({"query": {"pages": {
             "7": {"index": 2, "title": "Istana Merdeka", "extract": "Istana Merdeka adalah ..."},
-            "3": {"index": 1, "title": "Presiden Indonesia", "extract": "Presiden Republik Indonesia adalah kepala negara."},
+            "3": {"index": 1, "title": "Presiden Indonesia", "extract": "Presiden Republik Indonesia adalah kepala negara.",
+                  "revisions": [{"slots": {"main": {"*": "{{Infobox official post\n| post = Presiden\n| incumbent = [[Prabowo Subianto]]\n| incumbentsince = 20 Oktober 2024\n}}"}}}]},
             "9": {"index": 3, "title": "Kosong", "extract": ""}
         }}});
         let l = wiki_hits("id", &v, "presiden indonesia");
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].title, "Presiden Indonesia - Wikipedia");
         assert_eq!(l[0].url, "https://id.wikipedia.org/wiki/Presiden_Indonesia");
+        assert_eq!(l[0].about, "Yang menjabat sekarang: Prabowo Subianto, sejak 20 Oktober 2024. Presiden Republik Indonesia adalah kepala negara.");
+        assert_eq!(l[1].about, "Istana Merdeka adalah ...");
         assert!(wiki_hits("id", &json!({"batchcomplete": ""}), "x").is_empty());
     }
 
@@ -422,6 +474,19 @@ mod tests {
             g.contains("Wali kotanya saat ini adalah Rina") && g.chars().count() <= 300,
             "{g}"
         );
+    }
+
+    #[test]
+    fn the_box_beside_an_article() {
+        for (box_, want) in [
+            ("|incumbent={{nowrap|'''[[Dedi Mulyadi|Dedi Mulyadi]]'''}}<ref name=\"a\">Sumber | x</ref>\n|incumbentsince=20 Februari 2025<!-- cek -->", Some("Yang menjabat sekarang: Dedi Mulyadi, sejak 20 Februari 2025.")),
+            ("| petahana = Rina Santoso<br />(Pelaksana Tugas)\n| lain = 1", Some("Yang menjabat sekarang: Rina Santoso, (Pelaksana Tugas).")),
+            ("| incumbent = \n| post = Ketua", None),
+            ("Teks biasa: incumbent = siapa", None),
+            ("", None),
+        ] {
+            assert_eq!(holder(box_).as_deref(), want, "{box_}");
+        }
     }
 
     #[test]
@@ -460,12 +525,13 @@ mod tests {
                 h("a", "https://id.wikipedia.org/wiki/A_B"),
                 h("b", "b"),
                 h("c", "c"),
+                h("x", "x"),
             ],
             vec![h("d", "https://id.wikipedia.org/wiki/a_b"), h("e", "e")],
         );
         assert_eq!(
             l.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
-            ["a", "b", "e"]
+            ["a", "b", "c", "e"]
         );
         assert_eq!(in_front(vec![], vec![h("e", "e")]).len(), 1);
     }
