@@ -100,6 +100,9 @@ pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
     r
 }
 
+/// so long may the person's own words to the model be, in letters
+const PROMPT: usize = 4000;
+
 /// events of the chat server
 async fn matrix(me: Arc<Asisten>, req: Req, path: &str) -> Resp {
     let given = req
@@ -167,7 +170,7 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens},
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty()})).collect::<Vec<_>>(),
             })
@@ -184,7 +187,7 @@ impl Asisten {
         json!({
             "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
             "state": self.engine.state(), "doing": self.choosing.lock().unwrap().clone(),
-            "folder": self.engine.folder(), "battery": crate::util::on_battery(),
+            "folder": self.engine.folder(), "models": self.with(|d| d.settings.models.clone()), "battery": crate::util::on_battery(),
             "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::ears_here().name, "size": super::engine::ears_here().size(), "state": self.ears.state()},
         })
     }
@@ -369,6 +372,9 @@ impl Asisten {
                     if v["name"].is_string() {
                         o.name = s("name");
                     }
+                    if let Some(p) = v["prompt"].as_str() {
+                        o.prompt = p.trim().chars().take(PROMPT).collect();
+                    }
                     if ["", "pilihan", "semua"].contains(&v["reads"].as_str().unwrap_or("-")) {
                         o.reads = s("reads");
                     }
@@ -409,6 +415,53 @@ impl Asisten {
                             super::engine::EARS.iter().for_each(|p| e.forget(p.id))
                         })
                         .await;
+                    }
+                    // a folder that holds models, or one model; nothing: none any more
+                    "folder" => {
+                        let path = s("path").trim_matches('"').trim().to_string();
+                        let p = std::path::PathBuf::from(&path);
+                        if path.is_empty() {
+                            self.with(|d| d.settings.models.clear());
+                            self.engine.look_in("");
+                            self.save();
+                            return Ok(json!({"found": 0}));
+                        }
+                        if !p.is_absolute() {
+                            return Err("tulis alamat lengkapnya, misalnya D:\\Model".into());
+                        }
+                        let (q, one) = (p.clone(), p.is_file());
+                        let l = tokio::task::spawn_blocking(move || {
+                            let folder = if one { q.parent().unwrap_or(&q) } else { &q };
+                            super::engine::models_in(folder, if one { 0 } else { 3 })
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        if l.is_empty() || one && !l.contains(&p) {
+                            return Err(if p.exists() {
+                                "tidak ada model .gguf di situ".into()
+                            } else {
+                                "folder itu tidak ada di PC ini".into()
+                            });
+                        }
+                        let folder = if one { p.parent().unwrap_or(&p) } else { &p };
+                        let folder = folder.to_string_lossy().into_owned();
+                        self.engine.look_in(&folder);
+                        self.with(|d| d.settings.models = folder);
+                        self.save();
+                        // there is nothing to choose between
+                        if one || l.len() == 1 {
+                            let own = self.engine.own();
+                            let is = |f: &&String| {
+                                l.iter().any(|m| {
+                                    *m == std::path::Path::new(f.as_str()) && (!one || *m == p)
+                                })
+                            };
+                            if let Some(f) = own.iter().find(is) {
+                                let (me, id) = (self.clone(), format!("file:{f}"));
+                                tokio::spawn(async move { me.use_model(id).await });
+                            }
+                        }
+                        return Ok(json!({"found": l.len()}));
                     }
                     "pakai" => {
                         let me = self.clone();

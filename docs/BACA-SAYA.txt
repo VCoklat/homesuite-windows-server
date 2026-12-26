@@ -166,6 +166,7 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "ingatkan besok jam 7 bayar listrik", "ingatkan tiap Senin jam 8 rapat", "rapat Pak Andi pindah ke Rabu jam 1 siang"
   - "jadwal minggu ini", "tugas", "wishlist", "lomba"
   - "ingat ya, aku tidak suka kopi asam", "lupakan soal kopi"
+  - "apa chat terakhir dari Ko Max?", "siapa saja yang mengirim pesan hari ini?"
   - "Pak Andi bilang apa soal harga?", "rangkum chat Ko Max minggu ini"
   - "kirim WA ke Ko Max: mockupnya sudah jadi" (Anda melihat pesannya dulu dan membalas  ya  sebelum terkirim)
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya; kalau Cari sedang ditolak Google,
@@ -187,8 +188,10 @@ Privasi:
   - AI online (Google AI Studio, OpenRouter, atau layanan lain berformat OpenAI) hanya kalau Anda menambahkannya di
     halaman Asisten > Atur dengan kunci API sendiri, lalu mengalihkan satu obrolan dengan /online. Jawabannya bertanda awan.
     Catatan dan ingatan tidak ikut dikirim kecuali Anda mengizinkannya. Kembali: /lokal.
-Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawab (Qwen4 35B, unduhan 24 GB, perlu RAM 24 GB), atau taruh file
-.gguf pilihan Anda sendiri di data\asisten\model lalu pilih di halaman itu. Model yang diunduh tidak ikut backup (diunduh
+Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawab (Qwen4 35B, unduhan 24 GB, perlu RAM 24 GB).
+Model yang Anda unduh sendiri (.gguf): di Atur > Model yang Anda unduh sendiri, tulis foldernya, misalnya D:\Model, lalu
+tekan Pakai di modelnya. Filenya tidak disalin. File mmproj di sebelahnya membuat model bisa melihat gambar.
+System prompt: di Atur, tulis gaya dan peran yang Anda mau. Tertulis di bawah tiap jawaban: GPU atau CPU. Model yang diunduh tidak ikut backup (diunduh
 lagi di PC baru); catatan dan ingatan ikut. Folder HomeSuite baru yang mengambil data dari folder lama di PC yang sama
 membawa modelnya juga. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
 Matikan semuanya: ASISTEN_ENABLE=0 di homesuite.env.

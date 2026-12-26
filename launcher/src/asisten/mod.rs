@@ -198,6 +198,7 @@ async fn serve(
         choosing: Default::default(),
         changed: Notify::new(),
     });
+    me.engine.look_in(&me.with(|d| d.settings.models.clone()));
     // keys that came along from another PC are locked to this one again
     let locked = me.with(|d| {
         let mut n = 0;

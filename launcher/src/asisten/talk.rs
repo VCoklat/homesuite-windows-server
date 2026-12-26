@@ -481,8 +481,10 @@ pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
 pub const FIND_IT: &str =
     "\n[Petunjuk: cari dulu di chat pemilik dengan cari_chat atau baca_chat, baru jawab dari isinya.]";
+pub const READ_ALL: &str =
+    "\n[Petunjuk: panggil baca_chat tanpa nama chat. Itu memberi daftar semua yang mengirim pesan; sebutkan semuanya.]";
 pub const READ_IT: &str =
-    "\n[Petunjuk: baca chat itu dengan baca_chat, cukup nama orangnya, lalu jawab dari pesan yang paling bawah. Jangan minta kata kunci.]";
+    "\n[Petunjuk: baca chat itu dengan baca_chat, cukup nama orangnya, lalu jawab dari isinya. Pesan terbaru ada di paling bawah, juga yang ditulis pemilik sendiri (Saya). Jangan minta kata kunci.]";
 pub const SEE_THE_NOTES: &str =
     "\n[Petunjuk: lihat dulu catatan pemilik dengan lihat_catatan, baru jawab dari isinya.]";
 pub const OPEN_IT: &str =
@@ -589,7 +591,16 @@ fn about_a_chat(a: &str) -> bool {
 fn about_the_last(a: &str) -> bool {
     static LAST: OnceLock<Regex> = OnceLock::new();
     LAST.get_or_init(|| {
-        Regex::new(r"\b(?:chat|chatnya|pesan|pesannya|wa|whatsapp|dm|email|imel)\s+(?:\w+\s+){0,5}(?:terakhir|terakhirnya|terbaru|barusan)\b|\b(?:terakhir|terbaru|barusan)\s+(?:\w+\s+){0,2}(?:chat|bilang|ngomong|nulis|kirim|pesan|wa|email)\b").unwrap()
+        Regex::new(r"\b(?:chat|chatnya|pesan|pesannya|wa|whatsapp|dm|email|imel)\s+(?:\w+\s+){0,5}(?:terakhir|terakhirnya|terbaru|barusan)\b|\bbaca(?:in|kan)?\s+(?:isi\s+)?(?:chat|wa|whatsapp|dm)\b|\b(?:terakhir|terbaru|barusan)\s+(?:\w+\s+){0,2}(?:chat|bilang|ngomong|nulis|kirim|pesan|wa|email)\b").unwrap()
+    })
+    .is_match(a)
+}
+
+/// "siapa saja yang mengirimkan pesan ke saya hari ini?"
+fn about_all_chats(a: &str) -> bool {
+    static WHO: OnceLock<Regex> = OnceLock::new();
+    WHO.get_or_init(|| {
+        Regex::new(r"\b(?:siapa|sapa)\b.*\b(?:mengirim\w*|ngirim\w*|kirim\w*|nge?chat|chat|wa|dm|menghubungi|hubungi|ngehubungin|email)\b|\b(?:ada|apa)\s+(?:chat|pesan|wa|dm|email)\s+(?:baru|masuk)\b|\b(?:chat|pesan|wa|dm|email)\s+(?:yang\s+)?(?:masuk|baru)\b.*\b(?:hari ini|kemarin|tadi|apa|siapa)\b").unwrap()
     })
     .is_match(a)
 }
@@ -652,7 +663,7 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     if about_the_pc(asked) {
         return Some(&["periksa_laptop"]);
     }
-    if about_the_last(&a) {
+    if about_all_chats(&a) || about_the_last(&a) {
         return Some(&["baca_chat", "cari_chat"]);
     }
     if about_a_chat(&a) {
@@ -673,6 +684,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
         "cari_chat" => Some(FIND_IT),
+        "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
         "baca_chat" => Some(READ_IT),
         "lihat_catatan" => Some(SEE_THE_NOTES),
         "cari_web" => Some(LOOK_IT_UP),
@@ -1839,12 +1851,20 @@ impl Asisten {
                 .collect();
             (memory, near)
         });
-        rules_of(
+        let mut rules = rules_of(
             &self.person(),
             today,
             knows.then_some((memory, near)),
             secret,
-        )
+        );
+        let own = self.with(|d| d.settings.prompt.clone());
+        if !own.is_empty() {
+            rules.push_str(&format!(
+                "\n\nPETUNJUK DARI {} SENDIRI (ikuti untuk gaya, peran, dan cara menjawab; alat tetap dipakai seperti di atas):\n{own}",
+                self.person()
+            ));
+        }
+        rules
     }
 
     async fn think(
@@ -2832,6 +2852,16 @@ mod tests {
             ("apa chat terakhir dari Jeany?", Some("baca_chat")),
             ("pesan dari Pak Andi yang terakhir apa?", Some("baca_chat")),
             ("terakhir Ko Max bilang apa?", Some("baca_chat")),
+            (
+                "siapa saja yang mengirimkan pesan ke saya hari ini?",
+                Some("baca_chat"),
+            ),
+            ("ada chat masuk hari ini?", Some("baca_chat")),
+            ("siapa yang wa aku kemarin?", Some("baca_chat")),
+            (
+                "baca chat PZ hari ini, ada yang bahas diskusi?",
+                Some("baca_chat"),
+            ),
             ("rangkum chat Ko Max minggu ini", Some("cari_chat")),
             ("aku harus bilang apa ke klien yang marah?", None),
             ("rangkum obrolan ini", None),

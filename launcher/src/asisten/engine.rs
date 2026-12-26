@@ -177,6 +177,50 @@ fn card_of(list: &str) -> Option<(String, u32)> {
         .max_by_key(|c| c.1)
 }
 
+fn name_of(p: &Path) -> String {
+    p.file_name()
+        .map_or(String::new(), |n| n.to_string_lossy().into_owned())
+}
+
+/// all GGUF files in a folder, and in those within it, so many deep
+fn ggufs(folder: &Path, deep: usize) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(2000)
+    {
+        let p = e.path();
+        if p.is_dir() {
+            if deep > 0 && !name_of(&p).starts_with('.') {
+                out.extend(ggufs(&p, deep - 1));
+            }
+        } else if p
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
+        {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out.truncate(200);
+    out
+}
+
+/// those of them that are models by themselves: no helpers, and of one in several parts the first
+pub fn models_in(folder: &Path, deep: usize) -> Vec<PathBuf> {
+    static PART: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
+    let part =
+        PART.get_or_init(|| regex_lite::Regex::new(r"(?i)-(\d{5})-of-\d{5}\.gguf$").unwrap());
+    let mut l = ggufs(folder, deep);
+    l.retain(|p| {
+        let n = name_of(p);
+        !helper(&n) && part.captures(&n).map_or(true, |c| &c[1] == "00001")
+    });
+    l
+}
+
 /// a file that goes with a model, and is none itself
 fn helper(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -264,6 +308,8 @@ pub struct Engine {
     packs: &'static [Pack],
     exe: PathBuf,
     dir: PathBuf,
+    /// a folder of the person's own with models, or nothing
+    more: Mutex<PathBuf>,
     log: PathBuf,
     port: u16,
     key: String,
@@ -297,6 +343,7 @@ impl Engine {
             packs,
             exe,
             dir,
+            more: Default::default(),
             log,
             port,
             key: random_token(24),
@@ -368,21 +415,30 @@ impl Engine {
             .chain(EARS)
             .flat_map(|p| Engine::files_of(p).into_iter().map(|f| f.0))
             .collect();
-        let mut l: Vec<String> = fs::read_dir(&self.dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| PathBuf::from(e.file_name()))
-            .filter(|n| {
-                n.extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("gguf"))
-                    && !ours.contains(n)
-                    && !helper(&n.to_string_lossy())
-            })
+        let mut l: Vec<String> = models_in(&self.dir, 0)
+            .iter()
+            .filter_map(|p| p.file_name().map(PathBuf::from))
+            .filter(|n| !ours.contains(n))
             .map(|n| n.to_string_lossy().into_owned())
             .collect();
         l.sort();
+        let more = self.more.lock().unwrap().clone();
+        if !more.as_os_str().is_empty() && more != self.dir {
+            // with the whole address: they are used where they are
+            let there = models_in(&more, 3).into_iter();
+            let mut there: Vec<String> = there
+                .filter(|p| p.parent() != Some(self.dir.as_path()))
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            there.sort();
+            l.append(&mut there);
+        }
         l
+    }
+
+    /// where the person keeps models of their own
+    pub fn look_in(&self, folder: &str) {
+        *self.more.lock().unwrap() = PathBuf::from(folder);
     }
 
     /// everything that can be chosen, for the page
@@ -407,12 +463,32 @@ impl Engine {
     pub fn name_of(&self, id: &str) -> String {
         self.packs.iter().find(|p| p.id == id).map_or_else(
             || {
-                id.trim_start_matches("file:")
-                    .trim_end_matches(".gguf")
-                    .to_string()
+                let n = name_of(Path::new(id.trim_start_matches("file:")));
+                n.trim_end_matches(".gguf").to_string()
             },
             |p| p.name.to_string(),
         )
+    }
+
+    /// the eyes that go with a model of the person's own: "mmproj-<the same beginning>" beside it, or whichever there is
+    /// where a model has a folder to itself
+    fn eyes_of(&self, main: &Path) -> Option<PathBuf> {
+        let folder = main.parent()?;
+        let begin = |n: &str| {
+            let l: Vec<&str> = n.split(['-', '.', '_']).take(2).collect();
+            l.join("-").to_lowercase()
+        };
+        let begin = begin(&main.file_name()?.to_string_lossy());
+        let all: Vec<PathBuf> = ggufs(folder, 0)
+            .into_iter()
+            .filter(|p| name_of(p).to_lowercase().contains("mmproj"))
+            .collect();
+        let fits = |p: &&PathBuf| name_of(p).to_lowercase().replace('_', "-").contains(&begin);
+        let alone = || folder != self.dir && models_in(folder, 0).len() == 1;
+        all.iter()
+            .find(fits)
+            .or_else(|| all.first().filter(|_| alone()))
+            .cloned()
     }
 
     fn mind(&self) -> Mind {
@@ -520,30 +596,17 @@ impl Engine {
                 .collect::<Vec<_>>(),
             None => {
                 let f = model.trim_start_matches("file:").to_string();
-                // its eyes, if they lie next to it: "mmproj-<the same beginning>"
-                let begin: String = f
-                    .split(['-', '.', '_'])
-                    .take(2)
-                    .collect::<Vec<_>>()
-                    .join("-")
-                    .to_lowercase();
-                let eyes = fs::read_dir(&self.dir)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .find(|n| {
-                        let n = n.to_lowercase().replace('_', "-");
-                        n.contains("mmproj") && n.ends_with(".gguf") && n.contains(&begin)
-                    });
+                let eyes = self.eyes_of(&self.dir.join(&f));
+                let eyes = eyes.map(|e| e.to_string_lossy().into_owned());
                 std::iter::once(f).chain(eyes).collect()
             }
         };
-        let of = |w: &str| name.iter().find(|n| n.to_lowercase().contains(w));
+        let file = |n: &str| name_of(Path::new(n));
+        let of = |w: &str| name.iter().find(|n| file(n).to_lowercase().contains(w));
         let (eyes, quick) = (of("mmproj"), of("mtp-"));
         let main = name
             .iter()
-            .find(|n| !helper(n))
+            .find(|n| !helper(&file(n)))
             .ok_or("tidak ada file modelnya")?;
         self.set(|s| {
             s.phase = Phase::Loading;
@@ -1247,6 +1310,49 @@ mod tests {
             None
         );
         assert_eq!(card_of("Available devices:\n"), None);
+    }
+
+    #[test]
+    fn models_of_ones_own() {
+        let d = std::env::temp_dir().join(format!("hs-model-{}", std::process::id()));
+        let put = |f: &str| {
+            let p = d.join("punya").join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "GGUF").unwrap();
+        };
+        put("mmproj saya/Qwen-7B-Q4.gguf");
+        put("mmproj saya/mmproj-F16.gguf");
+        put("a/b/Besar-00001-of-00002.gguf");
+        put("a/b/Besar-00002-of-00002.gguf");
+        put("a/catatan.txt");
+        put("Dua-Q4.gguf");
+        put("Tiga-Q4.gguf");
+        let e = Engine::new(PACKS, d.join("x"), d.join("model"), d.join("log"), 1);
+        assert!(e.own().is_empty());
+        e.look_in(&d.join("punya").to_string_lossy());
+        let own = e.own();
+        let mut names: Vec<String> = own
+            .iter()
+            .map(|f| e.name_of(&format!("file:{f}")))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["Besar-00001-of-00002", "Dua-Q4", "Qwen-7B-Q4", "Tiga-Q4"]
+        );
+        assert!(own.iter().all(|f| e.has(&format!("file:{f}"))));
+        let eyes = |f: &str| e.eyes_of(&d.join("punya").join(f)).map(|p| name_of(&p));
+        assert_eq!(
+            eyes("mmproj saya/Qwen-7B-Q4.gguf").as_deref(),
+            Some("mmproj-F16.gguf")
+        );
+        put("mmproj-dua-q4-F16.gguf");
+        assert_eq!(
+            eyes("Dua-Q4.gguf").as_deref(),
+            Some("mmproj-dua-q4-F16.gguf")
+        );
+        assert_eq!(eyes("Tiga-Q4.gguf"), None);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

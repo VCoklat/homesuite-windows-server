@@ -468,6 +468,8 @@ function browserCard() {
 const beforeWords = () => { const n = D.settings.before; return n ? (n % 60 ? `${n} menit` : `${n / 60} jam`) : 'malam sebelumnya'; };
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1e6)} MB`);
 
+// what was typed and is not saved yet stays while the page draws itself anew
+let promptTyped = null;
 function settingsView() {
   const s = D.settings, m = D.model, use = m.choices.find((c) => c.id === m.use);
   const out = [h('h2', {}, 'Asisten'), h('div', { class: 'card' },
@@ -477,6 +479,12 @@ function settingsView() {
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Beri tahu yang dicatat'), h('small', {}, 'Pesan kecil tanpa bunyi di obrolan asisten; balas "hapus" kalau salah.')), toggle('Beri tahu yang dicatat', s.tells, (on) => send('atur', { tells: on }))),
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Buka foto, suara, dan video'), h('small', {}, 'Di chat yang dibaca: poster acara, pesan suara, reels. Kalau mati, hanya tulisannya yang dibaca.')), toggle('Buka foto, suara, dan video', s.opens, (on) => send('atur', { opens: on }))),
     h('a', { class: 'row', href: '#laptop' }, h('div', { class: 'g' }, h('b', {}, 'Periksa laptop'), h('small', {}, 'Apa yang jalan, berapa yang dipakai, dan apa yang bisa dimatikan.')), icon('next')))];
+  // the person's own words to the model
+  const own = h('textarea', { rows: '5', maxlength: '4000', disabled: !!off, 'aria-label': 'System prompt', placeholder: 'Contoh: Jawab singkat dalam poin. Panggil aku Mas. Kalau soal kode, sertakan contohnya.', oninput: (e) => { promptTyped = e.target.value; } }, promptTyped ?? s.prompt ?? '');
+  out.push(h('h2', {}, 'System prompt'), h('div', { class: 'card' }, h('div', { class: 'in' },
+    h('div', { class: 'note' }, 'Petunjuk Anda untuk asisten: gaya, peran, cara menjawab. Berlaku mulai pesan berikutnya di semua obrolan, juga di grup dan AI online, jadi jangan tulis rahasia di sini. Kosongkan untuk kembali seperti semula.'),
+    h('div', { style: 'margin-top:8px' }, own),
+    h('div', { class: 'acts', style: 'margin-top:12px' }, h('button', { class: 'btn main', type: 'button', disabled: !!off, onclick: async () => { const t = own.value; promptTyped = null; if (!await send('atur', { prompt: t }, 'Disimpan')) promptTyped = t; } }, 'Simpan')))));
   // the model on this PC
   const busy = !!m.doing, hearing = busy && m.ears.state.phase === 'mengunduh', st = hearing ? m.ears.state : m.state;
   out.push(h('h2', { id: 'model' }, 'AI di laptop ini'));
@@ -503,7 +511,13 @@ function settingsView() {
     rows.push(h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Pendengaran'), h('small', {}, m.ears.there ? `Pesan suara dan suara di video menjadi tulisan, oleh ${m.ears.name} di laptop ini.` : m.ears.own ? 'Model yang dipakai bisa mendengar sendiri.' : `Belum dipasang. Pesan suara dan suara di video menjadi tulisan, di laptop ini (${m.ears.name}, ${size(m.ears.size)}, sekali saja).`)),
       m.ears.there ? h('button', { class: 'btn bad', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'tuli' }, 'Dihapus dari laptop') }, 'Hapus') : !m.ears.own && h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'dengar' }) }, 'Unduh')));
   }
-  out.push(h('div', { class: 'card' }, rows), m.battery && h('p', { class: 'note' }, 'Laptop sedang memakai baterai: chat dibaca nanti, waktu dicas. Pertanyaan tetap dijawab.'), m.there && h('p', { class: 'note' }, 'Model lain (file .gguf, juga yang tanpa sensor): taruh filenya di ', h('code', {}, m.folder), ', lalu buka lagi halaman ini. File mmproj dengan awal nama yang sama membuatnya bisa melihat gambar.'));
+  if (m.there) {
+    const path = text('path', m.models, { placeholder: 'D:\\Model', 'aria-label': 'Folder model sendiri' });
+    const use = async () => { const r = await send('model', { do: 'folder', path: path.value }); if (r) toast(r.found ? `${r.found} model ditemukan${r.found > 1 ? '. Tekan "Pakai" di model yang Anda mau' : ''}` : 'Folder tidak dipakai lagi'); };
+    rows.push(h('div', { class: 'in' }, h('b', {}, 'Model yang Anda unduh sendiri'), h('div', { class: 'note' }, 'Tulis folder di PC ini yang berisi file .gguf (subfolder ikut dicari), atau satu file .gguf. Filenya dipakai di tempatnya, tidak disalin.'),
+      h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px;margin-top:8px' }, path, h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: use }, 'Cari'))));
+  }
+  out.push(h('div', { class: 'card' }, rows), m.battery && h('p', { class: 'note' }, 'Laptop sedang memakai baterai: chat dibaca nanti, waktu dicas. Pertanyaan tetap dijawab.'), m.there && h('p', { class: 'note' }, 'Hanya format .gguf yang jalan, bukan .safetensors. Bisa juga ditaruh di ', h('code', {}, m.folder), '. File mmproj di sebelahnya membuat model bisa melihat gambar.'));
   out.push(h('h2', {}, 'Browser untuk asisten'), browserCard());
   // services on the internet
   out.push(h('h2', {}, 'AI online (kalau perlu)'), h('div', { class: 'card' },

@@ -117,6 +117,7 @@ pub fn doing(name: &str, a: &Value) -> String {
                 .trim_start_matches("www.")
         ),
         "cari_chat" => format!("Mencari \"{}\" di chat…", s("kata")),
+        "baca_chat" if s("chat").is_empty() => "Melihat siapa yang mengirim pesan…".into(),
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "lihat_catatan" => "Melihat catatan…".into(),
@@ -445,8 +446,10 @@ impl Asisten {
                 let c = self.with(|d| d.chat(&id));
                 let more = format!("{low} {} {}", c.kind, c.client.to_lowercase());
                 let hits = words.iter().filter(|w| called(w, &more)).count();
+                // "chat PZ (WA)" is the chat PZ, and not the group "PZ dan teman"
+                let whole = low == want || !words.is_empty() && name_in(&low).0 == words;
                 (hits > 0 || !want.is_empty() && low.contains(&want)).then_some((
-                    hits + usize::from(low == want) * 9,
+                    hits + usize::from(whole) * 9,
                     last,
                     id,
                     n,
@@ -625,7 +628,116 @@ impl Asisten {
         Ok(out)
     }
 
+    /// who wrote to the person in these days, in all chats: the newest first. Without days: today
+    async fn who_wrote(&self, from: &str, to: &str) -> Result<String, String> {
+        let today = At::now().day;
+        let from = dates::day_of(from).unwrap_or(today);
+        let to = dates::day_of(to).unwrap_or(today.max(from));
+        let owner = self.owner();
+        let mut l: Vec<(i64, String)> = {
+            let rooms = self.rooms.lock().unwrap();
+            let l = rooms.iter().filter(|(_, r)| !r.talk);
+            l.filter(|(_, r)| At::ms(r.last).day >= from)
+                .map(|(id, r)| (r.last, id.clone()))
+                .collect()
+        };
+        // the chat server's own room
+        l.retain(|x| !self.name_of(&x.1).ends_with("Admin Room"));
+        l.sort_by_key(|x| std::cmp::Reverse(x.0));
+        let more = l.len().saturating_sub(60);
+        let mut out: Vec<(i64, String)> = vec![];
+        for (_, id) in l.into_iter().take(60) {
+            let people = {
+                let l = self.rooms.lock().unwrap();
+                l.get(&id).map(|r| r.people.clone()).unwrap_or_default()
+            };
+            let p = format!(
+                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=100",
+                enc(&id)
+            );
+            let Ok(v) = self
+                .mx
+                .call(As::Person(&owner), Method::GET, &p, None)
+                .await
+            else {
+                continue;
+            };
+            let (mut n, mut last, mut who) = (0, None, vec![]);
+            for e in v["chunk"].as_array().into_iter().flatten() {
+                let at = e["origin_server_ts"].as_i64().unwrap_or(0);
+                let t = At::ms(at);
+                let by = e["sender"].as_str().unwrap_or("");
+                if t.day < from
+                    || t.day > to
+                    || by == owner
+                    || e["content"]["m.relates_to"]["rel_type"] == "m.replace"
+                {
+                    continue;
+                }
+                let Some(l) = self.line(e, by, &owner, &people) else {
+                    continue;
+                };
+                n += 1;
+                if !who.contains(&l.who) {
+                    who.push(l.who.clone());
+                }
+                last.get_or_insert((at, t, l));
+            }
+            let Some((at, t, l)) = last else { continue };
+            let by = if who.len() > 1 {
+                who.truncate(5);
+                format!(", dari {}", who.join(", "))
+            } else {
+                String::new()
+            };
+            out.push((
+                at,
+                format!(
+                    "- {} ({}): {n}{} pesan{by}. Terakhir {} {}, {}: {}",
+                    self.name_of(&id),
+                    self.kind_of(&id),
+                    // no more than one page of it was looked at
+                    if v["chunk"].as_array().is_some_and(|c| c.len() >= 100) {
+                        "+"
+                    } else {
+                        ""
+                    },
+                    dates::short(t.day),
+                    t.clock(),
+                    l.who,
+                    docs::cut(&l.text.replace('\n', " / "), 90)
+                ),
+            ));
+        }
+        let days = if from == to {
+            crate::util::date_of(from)
+        } else {
+            format!(
+                "{} sampai {}",
+                crate::util::date_of(from),
+                crate::util::date_of(to)
+            )
+        };
+        if out.is_empty() {
+            return Ok(format!("Tidak ada yang mengirim pesan pada {days}."));
+        }
+        out.sort_by_key(|x| std::cmp::Reverse(x.0));
+        let l: Vec<String> = out.into_iter().map(|x| x.1).collect();
+        let mut t = format!(
+            "Yang mengirim pesan pada {days}: {} chat.\n{}",
+            l.len(),
+            l.join("\n")
+        );
+        if more > 0 {
+            t.push_str(&format!("\n({more} chat lain belum diperiksa)"));
+        }
+        Ok(t)
+    }
+
     async fn read_chat(&self, chat: &str, from: &str, to: &str) -> Result<String, String> {
+        if chat.is_empty() || ["semua", "semua chat"].contains(&chat.to_lowercase().as_str()) {
+            return self.who_wrote(from, to).await;
+        }
         let l = self.chats_named(chat);
         let Some((id, name)) = l.first().cloned() else {
             return Err(format!("tidak ada chat bernama {chat}"));

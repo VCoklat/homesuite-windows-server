@@ -223,7 +223,7 @@ impl Asisten {
     }
 
     /// "WhatsApp", "WhatsApp, grup 23 orang"
-    fn kind_of(&self, id: &str) -> String {
+    pub(super) fn kind_of(&self, id: &str) -> String {
         let rooms = self.rooms.lock().unwrap();
         let Some(r) = rooms.get(id) else {
             return "Matrix".into();

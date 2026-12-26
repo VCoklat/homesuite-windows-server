@@ -294,6 +294,10 @@ pub struct Settings {
     pub opens: bool,
     /// the model on this PC, and a file of one's own
     pub model: String,
+    /// a folder with models that the person fetched, besides the one of this program
+    pub models: String,
+    /// how it is to be and to answer, in the person's own words
+    pub prompt: String,
     pub online: Vec<Online>,
     /// which browser it uses: a program or its folder; nothing: whichever is found
     pub browser: String,
@@ -311,6 +315,8 @@ impl Default for Settings {
             tells: true,
             opens: true,
             model: String::new(),
+            models: String::new(),
+            prompt: String::new(),
             online: vec![],
             browser: String::new(),
         }
