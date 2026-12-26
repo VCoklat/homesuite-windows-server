@@ -652,7 +652,15 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0 }
           $files = @("dist/HomeSuite-Server-win64.zip", "dist/HomeSuite-Server-win64-lite.zip") + (Get-ChildItem dist/components/* | ForEach-Object { $_.FullName })
-          gh release create $tag @files --latest --target "${{ github.sha }}" --title "HomeSuite Server for Windows $tag" --notes-file dist/HomeSuite-Server/VERSIONS.txt
+          $about = @("--latest", "--title", "HomeSuite Server for Windows $tag", "--notes-file", "dist/HomeSuite-Server/VERSIONS.txt")
+          gh release create $tag @files @about --target "${{ github.sha }}"
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
+          # the tag goes to main as it is now, and the notes say what this was built from.
+          Copy-Item dist/HomeSuite-Server/VERSIONS.txt catatan.txt
+          Add-Content catatan.txt "`nBuilt from ${{ github.sha }}"
+          $about[-1] = "catatan.txt"
+          gh release create $tag @files @about --target main
 
   # Linux: the same folder, built after Windows (Windows stays first) and added to its release.
   # It never holds Windows back: a failure here only leaves the Linux package out.

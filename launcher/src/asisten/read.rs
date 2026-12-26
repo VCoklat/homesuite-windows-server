@@ -454,6 +454,15 @@ fn no_name(title: &str) -> bool {
     words(title).iter().all(|w| ANY.contains(&w.as_str()))
 }
 
+/// Does somebody say that they are late?
+fn runs_late(s: &str) -> bool {
+    let l = words(s);
+    l.iter().enumerate().any(|(i, w)| {
+        ["telat", "terlambat", "ngaret", "kesiangan", "delay"].contains(&w.as_str())
+            && !(i > 0 && ["jangan", "jgn", "gak", "ga", "tidak"].contains(&l[i - 1].as_str()))
+    })
+}
+
 /// called off, in the words of a chat
 fn called_off(s: &str) -> bool {
     let t = s.to_lowercase();
@@ -668,6 +677,13 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         } else if named.is_empty() && b.new.iter().any(|l| At::ms(l.at).clock() == item.time) {
             item.time.clear();
         }
+        // "I am ten minutes late" is no appointment, and does not move one
+        if kind == Kind::Plan && what != What::Cancel && named.is_empty() && runs_late(&said) {
+            let elsewhere = old.is_some_and(|o| !item.date.is_empty() && o.date != item.date);
+            if what == What::New || !elsewhere {
+                continue;
+            }
+        }
         if kind != Kind::Plan {
             item.time.clear();
             item.until_time.clear();
@@ -820,8 +836,36 @@ mod tests {
             !a_name("Ngopi", "bro minggu depan ngopi yuk")
                 && !a_name("Ngopi", "Ngopi yuk. Ngopi di mana?")
         );
+        assert!(
+            runs_late("Pak Andi, mohon maaf besok saya telat 10 menit.")
+                && !runs_late("besok jangan telat ya, rapatnya penting")
+        );
         assert!(no_name("Wishlist Tempat") && no_name("Tempat ngopi"));
         assert!(!no_name("Curug Cimahi") && !no_name("Makan di Ikkudo Ichi"));
+    }
+
+    #[test]
+    fn somebody_who_is_late_moves_nothing() {
+        let b = Batch {
+            owner: "Dedy".into(),
+            now: line("", "").at,
+            new: vec![line(
+                "Saya",
+                "Pak Andi, mohon maaf besok saya telat 10 menit.",
+            )],
+            known: vec![Item {
+                id: "ab12".into(),
+                kind: Kind::Plan,
+                title: "Rapat proposal".into(),
+                date: "2026-12-26".into(),
+                time: "10:00".into(),
+                ..Item::default()
+            }],
+            ..Batch::default()
+        };
+        let note = |act: &str, id: &str| json!({"catatan": [{"kutipan": "besok saya telat 10 menit", "aksi": act, "id": id, "jenis": "jadwal", "judul": "Rapat proposal", "tanggal": "2026-12-26", "jam": "10:10"}]});
+        assert!(answer(&b, &note("ubah", "ab12")).0.is_empty());
+        assert!(answer(&b, &note("baru", "")).0.is_empty());
     }
 
     #[test]

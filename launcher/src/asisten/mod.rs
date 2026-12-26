@@ -15,6 +15,7 @@ mod llm;
 mod orders;
 pub mod page;
 mod read;
+mod search;
 mod senses;
 mod talk;
 mod tools;

@@ -23,6 +23,8 @@ pub struct Leave {
     fills: Vec<String>,
     /// for the question before it is sent: name and content
     filled: Vec<(String, String)>,
+    /// something was sent, ordered or changed on a page, after a yes
+    pub sent: bool,
 }
 
 const YES: &[&str] = &[
@@ -287,6 +289,7 @@ impl Asisten {
         } else {
             s("teks")
         };
+        let mut weighty = false;
         if ["klik", "isi", "pilih"].contains(&act.as_str()) {
             let (t, url) = b.thing(n).ok_or(
                 "nomor itu tidak ada di halaman yang terakhir. Pakai nomor yang terlihat di situ",
@@ -304,6 +307,7 @@ impl Asisten {
                 }
                 self.may(room, &question, None).await?;
                 if act == "klik" {
+                    weighty = true;
                     leave.filled.clear();
                 } else {
                     leave.fills.push(site);
@@ -334,6 +338,7 @@ impl Asisten {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()))?;
+        leave.sent |= weighty;
         let sign_in = if r.contains("isian \"Password")
             || r.to_lowercase().contains("isian \"kata sandi")
         {

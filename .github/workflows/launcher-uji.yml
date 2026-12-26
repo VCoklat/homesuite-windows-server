@@ -33,6 +33,9 @@ jobs:
       - run: cargo build --release --locked
       - name: The page Laptop
         run: mkdir -p uji && target/release/HomeSuite-Server --asisten-uji laptop uji
+      # DuckDuckGo and Wikipedia, for when the search app brings nothing; some turn computers in data centres away
+      - name: Searching the web
+        run: target/release/HomeSuite-Server --asisten-uji cari 0 "presiden Indonesia sekarang"
       - name: The assistant's browser
         run: target/release/HomeSuite-Server --asisten-uji browser uji
       - uses: actions/upload-artifact@v6

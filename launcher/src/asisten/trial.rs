@@ -206,7 +206,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
             json!({"role": "user", "content": format!("{front}{first}")}),
         ];
         let mut calls: Vec<String> = vec![];
-        let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, false, false);
+        let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, 0, false);
         let mut must = false;
         let (mut done, mut nudged) = (String::new(), false);
         let mut used: Vec<String> = vec![];
@@ -237,12 +237,20 @@ fn questions(mind: &Mind, file: &str) -> i32 {
             talk::settle(&mut s, &tools);
             if s.calls.is_empty() {
                 let missing = talk::needs_tool(ask);
-                if let Some(n) = talk::nudge(ask, missing, &s.text, &used, did).filter(|_| !told) {
-                    told = true;
-                    calls.push("(disuruh mengecek)".into());
+                let most = if used.iter().any(|u| u == "browser") {
+                    4
+                } else {
+                    2
+                };
+                if let Some(n) =
+                    talk::nudge(ask, missing, &s.text, &used, did).filter(|_| told < most)
+                {
+                    told += 1;
+                    must = n == talk::ONLY_SAID;
+                    calls.push(format!("(disuruh mengecek: {})", s.text.replace('\n', " ")));
                     msgs.push(json!({"role": "assistant", "content": s.text}));
                     msgs.push(json!({"role": "user", "content": n}));
-                    must = missing.is_some() || talk::wants_doing(ask);
+                    must |= missing.is_some() || talk::wants_doing(ask);
                     continue;
                 }
                 if s.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
@@ -503,6 +511,9 @@ pub fn main(args: &[String]) -> i32 {
     if let [what, root, dir] = args {
         if what == "mesin" {
             return engine(root, dir);
+        }
+        if what == "cari" {
+            return super::search::trial(root.parse().unwrap_or(0), dir);
         }
     }
     if let [what, dir] = args {

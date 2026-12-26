@@ -665,51 +665,24 @@ impl Asisten {
         if word.is_empty() {
             return Err("kata kuncinya kosong".into());
         }
-        let url = format!(
-            "http://127.0.0.1:{}/api/search?q={}",
-            self.search,
-            enc(word)
-        );
-        let v: Value = tokio::task::spawn_blocking(move || {
-            ureq::AgentBuilder::new()
-                .try_proxy_from_env(false)
-                .timeout(Duration::from_secs(40))
-                .build()
-                .get(&url)
-                .call()
-                .map_err(|e| format!("mesin pencari HomeSuite tidak menjawab ({e})"))?
-                .into_string()
-                .map_err(|e| e.to_string())
-                .and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()))?;
+        let (port, w) = (self.search, word.to_string());
+        let l = tokio::task::spawn_blocking(move || super::search::find(port, &w))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))?;
         let mut out = String::new();
-        for (i, r) in v["results"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(8)
-            .enumerate()
-        {
-            let s = |k: &str| r[k].as_str().unwrap_or("").trim().to_string();
+        for (i, h) in l.iter().take(8).enumerate() {
             out.push_str(&format!(
                 "{}. {}{}\n   {}\n   {}\n",
                 i + 1,
-                s("title"),
-                if s("publishedAt").is_empty() {
+                h.title,
+                if h.when.is_empty() {
                     String::new()
                 } else {
-                    format!(" ({})", s("publishedAt"))
+                    format!(" ({})", h.when)
                 },
-                s("url"),
-                s("snippet").chars().take(400).collect::<String>()
+                h.url,
+                h.about.chars().take(500).collect::<String>()
             ));
-        }
-        if out.is_empty() {
-            return Err(
-                "tidak ada hasil (internet mati, atau mesin pencarinya sedang ditolak)".into(),
-            );
         }
         Ok(out)
     }

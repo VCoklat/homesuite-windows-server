@@ -467,10 +467,14 @@ pub const LOOKS: &[&str] = &[
 ];
 
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
+pub const ONLY_SAID: &str = "[Pesan sistem, bukan dari pemilik: kamu baru menulis apa yang akan dilakukan, tapi belum melakukannya. Jangan bertanya dulu: panggil alatnya sekarang. Kalau memang tidak perlu alat, tulis jawabannya langsung.]";
+pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu belum ada tombol kirim, pesan, atau daftar yang ditekan, jadi itu belum terjadi. Lanjutkan dengan alat browser sampai tombolnya ditekan, atau katakan dengan jujur bahwa belum selesai dan kenapa.]";
 /// for a model that falls silent once a tool has answered
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
 pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
+pub const FIND_IT: &str =
+    "\n[Petunjuk: cari dulu di chat pemilik dengan cari_chat atau baca_chat, baru jawab dari isinya.]";
 pub const OPEN_IT: &str =
     "\n[Petunjuk: baca dulu halaman itu dengan buka_halaman, jangan menebak isinya.]";
 pub const USE_IT: &str =
@@ -513,9 +517,62 @@ pub fn says_sent(text: &str, asked: &str) -> bool {
 fn names_a_page(text: &str) -> bool {
     static PAGE: OnceLock<Regex> = OnceLock::new();
     PAGE.get_or_init(|| {
-        Regex::new(r"(?i)https?://[^\s/]+\.[a-z]{2,}|(?:^|[\s(])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|id|io|ai|dev|app|me|info|xyz|shop|store|tv|gov|edu|co|sg|my|us|uk|jp|news|site|online|blog|cloud)(?:[/\s,?!.)]|$)").unwrap()
+        Regex::new(r"(?i)https?://\S|(?:^|[\s(])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|id|io|ai|dev|app|me|info|xyz|shop|store|tv|gov|edu|co|sg|my|us|uk|jp|news|site|online|blog|cloud)(?:[/\s,?!.)]|$)").unwrap()
     })
     .is_match(text)
+}
+
+/// Is a page to be opened, and not only to be noted down? With what: the browser where something is to be done on it
+fn about_a_page(a: &str) -> Option<&'static [&'static str]> {
+    static NOTE: OnceLock<Regex> = OnceLock::new();
+    static BROWSER: OnceLock<Regex> = OnceLock::new();
+    static USE: OnceLock<Regex> = OnceLock::new();
+    static OPEN: OnceLock<Regex> = OnceLock::new();
+    let browser = BROWSER
+        .get_or_init(|| {
+            Regex::new(r"\b(?:pakai|pake|lewat|di|buka|bukain|bukakan)\s+(?:browser|chrome|brave|edge|firefox)\w*\b").unwrap()
+        })
+        .is_match(a);
+    if !browser && !names_a_page(a)
+        || NOTE
+            .get_or_init(|| {
+                Regex::new(r"\b(?:catat|catet|simpan|simpen|masukin|masukkan|tambahin|tambahkan|ingat|ingatkan|ingetin)\w*\b").unwrap()
+            })
+            .is_match(a)
+    {
+        return None;
+    }
+    let uses = USE
+        .get_or_init(|| {
+            Regex::new(r"(?:^\W*|,\s*|\b(?:terus|trus|lalu|dan|kemudian|tolong|coba|bantu)\s+)(?:pesan|pesankan|pesenin|beli|belikan|beliin|checkout|isi|isikan|isiin|klik|pencet|daftar|daftarkan|daftarin|login|masuk|pilih|pilihkan|pilihin|bayar|bayarin|booking)\b").unwrap()
+        })
+        .is_match(a);
+    if browser || uses {
+        return Some(&["browser"]);
+    }
+    (a.contains('?')
+        || OPEN
+            .get_or_init(|| {
+                Regex::new(r"\b(?:buka|bukain|bukakan|cek|cekin|lihat|liat|lihatin|liatin|baca|bacain|bacakan|rangkum|rangkumin|ringkas|kunjungi|coba|isinya|beneran|penipuan|menurut|jelaskan|jelasin)\b").unwrap()
+            })
+            .is_match(a))
+    .then_some(&["buka_halaman", "browser"])
+}
+
+/// Is it about what others wrote to the person, or the person to them?
+fn about_a_chat(a: &str) -> bool {
+    static SAID: OnceLock<Regex> = OnceLock::new();
+    static NOT: OnceLock<Regex> = OnceLock::new();
+    SAID.get_or_init(|| {
+        Regex::new(r"\b(?:bilang|ngomong|cerita|nulis|nanya|nanyain|minta|janji|kirim|ngirim|jawab|bales|balas)\s+(?:apa|gimana|kapan|berapa)\b|\bapa\s+(?:kata|jawaban|balasan)\b|\b(?:rangkum|rangkumin|rangkuman|ringkas|ringkasin|ringkasan|cari|cariin|carikan|cek|lihat|liat|baca)\b.*\b(?:chat|chatku|obrolan|percakapan|wa|whatsapp|dm|inbox|email|imel)\b").unwrap()
+    })
+    .is_match(a)
+        // what to say to somebody, and this very talk
+        && !NOT
+            .get_or_init(|| {
+                Regex::new(r"\b(?:harus|mesti|sebaiknya|enaknya|baiknya|perlu|mau)\s+(?:bilang|ngomong|nulis|jawab|bales|balas|minta|kirim)\b|\b(?:obrolan|chat|percakapan)\s+(?:ini|kita)\b").unwrap()
+            })
+            .is_match(a)
 }
 
 /// the tools of which it takes one, or this cannot be done; the fitting one first
@@ -523,10 +580,6 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
     static SEND: OnceLock<Regex> = OnceLock::new();
     static ONLY: OnceLock<Regex> = OnceLock::new();
-    static NOTE: OnceLock<Regex> = OnceLock::new();
-    static BROWSER: OnceLock<Regex> = OnceLock::new();
-    static USE: OnceLock<Regex> = OnceLock::new();
-    static OPEN: OnceLock<Regex> = OnceLock::new();
     let a = asked.to_lowercase();
     if DOC
         .get_or_init(|| {
@@ -549,49 +602,73 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     if sends {
         return Some(&["kirim_chat"]);
     }
-    // a page is to be opened, and not only to be noted down
-    let browser = BROWSER
-        .get_or_init(|| {
-            Regex::new(r"\b(?:pakai|pake|lewat|di|buka|bukain|bukakan)\s+(?:browser|chrome|brave|edge|firefox)\w*\b").unwrap()
-        })
-        .is_match(&a);
-    if !browser && !names_a_page(&a)
-        || NOTE
-            .get_or_init(|| {
-                Regex::new(r"\b(?:catat|catet|simpan|simpen|masukin|masukkan|tambahin|tambahkan|ingat|ingatkan|ingetin)\w*\b").unwrap()
-            })
-            .is_match(&a)
-    {
-        return None;
+    if let Some(t) = about_a_page(&a) {
+        return Some(t);
     }
-    let uses = USE
-        .get_or_init(|| {
-            Regex::new(r"\b(?:pesan|pesankan|pesenin|beli|belikan|beliin|checkout|isi|isikan|isiin|klik|pencet|daftar|daftarkan|daftarin|login|masuk|pilih|pilihkan|pilihin|bayar|bayarin|booking)\b").unwrap()
-        })
-        .is_match(&a);
-    if browser || uses {
-        return Some(&["browser"]);
+    if about_the_pc(asked) {
+        return Some(&["periksa_laptop"]);
     }
-    (a.contains('?')
-        || OPEN
-            .get_or_init(|| {
-                Regex::new(r"\b(?:buka|bukain|bukakan|cek|cekin|lihat|liat|lihatin|liatin|baca|bacain|bacakan|rangkum|rangkumin|ringkas|kunjungi|coba|isinya|beneran|penipuan|menurut|jelaskan|jelasin)\b").unwrap()
-            })
-            .is_match(&a))
-    .then_some(&["buka_halaman", "browser"])
+    if about_a_chat(&a) {
+        return Some(&["cari_chat", "baca_chat"]);
+    }
+    needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
 }
 
 /// what is put behind a question for a small model: the tool that it takes, which it forgets otherwise
 pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str> {
-    if about_the_pc(asked) && offered("periksa_laptop") {
-        return Some(LOOK_AT_IT);
+    let first = needs_tool(asked)?[0];
+    match first {
+        _ if !offered(first) => None,
+        "browser" => Some(USE_IT),
+        "buka_halaman" => Some(OPEN_IT),
+        "periksa_laptop" => Some(LOOK_AT_IT),
+        "cari_chat" => Some(FIND_IT),
+        "cari_web" => Some(LOOK_IT_UP),
+        _ => None,
     }
-    match needs_tool(asked) {
-        Some(["browser"]) if offered("browser") => Some(USE_IT),
-        Some(["buka_halaman", ..]) if offered("buka_halaman") => Some(OPEN_IT),
-        Some(_) => None,
-        None => (needs_the_web(asked) && offered("cari_web")).then_some(LOOK_IT_UP),
-    }
+}
+
+/// "Memeriksa laptop sekarang.", "Mau saya cari di chat?": it says what comes next and stops there, as small models do
+pub fn announces(text: &str, at_the_browser: bool) -> bool {
+    static SAYS: OnceLock<Regex> = OnceLock::new();
+    static ASKS: OnceLock<Regex> = OnceLock::new();
+    static STEP: OnceLock<Regex> = OnceLock::new();
+    const FRONT: &str = r"(?i)^\W*(?:(?:oke|ok|okay|baik|siap|sip|tentu|boleh|sebentar|bentar|tunggu)\b[\s,.!]*(?:(?:ya|dulu|sebentar)\b)?[\s,.!]*)*(?:(?:saya|aku|kita)\s+)?(?:(?:akan|sedang|lagi|coba|bantu|mau|mari|langsung|perlu)\s+)*";
+    let t = text.trim();
+    let n = t.chars().count();
+    n > 0
+        && n < 200
+        && (SAYS
+            .get_or_init(|| {
+                Regex::new(&format!(r"{FRONT}(?:cari|carikan|mencari|cek|mengecek|ngecek|periksa|memeriksa|membuka|buka\s+(?:halaman|situs|web|website|link|tautan|browser|https?|www|[\w-]+\.[a-z])|melihat|baca|membaca|memanggil|menjalankan|memproses|mengerjakan|memesan|mengirim|mengakses|akses|mengunjungi|kunjungi)\w*\b")).unwrap()
+            })
+            .is_match(t)
+            || ASKS
+                .get_or_init(|| {
+                    Regex::new(r"(?i)\b(?:mau|perlu|boleh|apa perlu)\s+(?:aku|saya|ku)\s*(?:cari|cek|periksa|buka|lihat|carikan|cekkan|bukakan|lihatkan)\w*\b[^.!]*\?\s*$").unwrap()
+                })
+                .is_match(t)
+            || at_the_browser
+                && STEP
+                    .get_or_init(|| {
+                        Regex::new(&format!(r"{FRONT}(?:klik|mengklik|isi|mengisi|pilih|memilih|tekan|menekan|ketik|mengetik|buka|gulir|menggulir|lanjut|melanjutkan|cari)\b")).unwrap()
+                    })
+                    .is_match(t))
+}
+
+/// "Pesanannya sudah dikirim.", of a page
+pub fn says_ordered(text: &str) -> bool {
+    static DONE: OnceLock<Regex> = OnceLock::new();
+    static NOT: OnceLock<Regex> = OnceLock::new();
+    DONE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:sudah|udah|telah|berhasil)\s+(?:saya\s+|aku\s+)?(?:(?:di|ter|me|mem|men)?(?:pesan|beli|kirim|daftar|bayar|booking|isi dan (?:di)?kirim)\w*|di\s*order|selesai)\b|\b(?:pesanan|pembelian|pendaftaran|formulir)(?:nya|mu)?\b[^.!?\n]{0,60}\b(?:berhasil|sudah|telah|diterima|terkirim|dikonfirmasi)\b").unwrap()
+    })
+    .is_match(text)
+        && !NOT
+            .get_or_init(|| {
+                Regex::new(r"(?i)\b(?:belum|tidak jadi|batal|gagal|dibatalkan)\b").unwrap()
+            })
+            .is_match(text)
 }
 
 /// What a model is told that answers without having done what was asked, if that is so. `missing`: the tools of which it
@@ -606,7 +683,11 @@ pub fn nudge(
     if let Some(t) = missing.filter(|t| !used.iter().any(|u| t.contains(&u.as_str()))) {
         return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]", t.join(" atau ")));
     }
-    (!did && (claims(said) || says_sent(said, asked))).then(|| NOT_DONE.into())
+    if !did && (claims(said) || says_sent(said, asked)) {
+        return Some(NOT_DONE.into());
+    }
+    let browser = used.iter().any(|u| u == "browser");
+    ((used.is_empty() || browser) && announces(said, browser)).then(|| ONLY_SAID.into())
 }
 
 /// what a tool says to the model, for a person: without the marks and the days in numbers
@@ -1592,7 +1673,14 @@ impl Asisten {
             add(msgs.last_mut(), t);
         }
         // was anything written down, changed or made? And was it told already that it was not?
-        let (mut did, mut told) = (false, !mind.local || !offered("catat"));
+        let mut did = false;
+        let mut told = if mind.local && offered("catat") {
+            0
+        } else {
+            99
+        };
+        // something is to be ordered, filled in or sent on a page
+        let orders = matches!(needs_tool(asked), Some(["browser"]));
         let mut must = false;
         // what the last tool that changed something said, and whether it was asked to speak up already
         let (mut done, mut nudged) = (String::new(), false);
@@ -1643,11 +1731,15 @@ impl Asisten {
             }
             if said.calls.is_empty() {
                 let missing = needs_tool(asked).filter(|t| t.iter().any(|t| offered(t)));
-                if let Some(n) = nudge(asked, missing, &said.text, &used, did).filter(|_| !told) {
-                    told = true;
+                let early = orders && most > 9 && !leave.sent && says_ordered(&said.text);
+                let n = nudge(asked, missing, &said.text, &used, did)
+                    .or_else(|| early.then(|| NOT_ORDERED.into()));
+                // the way through a page is long, and small models stop to tell of each step
+                if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
+                    told += 1;
+                    must = missing.is_some() || wants_doing(asked) || n == ONLY_SAID;
                     msgs.push(json!({"role": "assistant", "content": said.text}));
                     msgs.push(json!({"role": "user", "content": n}));
-                    must = missing.is_some() || wants_doing(asked);
                     continue;
                 }
                 if said.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
@@ -1733,6 +1825,9 @@ impl Asisten {
         }
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
+        }
+        if orders && most > 9 && !leave.sent && says_ordered(&text) {
+            text.push_str("\n\n⚠️ Di halaman itu belum ada tombol kirim atau pesan yang ditekan, jadi belum ada yang terkirim.");
         }
         let from = if pages.is_empty() { hits } else { pages };
         let from: Vec<String> = from
@@ -2464,7 +2559,17 @@ mod tests {
             ("tolong balesin Rina: oke jam 4", Some("kirim_chat")),
             ("tuliskan pesan buat dikirim ke Bu Ratna", None),
             ("kirim file itu ke sini", None),
-            ("Ko Max kirim apa ke aku kemarin?", None),
+            ("Ko Max kirim apa ke aku kemarin?", Some("cari_chat")),
+            ("Pak Andi bilang apa soal rapat?", Some("cari_chat")),
+            ("rangkum chat Ko Max minggu ini", Some("cari_chat")),
+            ("aku harus bilang apa ke klien yang marah?", None),
+            ("rangkum obrolan ini", None),
+            (
+                "laptopku kok berat ya, ada yang bisa dimatikan?",
+                Some("periksa_laptop"),
+            ),
+            ("harga emas hari ini berapa?", Some("cari_web")),
+            ("besok aku ada apa aja?", None),
             ("apa isi pdf ini?", None),
             ("buatkan pantun", None),
             (
@@ -2482,7 +2587,12 @@ mod tests {
             ("detik.com isinya apa aja hari ini?", Some("buka_halaman")),
             ("rangkum https://arxiv.org/abs/2401.1", Some("buka_halaman")),
             ("simpan https://maps.app.goo.gl/x ke wishlist", None),
-            ("tolong cek email dari dedy.van@ui.ac.id", None),
+            (
+                "cek https://lomba.id, apa syarat daftarnya?",
+                Some("buka_halaman"),
+            ),
+            ("daftarkan aku di https://lomba.id", Some("browser")),
+            ("tolong cek email dari dedy.van@ui.ac.id", Some("cari_chat")),
             ("kirim https://ui.ac.id ke Rina", Some("kirim_chat")),
             ("buka daftar lomba", None),
         ] {
@@ -2512,6 +2622,54 @@ mod tests {
             true
         )
         .is_none());
+    }
+
+    #[test]
+    fn what_was_only_announced() {
+        // as the models wrote it
+        for t in [
+            "Cari chat dengan kata \"Pak Andi\" dan \"rapat\"",
+            "Memeriksa laptop sekarang.",
+            "Periksa laptop.",
+            "Buka http://127.0.0.1:9777.",
+            "Buka halaman Tokouji.id.",
+            "Perlu cari chat atau email dari Pak Andi untuk tahu apa yang beliau bilang soal rapat. Mau aku cari di chat atau email?",
+            "Oke, saya cek dulu ya.",
+            "Sebentar, aku lihat dulu. Mau saya carikan di web?",
+        ] {
+            assert!(announces(t, false), "{t}");
+        }
+        for t in [
+            "Buka jam 9 pagi sampai 5 sore.",
+            "Pak Andi bilang rapatnya jam 10.",
+            "Pesan itu dari Rina.",
+            "Ada 3 lomba yang masih buka. Mau aku catat salah satunya?",
+            "Belum ada jadwal besok.",
+            "Klik tombol biru di kanan atas.",
+            "",
+        ] {
+            assert!(!announces(t, false), "{t}");
+        }
+        assert!(announces("Klik tombol Pesan sekarang.", true));
+        let n = |said: &str, used: &[&str]| {
+            let used: Vec<String> = used.iter().map(|u| u.to_string()).collect();
+            nudge("cek dong", None, said, &used, false)
+        };
+        assert_eq!(n("Memeriksa laptop sekarang.", &[]).unwrap(), ONLY_SAID);
+        assert!(n("Cek kabelnya dulu.", &["cari_web"]).is_none());
+        for t in [
+            "Pesanan 1 SSD 1TB atas nama Dedy sudah dibuat.",
+            "Pesanannya sudah dikirim, nomor 4471.",
+            "Oke, SSD-nya berhasil dipesan.",
+        ] {
+            assert!(says_ordered(t), "{t}");
+        }
+        for t in [
+            "Halamannya minta masuk dulu, jadi belum dipesan.",
+            "Harganya Rp1.150.000, stoknya ada.",
+        ] {
+            assert!(!says_ordered(t), "{t}");
+        }
     }
 
     #[test]

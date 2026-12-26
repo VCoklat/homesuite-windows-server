@@ -285,7 +285,7 @@ impl Tag<'_> {
 }
 
 /// the text with its entities (&amp;, &#233;) decoded
-fn decode(s: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn decode(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains('&') {
         return s.into();
     }

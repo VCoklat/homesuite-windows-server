@@ -6,7 +6,7 @@ a message in one's name, a shop in the browser, a poster, a voice message. For .
 
 HomeSuite runs already, with ASISTEN_QUIET=5 and ASISTEN_BROWSER_LOCAL=1 in its environment (a chat is read soon after its
 last message, and the shop may be on this computer)."""
-import base64, datetime, http.server, json, os, re, ssl, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, datetime, http.server, json, os, re, ssl, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 ROOT, POSTER, VOICE = sys.argv[1:4]
 # a fetch of gigabytes says nothing for long, an answer does not take that long to go on
@@ -198,8 +198,11 @@ say("berapa 17,5% dari 48.250.000?", r"8\.443\.750")
 say("buatin word surat izin tidak masuk kerja tanggal 28 karena sakit", None)
 docs = [m[2] for m in my.shown(home) if m[2].get("msgtype") == "m.file" and m[1] == BOT]
 ok(docs and docs[-1]["body"].endswith(".docx"), f"a Word file came: {[d['body'] for d in docs]}")
-say("siapa presiden Indonesia sekarang?", "(?i)prabowo", must=False)
-say("laptopku kok berat ya, ada yang bisa dimatikan?", None)
+# what each place to search brings here (src/asisten/search.rs), and then the question itself
+exe = os.path.join(ROOT, "HomeSuite-Server" + (".exe" if os.name == "nt" else ""))
+print(subprocess.run([exe, "--asisten-uji", "cari", "9414", "presiden Indonesia sekarang"], capture_output=True, text=True, encoding="utf-8", timeout=200).stdout, flush=True)
+say("siapa presiden Indonesia sekarang?", "(?i)prabowo")
+say("laptopku kok berat ya, ada yang bisa dimatikan?", r"(?i)prosesor|\bram\b|memori|cpu|#laptop")
 
 # ---- in his name, after a yes
 say("kirim WA ke Pak Andi, bilang aku telat 10 menit besok", "Boleh saya kirim")
