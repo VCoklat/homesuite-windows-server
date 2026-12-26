@@ -738,6 +738,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     if let Some(s) = services.iter().find(|s| s.spec.name == "manga").cloned() {
         let sign_in = cfg.get("MANGA_AUTH").map(String::from);
         std::thread::spawn(move || {
+            moving::reader_defaults(s.spec.port, sign_in.as_deref(), &s.spec.cwd);
             moving::find_covers(s.spec.port, sign_in.as_deref(), &s.spec.cwd)
         });
     }

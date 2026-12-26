@@ -355,6 +355,52 @@ pub fn settings(from: &Path, root: &Path) {
     }
 }
 
+fn ask_manga(port: u16, sign_in: Option<&str>, query: &str) -> Option<serde_json::Value> {
+    let mut req = ureq::post(&format!("http://127.0.0.1:{port}/api/graphql"))
+        .timeout(Duration::from_secs(60))
+        .set("Content-Type", "application/json");
+    if let Some(s) = sign_in {
+        use base64::Engine;
+        let s = base64::engine::general_purpose::STANDARD.encode(s);
+        req = req.set("Authorization", &format!("Basic {s}"));
+    }
+    let got = req
+        .send_string(&serde_json::json!({ "query": query }).to_string())
+        .ok()?;
+    serde_json::from_str(&got.into_string().ok()?).ok()
+}
+
+/// How the manga reader shows its pages until the person chooses otherwise: one below the other without gaps (webtoon),
+/// as wide as the screen. Done once; what was chosen before stays, and so does what is chosen later.
+pub fn reader_defaults(port: u16, sign_in: Option<&str>, dir: &Path) {
+    // the reader's own names for them: its reading modes are numbered, and each has a scale
+    const WANTED: [(&str, &str); 2] = [("webUI_readingMode", "4"), ("webUI_4_pageScaleMode", "0")];
+    // where nothing was ever set, the page brings its settings up to date when it is first opened, and drops these
+    const UP_TO_DATE: (&str, &str) = ("webUI_migration", "9");
+    let mark = dir.join("reader.txt");
+    if mark.exists() {
+        return;
+    }
+    let Some(v) = ask_manga(port, sign_in, "{metas{nodes{key}}}") else {
+        return;
+    };
+    let Some(there) = v["data"]["metas"]["nodes"].as_array() else {
+        return;
+    };
+    for (key, value) in std::iter::once(UP_TO_DATE).chain(WANTED) {
+        if there.iter().any(|m| m["key"] == key) {
+            continue;
+        }
+        let q = format!("mutation{{setGlobalMeta(input:{{meta:{{key:\"{key}\",value:\"{value}\"}}}}){{meta{{key}}}}}}");
+        match ask_manga(port, sign_in, &q) {
+            Some(r) if r["data"]["setGlobalMeta"]["meta"]["key"] == key => {}
+            // the next start tries it again
+            _ => return,
+        }
+    }
+    let _ = fs::write(mark, "webtoon, fit width");
+}
+
 /// The manga server writes down where the cover of a local manga is, with the whole path: in another folder it has
 /// to look again. `dir` is its data folder, `sign_in` "user:password"
 pub fn find_covers(port: u16, sign_in: Option<&str>, dir: &Path) {
@@ -362,20 +408,7 @@ pub fn find_covers(port: u16, sign_in: Option<&str>, dir: &Path) {
     if fs::read_to_string(&mark).is_ok_and(|t| t == here) {
         return;
     }
-    let ask = |query: String| -> Option<serde_json::Value> {
-        let mut req = ureq::post(&format!("http://127.0.0.1:{port}/api/graphql"))
-            .timeout(Duration::from_secs(60))
-            .set("Content-Type", "application/json");
-        if let Some(s) = sign_in {
-            use base64::Engine;
-            let s = base64::engine::general_purpose::STANDARD.encode(s);
-            req = req.set("Authorization", &format!("Basic {s}"));
-        }
-        let got = req
-            .send_string(&serde_json::json!({ "query": query }).to_string())
-            .ok()?;
-        serde_json::from_str(&got.into_string().ok()?).ok()
-    };
+    let ask = |query: String| ask_manga(port, sign_in, &query);
     let Some(list) = ask("{mangas(condition:{sourceId:\"0\"}){nodes{id}}}".into()) else {
         return;
     };

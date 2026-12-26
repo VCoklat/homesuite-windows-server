@@ -356,6 +356,7 @@ MANGA (Suwayomi-Server)
 http://<IP-PC>:4567 — Suwayomi-Server dengan Java-nya sendiri (ikut di folder suwayomi). Tambah
 sumber: Settings > Browse > Extension repositories, isi
 https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json, lalu Browse > Extensions.
+Cara baca bawaannya Webtoon dengan Fit width; ganti di Settings > Reader, atau per judul di dalam pembacanya.
 Data di data\manga. Folder data\manga\library dan data\manga\appdata dari Suwayomi-next (0.4.0
 sampai 0.6.1) tidak dipakai lagi dan boleh dihapus.
 
