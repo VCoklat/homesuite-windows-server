@@ -407,6 +407,61 @@ fn thin(got: &str) -> bool {
             < 200
 }
 
+/// is this very address in the text, or the beginning of one there?
+fn linked(url: &str, text: &str) -> bool {
+    let u = bare_address(url);
+    text.match_indices(&u).any(|(i, _)| {
+        let c = text[..i].chars().next_back();
+        let next = text[i + u.len()..].chars().next();
+        (!c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '.')
+            || text[..i].ends_with("www."))
+            && !next.is_some_and(|c| c.is_alphanumeric() || "-_%=.".contains(c) && c != '.')
+    })
+}
+
+/// An answer without the addresses that the model made up, and those. `known`: all that it can have them from, in small
+/// letters. What stands in code is left alone.
+pub fn without_made_up(said: &str, known: &str) -> (String, Vec<String>) {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| {
+        Regex::new(r#"\[([^\]\n]*)\]\((https?://[^\s)]+)\)|https?://[^\s<>()\[\]"'`*]+"#).unwrap()
+    });
+    let mut gone: Vec<String> = vec![];
+    let parts: Vec<String> = said
+        .split("```")
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 {
+                return part.to_string();
+            }
+            link.replace_all(part, |c: &regex_lite::Captures| {
+                let all = &c[0];
+                let bare = all.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+                let url = c.get(2).map_or(bare, |u| u.as_str());
+                if url.starts_with(super::page::HERE) || linked(url, known) {
+                    return all.to_string();
+                }
+                if !gone.iter().any(|g| g == url) {
+                    gone.push(url.to_string());
+                }
+                match c.get(1).map(|l| l.as_str()) {
+                    Some(l) if !l.contains("://") => l.to_string(),
+                    _ => format!(
+                        "(tautan dihapus){}",
+                        if c.get(2).is_some() {
+                            ""
+                        } else {
+                            &all[bare.len()..]
+                        }
+                    ),
+                }
+            })
+            .into_owned()
+        })
+        .collect();
+    (parts.join("```"), gone)
+}
+
 /// what the browser showed before is not looked at again: its first lines are enough
 fn forget_pages(msgs: &mut [Value]) {
     for m in msgs
@@ -474,6 +529,11 @@ pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
 /// what it was told is still to be filled in, it hands on to the person
 pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi halaman itu, bukan pemilik. Isi sekarang dengan alat browser dari permintaannya, lalu tekan tombolnya. Hanya kalau datanya memang tidak ia sebut: tanyakan data itu saja.]";
+pub const DRAW_IT: &str =
+    "\n[Petunjuk: kamu bisa membuat gambar. Panggil buat_gambar dengan HTML-nya sekarang.]";
+/// addresses that stand nowhere in what was read
+pub const MADE_UP: &str =
+    "[Pesan sistem, bukan dari pemilik: tautan ini kamu karang, tidak ada di hasil yang kamu baca:";
 pub const NOTHING_FOUND: &str = "[Pesan sistem, bukan dari pemilik: pencariannya sedang gagal. Katakan begitu, dan bahwa bisa dicoba lagi nanti.";
 /// for a model that falls silent once a tool has answered
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
@@ -635,6 +695,8 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
     static SEND: OnceLock<Regex> = OnceLock::new();
     static ONLY: OnceLock<Regex> = OnceLock::new();
+    static DRAW: OnceLock<Regex> = OnceLock::new();
+    static SUM: OnceLock<Regex> = OnceLock::new();
     let a = asked.to_lowercase();
     if DOC
         .get_or_init(|| {
@@ -643,6 +705,14 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
         .is_match(&a)
     {
         return Some(&["buat_dokumen"]);
+    }
+    if DRAW
+        .get_or_init(|| {
+            Regex::new(r"\b(?:buat|buatkan|buatin|bikin|bikinin|bikinkan|gambar|gambarkan|gambarin|desain|desainkan)\b.*\b(?:gambar|poster|kartu|banner|spanduk|infografis|logo|stiker|undangan|html|screenshot|tangkapan layar)\b|^\W*(?:tolong\s+)?(?:gambarkan|gambarin)\b").unwrap()
+        })
+        .is_match(&a)
+    {
+        return Some(&["buat_gambar"]);
     }
     let sends = SEND
         .get_or_init(|| {
@@ -662,6 +732,14 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     }
     if about_the_pc(asked) {
         return Some(&["periksa_laptop"]);
+    }
+    if SUM
+        .get_or_init(|| {
+            Regex::new(r"\b(?:berapa|hitung|hitungin|hitungkan)\b.*\d[\d.,]*\s*(?:%|persen|x|\*|/|\+|kali|dikali|dibagi|bagi|ditambah|tambah|dikurangi|kurang|pangkat)\s*(?:dari\s+)?(?:rp\.?\s*)?\d").unwrap()
+        })
+        .is_match(&a)
+    {
+        return Some(&["hitung"]);
     }
     if about_all_chats(&a) || about_the_last(&a) {
         return Some(&["baca_chat", "cari_chat"]);
@@ -683,6 +761,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "browser" => Some(USE_IT),
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
+        "buat_gambar" => Some(DRAW_IT),
         "cari_chat" => Some(FIND_IT),
         "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
         "baca_chat" => Some(READ_IT),
@@ -1933,6 +2012,12 @@ impl Asisten {
         let mut hits: Vec<(String, String)> = vec![];
         let told_it = msgs.iter().filter(|m| m["role"] != "assistant");
         let mut read = Read::new(&told_it.map(words_of).collect::<Vec<_>>().join("\n"));
+        // its own answers before this one count too: their addresses were looked at then
+        let links: String = {
+            let l = msgs.iter().filter(|m| m["role"] == "assistant");
+            l.map(|m| words_of(m).to_lowercase() + "\n").collect()
+        };
+        let (mut filled, mut relinked) = (false, false);
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
@@ -1987,8 +2072,17 @@ impl Asisten {
                     .or_else(|| early.then(|| NOT_ORDERED.into()))
                     .or_else(|| shy.then(|| NO_SIGN_IN.into()))
                     .or_else(|| {
-                        let back = open && !leave.refused && hands_back(&said.text);
+                        // it was told what is missing, and gives up or says that it is done
+                        let missed = !leave.checked.is_empty() && !filled;
+                        let back = open && !leave.refused && (missed || hands_back(&said.text));
+                        filled |= back;
                         back.then(|| FILL_IT.into())
+                    })
+                    .or_else(|| {
+                        let l = without_made_up(&said.text, &format!("{links}{}", read.text)).1;
+                        let again = !l.is_empty() && !relinked && offered("cari_web");
+                        relinked |= again;
+                        again.then(|| format!("{MADE_UP} {}. Cari yang benar dengan cari_web dan pakai alamat persis dari hasilnya, atau jawab tanpa tautan.]", l.join(" , ")))
                     });
                 // the way through a page is long, and small models stop to tell of each step
                 if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
@@ -2106,6 +2200,11 @@ impl Asisten {
             } else if !l.is_empty() {
                 text.push_str(&format!("\n\n⚠️ Pencarian di internet sedang gagal. {l} hanya dari ingatan model, jadi mungkin sudah tidak berlaku."));
             }
+        }
+        let (clean, gone) = without_made_up(&text, &format!("{links}{}", read.text));
+        if !gone.is_empty() {
+            println!("addresses it made up: {}", gone.join(" "));
+            text = clean + "\n\n⚠️ Tautan yang tidak ada di hasil yang saya baca sudah saya hapus.";
         }
         let from = if pages.is_empty() { hits } else { pages };
         let from: Vec<String> = from
@@ -2840,6 +2939,12 @@ mod tests {
                 Some("buat_dokumen"),
             ),
             ("bisa jadikan PDF nggak?", Some("buat_dokumen")),
+            ("buatkan gambar merry chrismas untuk saya", Some("buat_gambar")),
+            (
+                "buatkan html merry chrismas untuk saya kemudian screenshot dan tampilkan ke saya sekarang",
+                Some("buat_gambar"),
+            ),
+            ("berapa 17,5% dari 48.250.000?", Some("hitung")),
             (
                 "kirim WA ke Ko Max bilang mockupnya udah jadi",
                 Some("kirim_chat"),
@@ -3034,6 +3139,23 @@ mod tests {
         );
         // what may well be known by heart
         assert!(n("apa bedanya RAM dan VRAM?", "VRAM dipakai Nvidia Geforce.").is_none());
+    }
+
+    #[test]
+    fn addresses_it_made_up() {
+        let known = "1. suwayomi https://github.com/suwayomi/suwayomi-server\nlihat www.detik.com/a-b dan https://x.id/abc";
+        let t = |s: &str| without_made_up(s, known);
+        for s in [
+            "Ini [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server).",
+            "Di https://github.com/suwayomi, atau https://www.detik.com/a-b.",
+            "Lihat [Atur](https://homesuite.invalid/hs-asisten/#model)",
+            "```\n<svg xmlns=\"http://www.w3.org/2000/svg\">\n```",
+        ] {
+            assert_eq!(t(s), (s.to_string(), vec![]), "{s}");
+        }
+        let (s, l) = t("Baca [panduan](https://contoh.com/panduan) dan https://x.id/ab.");
+        assert_eq!(s, "Baca panduan dan (tautan dihapus).");
+        assert_eq!(l, ["https://contoh.com/panduan", "https://x.id/ab"]);
     }
 
     #[test]

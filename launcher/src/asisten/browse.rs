@@ -26,7 +26,7 @@ pub struct Leave {
     /// sites on which the person's own details may be filled in
     fills: Vec<String>,
     /// buttons whose form was not in order when they were to be pressed: this is said once
-    checked: Vec<(String, usize)>,
+    pub checked: Vec<(String, usize)>,
     /// something was sent, ordered or changed on a page, after a yes
     pub sent: bool,
     /// the person said no to something

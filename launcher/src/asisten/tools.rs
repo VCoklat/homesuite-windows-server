@@ -120,6 +120,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "baca_chat" if s("chat").is_empty() => "Melihat siapa yang mengirim pesan…".into(),
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
+        "buat_gambar" => "Menggambar…".into(),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
         "kirim_chat" => format!("Menulis pesan untuk {}…", s("chat")),
@@ -189,6 +190,12 @@ impl Asisten {
                     .await
                     .map(|t| format!("{t}\n\nKamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: {}/#laptop", super::page::HERE))
                     .map_err(|e| e.to_string())
+            }
+            "buat_gambar" => {
+                let shape = s("bentuk");
+                let file = asked.to_lowercase().contains("html");
+                self.make_picture(room, &s("nama"), &s("html"), &shape, file)
+                    .await
             }
             "buat_dokumen" => {
                 self.make_file(room, &s("jenis"), &s("nama"), &s("isi"))
@@ -872,6 +879,82 @@ impl Asisten {
     }
 
     // ------------------------------------------------------------------------------------------- files
+    /// a picture out of HTML and CSS; with the file itself, if it was asked for
+    async fn make_picture(
+        &self,
+        room: &str,
+        name: &str,
+        html: &str,
+        shape: &str,
+        file: bool,
+    ) -> Result<String, String> {
+        if !html.contains('<') {
+            return Err("html-nya kosong. Tulis halaman lengkap dengan <style>".into());
+        }
+        let (w, h) = match shape {
+            "tegak" => (1080, 1620),
+            "lebar" => (1600, 900),
+            _ => (1080, 1080),
+        };
+        let name: String = name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || " -_".contains(c) {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .take(60)
+            .collect();
+        let name = match name.trim() {
+            "" => "gambar",
+            n => n,
+        };
+        let (b, own) = (
+            self.painter.clone(),
+            self.with(|d| d.settings.browser.clone()),
+        );
+        let page = html.to_string();
+        let p = tokio::task::spawn_blocking(move || {
+            let r = b.paint(&own, &page, w, h);
+            b.close();
+            r
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        // PNG says its size itself
+        let at = |i: usize| {
+            p.get(i..i + 4)
+                .map_or(0, |b| u32::from_be_bytes(b.try_into().unwrap()))
+        };
+        let info = json!({"mimetype": "image/png", "size": p.len(), "w": at(16), "h": at(20)});
+        let mut send = vec![(format!("{name}.png"), "image/png", "m.image", info, p)];
+        if file {
+            let b = html.as_bytes().to_vec();
+            let info = json!({"mimetype": "text/html", "size": b.len()});
+            send.push((format!("{name}.html"), "text/html", "m.file", info, b));
+        }
+        for (f, mime, kind, info, b) in send {
+            let mxc = self.mx.upload(&self.bot(), &f, mime, b).await?;
+            self.mx
+                .send(
+                    &self.bot(),
+                    room,
+                    "m.room.message",
+                    &crate::util::random_token(12),
+                    json!({"msgtype": kind, "body": f, "filename": f, "url": mxc, "info": info, OWN: {"text": false}}),
+                    None,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(format!(
+            "Gambarnya{} sudah dikirim ke chat ini.",
+            if file { " dan file HTML-nya" } else { "" }
+        ))
+    }
+
     pub(super) async fn make_file(
         &self,
         room: &str,

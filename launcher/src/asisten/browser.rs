@@ -963,6 +963,35 @@ impl Browser {
     }
 
     /// what it looks like now, as a JPEG
+    /// A picture of a page that is given as text. It runs no scripts and fetches nothing: whatever stands in it can neither
+    /// tell anybody anything nor show a file of this PC.
+    pub fn paint(&self, own: &str, html: &str, wide: u32, high: u32) -> Result<Vec<u8>, String> {
+        const ALONE: &str = "<!doctype html><meta charset=utf-8><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:\"><style>html,body{margin:0;min-height:100vh}*{box-sizing:border-box}</style>";
+        // nor does it lead anywhere else by itself
+        let html = Regex::new("(?i)http-equiv")
+            .unwrap()
+            .replace_all(html, "data-x");
+        self.with(own, |b| {
+            let size = |h: u32| json!({"width": wide, "height": h, "deviceScaleFactor": 1, "mobile": false});
+            b.call("Emulation.setScriptExecutionDisabled", json!({"value": true}))?;
+            b.call("Emulation.setDeviceMetricsOverride", size(high))?;
+            let f = b.call("Page.getFrameTree", json!({}))?["frameTree"]["frame"]["id"].clone();
+            b.call("Page.setDocumentContent", json!({"frameId": f, "html": format!("{ALONE}{html}")}))?;
+            std::thread::sleep(Duration::from_millis(400));
+            // what is longer is shown whole, up to a point
+            let m = b.call("Page.getLayoutMetrics", json!({}))?;
+            let full = m["cssContentSize"]["height"].as_f64().unwrap_or(0.0) as u32;
+            if full > high {
+                b.call("Emulation.setDeviceMetricsOverride", size(full.min(high * 3)))?;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let r = b.call("Page.captureScreenshot", json!({"format": "png"}))?;
+            base64::engine::general_purpose::STANDARD
+                .decode(r["data"].as_str().unwrap_or(""))
+                .map_err(|e| e.to_string())
+        })
+    }
+
     pub fn picture(&self, own: &str) -> Result<Vec<u8>, String> {
         self.with(own, |b| {
             let r = b.call(

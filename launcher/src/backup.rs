@@ -56,7 +56,7 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "search" && two == "cache")
         // the assistant's model: gigabytes, and fetched again when it is needed; its browser's profile, which only opens
         // on this PC
-        || (top == "asisten" && matches!(two, "model" | "browser"))
+        || (top == "asisten" && matches!(two, "model" | "browser" | "tmp-gambar"))
         || (top == "code" && matches!(two, "cli" | "cli-data"))
         // the Android emulator of a 0.4 test build: gigabytes
         || top == "android"

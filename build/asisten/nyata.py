@@ -202,6 +202,8 @@ say("berapa 17,5% dari 48.250.000?", r"8\.443\.750")
 say("buatin word surat izin tidak masuk kerja tanggal 28 karena sakit", None)
 docs = [m[2] for m in my.shown(home) if m[2].get("msgtype") == "m.file" and m[1] == BOT]
 ok(docs and docs[-1]["body"].endswith(".docx"), f"a Word file came: {[d['body'] for d in docs]}")
+got = say("buatkan gambar merry christmas untuk saya", None, seconds=500)
+ok(any(b.endswith(".png") for b in got), f"a picture came: {got}")
 # what each place to search brings here (src/asisten/search.rs), and then the question itself
 exe = os.path.join(ROOT, "HomeSuite-Server" + (".exe" if os.name == "nt" else ""))
 print(subprocess.run([exe, "--asisten-uji", "cari", "9414", "presiden Indonesia sekarang"], capture_output=True, text=True, encoding="utf-8", timeout=200).stdout, flush=True)

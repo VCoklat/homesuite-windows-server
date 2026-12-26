@@ -87,6 +87,8 @@ pub struct Asisten {
     /// what runs on this PC
     laptop: Arc<crate::laptop::Laptop>,
     browser: Arc<browser::Browser>,
+    /// makes pictures; apart from the other, where the person may be signed in
+    painter: Arc<browser::Browser>,
     /// questions that wait for a yes, by chat
     asks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// what was to be done on a page and is not done yet, by chat: "ya" goes on with it
@@ -187,6 +189,7 @@ async fn serve(
             dir.join("laptop.json"),
         )),
         browser: Arc::new(browser::Browser::new(dir.join("browser"))),
+        painter: Arc::new(browser::Browser::new(dir.join("tmp-gambar"))),
         asks: Default::default(),
         unfinished: Default::default(),
         rooms: Default::default(),

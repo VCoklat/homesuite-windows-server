@@ -171,6 +171,7 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "kirim WA ke Ko Max: mockupnya sudah jadi" (Anda melihat pesannya dulu dan membalas  ya  sebelum terkirim)
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya; kalau Cari sedang ditolak Google,
     lewat DuckDuckGo atau Wikipedia)
+  - "buatkan gambar merry christmas" (digambar dari HTML oleh browser di PC ini; bukan foto atau lukisan AI)
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
   - "buka tokopedia.com, cari SSD 1TB, berapa yang termurah?" (lihat BROWSER UNTUK ASISTEN)
