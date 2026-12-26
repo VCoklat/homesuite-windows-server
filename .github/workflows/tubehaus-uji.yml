@@ -38,6 +38,17 @@ jobs:
           bun-version: ${{ steps.v.outputs.bun }}
       - run: python build/tubehaus/patch_server.py th/server/tubehaus_server.py
       - run: python build/tubehaus/patch_web.py th/web
+      # -I: as the bundled Python on Windows, which looks for nothing beside the program
+      - name: The server answers
+        env:
+          HT_BIND: 127.0.0.1
+          HT_PORT: "3010"
+          HT_STATE: ${{ runner.temp }}/th
+          PYTHONUTF8: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/th"; python -I th/server/tubehaus_server.py > "$RUNNER_TEMP/th.log" 2>&1 & P=$!
+          for i in $(seq 30); do sleep 1; curl -sf http://127.0.0.1:3010/api/p/health && break; done
+          curl -sf http://127.0.0.1:3010/api/p/health; R=$?; kill $P; tail -20 "$RUNNER_TEMP/th.log"; exit $R
       # with the browser that is on the computer, and without one
       - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr
       - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr --chrome ""

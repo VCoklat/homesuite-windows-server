@@ -9,6 +9,9 @@ Usage: patch_server.py <tubehaus_server.py>
 import os, shutil, sys
 
 SERVER_FIXES = [
+    # the bundled Python on Windows looks for nothing beside the program that it runs (python3xx._pth)
+    ('from tubehaus.app import main\n\nif __name__',
+     'import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nfrom tubehaus.app import main\n\nif __name__', 1),
     # PATH entries are joined with ";" on Windows, not ":"
     ('os.environ.get("PATH", "") + ":/usr/local/bin"',
      'os.environ.get("PATH", "") + os.pathsep + "/usr/local/bin"', 3),
