@@ -26,6 +26,7 @@ pub const PRIVATE: &[&str] = &[
     // the person may be signed in there
     "browser",
     "kirim_chat",
+    "kirim_email",
 ];
 pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman", "browser"];
 
@@ -124,6 +125,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
         "kirim_chat" => format!("Menulis pesan untuk {}…", s("chat")),
+        "kirim_email" => format!("Menulis email untuk {}…", s("ke")),
         "browser" => match s("aksi").as_str() {
             "buka" => format!(
                 "Membuka {}…",
@@ -635,8 +637,9 @@ impl Asisten {
         Ok(out)
     }
 
-    /// who wrote to the person in these days, in all chats: the newest first. Without days: today
-    async fn who_wrote(&self, from: &str, to: &str) -> Result<String, String> {
+    /// Who wrote to the person in these days, in all chats or in those of one net: the newest first. Without days: today.
+    /// Of emails, what stands in them as well
+    async fn who_wrote(&self, net: &str, from: &str, to: &str) -> Result<String, String> {
         let today = At::now().day;
         let from = dates::day_of(from).unwrap_or(today);
         let to = dates::day_of(to).unwrap_or(today.max(from));
@@ -644,7 +647,7 @@ impl Asisten {
         let mut l: Vec<(i64, String)> = {
             let rooms = self.rooms.lock().unwrap();
             let l = rooms.iter().filter(|(_, r)| !r.talk);
-            l.filter(|(_, r)| At::ms(r.last).day >= from)
+            l.filter(|(_, r)| At::ms(r.last).day >= from && (net.is_empty() || r.net == net))
                 .map(|(id, r)| (r.last, id.clone()))
                 .collect()
         };
@@ -653,6 +656,11 @@ impl Asisten {
         l.sort_by_key(|x| std::cmp::Reverse(x.0));
         let more = l.len().saturating_sub(60);
         let mut out: Vec<(i64, String)> = vec![];
+        let long = if net == "Email" {
+            (6000 / l.len().max(1)).clamp(150, 700)
+        } else {
+            90
+        };
         for (_, id) in l.into_iter().take(60) {
             let people = {
                 let l = self.rooms.lock().unwrap();
@@ -712,7 +720,7 @@ impl Asisten {
                     dates::short(t.day),
                     t.clock(),
                     l.who,
-                    docs::cut(&l.text.replace('\n', " / "), 90)
+                    docs::cut(&l.text.replace('\n', " / "), long)
                 ),
             ));
         }
@@ -742,8 +750,15 @@ impl Asisten {
     }
 
     async fn read_chat(&self, chat: &str, from: &str, to: &str) -> Result<String, String> {
-        if chat.is_empty() || ["semua", "semua chat"].contains(&chat.to_lowercase().as_str()) {
-            return self.who_wrote(from, to).await;
+        let low = chat.to_lowercase();
+        if chat.is_empty() || ["semua", "semua chat"].contains(&low.as_str()) {
+            return self.who_wrote("", from, to).await;
+        }
+        // "email", "wa": all of that kind
+        if let ([], net @ ("Email" | "WhatsApp" | "Instagram")) =
+            (&name_in(&low).0[..], name_in(&low).1)
+        {
+            return self.who_wrote(net, from, to).await;
         }
         let l = self.chats_named(chat);
         let Some((id, name)) = l.first().cloned() else {

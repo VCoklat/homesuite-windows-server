@@ -61,6 +61,10 @@ impl Matrix {
         }
     }
 
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
     pub fn bot(&self) -> String {
         format!("@emailbot:{}", self.server)
     }

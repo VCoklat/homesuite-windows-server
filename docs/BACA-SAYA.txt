@@ -169,6 +169,8 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "apa chat terakhir dari Ko Max?", "siapa saja yang mengirim pesan hari ini?"
   - "Pak Andi bilang apa soal harga?", "rangkum chat Ko Max minggu ini"
   - "kirim WA ke Ko Max: mockupnya sudah jadi" (Anda melihat pesannya dulu dan membalas  ya  sebelum terkirim)
+  - "rangkum email hari ini", "masukkan jadwal di email minggu ini", "kirim email ke budi@contoh.com: proposalnya siap"
+    (email harus sudah tersambung, lihat EMAIL DI CHAT; Anda melihat isinya dulu dan membalas  ya  sebelum terkirim)
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya; kalau Cari sedang ditolak Google,
     lewat DuckDuckGo atau Wikipedia)
   - "buatkan gambar merry christmas" (digambar dari HTML oleh browser di PC ini; bukan foto atau lukisan AI)

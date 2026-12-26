@@ -543,6 +543,8 @@ pub const FIND_IT: &str =
     "\n[Petunjuk: cari dulu di chat pemilik dengan cari_chat atau baca_chat, baru jawab dari isinya.]";
 pub const READ_ALL: &str =
     "\n[Petunjuk: panggil baca_chat tanpa nama chat. Itu memberi daftar semua yang mengirim pesan; sebutkan semuanya.]";
+pub const READ_MAIL: &str =
+    "\n[Petunjuk: panggil baca_chat dengan chat \"email\" (hari ini kalau tanpa tanggal), lalu jawab dari isinya: yang penting dulu, promosi cukup disebut. Kalau ia minta jadwalnya dimasukkan, panggil catat untuk tiap jadwal sesudah membacanya.]";
 pub const READ_IT: &str =
     "\n[Petunjuk: baca chat itu dengan baca_chat, cukup nama orangnya, lalu jawab dari isinya. Pesan terbaru ada di paling bawah, juga yang ditulis pemilik sendiri (Saya). Jangan minta kata kunci.]";
 pub const SEE_THE_NOTES: &str =
@@ -656,6 +658,19 @@ fn about_the_last(a: &str) -> bool {
     .is_match(a)
 }
 
+/// "rangkum email hari ini", "ada email penting?": all that came, and not those of one person
+fn about_the_mail(a: &str) -> bool {
+    static MAIL: OnceLock<Regex> = OnceLock::new();
+    static NOT: OnceLock<Regex> = OnceLock::new();
+    MAIL.get_or_init(|| {
+        Regex::new(r"\b(?:rangkum|rangkumin|ringkas|ringkasin|rangkuman|ringkasan|summary|cek|cekin|baca|bacain|bacakan|lihat|liat|ada|apa|masukkan|masukin|catat)\b.*\b(?:email|e-mail|imel|surel)\b").unwrap()
+    })
+    .is_match(a)
+        && !NOT
+            .get_or_init(|| Regex::new(r"\b(?:email|e-mail|imel|surel)\w*\s+(?:dari|sama)\b|@").unwrap())
+            .is_match(a)
+}
+
 /// "siapa saja yang mengirimkan pesan ke saya hari ini?"
 fn about_all_chats(a: &str) -> bool {
     static WHO: OnceLock<Regex> = OnceLock::new();
@@ -697,6 +712,7 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static ONLY: OnceLock<Regex> = OnceLock::new();
     static DRAW: OnceLock<Regex> = OnceLock::new();
     static SUM: OnceLock<Regex> = OnceLock::new();
+    static MAIL: OnceLock<Regex> = OnceLock::new();
     let a = asked.to_lowercase();
     if DOC
         .get_or_init(|| {
@@ -725,7 +741,19 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
             })
             .is_match(&a);
     if sends {
-        return Some(&["kirim_chat"]);
+        return Some(
+            if MAIL
+                .get_or_init(|| Regex::new(r"\b(?:email|e-mail|imel|surel)\b|\S@\S+\.\w").unwrap())
+                .is_match(&a)
+            {
+                &["kirim_email", "kirim_chat"]
+            } else {
+                &["kirim_chat"]
+            },
+        );
+    }
+    if about_the_mail(&a) {
+        return Some(&["baca_chat", "cari_chat"]);
     }
     if let Some(t) = about_a_page(&a) {
         return Some(t);
@@ -763,6 +791,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "periksa_laptop" => Some(LOOK_AT_IT),
         "buat_gambar" => Some(DRAW_IT),
         "cari_chat" => Some(FIND_IT),
+        "baca_chat" if about_the_mail(&asked.to_lowercase()) => Some(READ_MAIL),
         "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
         "baca_chat" => Some(READ_IT),
         "lihat_catatan" => Some(SEE_THE_NOTES),
@@ -2127,6 +2156,11 @@ impl Asisten {
                         .await
                 {
                     "Gagal: alamat ini belum pernah disebut. Cari dulu dengan cari_web, lalu buka salah satu hasilnya.".into()
+                } else if c.name == "kirim_email" {
+                    let known = format!("{words}\n{}", read.text);
+                    self.write_mail(room, &c.args, &known, draft)
+                        .await
+                        .unwrap_or_else(|e| format!("Gagal: {e}."))
                 } else if c.name == "kirim_chat" {
                     self.write_to(room, &c.args, draft)
                         .await
@@ -2950,6 +2984,13 @@ mod tests {
                 Some("kirim_chat"),
             ),
             ("tolong balesin Rina: oke jam 4", Some("kirim_chat")),
+            (
+                "kirim email ke budi@contoh.com, bilang proposalnya sudah siap",
+                Some("kirim_email"),
+            ),
+            ("rangkum email hari ini", Some("baca_chat")),
+            ("masukkan jadwal dari email ke catatan", Some("baca_chat")),
+            ("ada email penting?", Some("baca_chat")),
             ("tuliskan pesan buat dikirim ke Bu Ratna", None),
             ("kirim file itu ke sini", None),
             ("Ko Max kirim apa ke aku kemarin?", Some("cari_chat")),

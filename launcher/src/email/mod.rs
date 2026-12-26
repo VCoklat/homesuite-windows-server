@@ -1640,7 +1640,7 @@ fn strip_word<'a>(s: &'a str, w: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
 }
 
-fn no_reply(address: &str) -> bool {
+pub fn no_reply(address: &str) -> bool {
     let l: String = address
         .split('@')
         .next()

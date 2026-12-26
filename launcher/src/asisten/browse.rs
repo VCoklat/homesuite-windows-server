@@ -222,6 +222,180 @@ impl Asisten {
         ))
     }
 
+    /// the chat of an email address, if there is one
+    fn mail_chat(&self, address: &str) -> Option<String> {
+        let who = self.mx.user_of(address);
+        let l = self.rooms.lock().unwrap();
+        let l = l.iter().filter(|(_, r)| r.people.contains_key(&who));
+        l.max_by_key(|(_, r)| r.last).map(|(id, _)| id.clone())
+    }
+
+    /// An email in the person's name, once they have seen it and said yes. It goes out by its chat, as if they had
+    /// written there. `known`: what the address can be from
+    pub(super) async fn write_mail(
+        &self,
+        room: &str,
+        a: &Value,
+        known: &str,
+        draft: &mut Draft<'_>,
+    ) -> Result<String, String> {
+        let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
+        let (to, text) = (s("ke"), docs::cut(&s("isi"), 12_000));
+        let subject = s("subjek").split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return Err("isi emailnya kosong".into());
+        }
+        let owner = self.owner();
+        let (id, address) = if to.contains('@') {
+            let address = to.trim_start_matches("mailto:").to_lowercase();
+            let id = self.mail_chat(&address);
+            if id.is_none() && !known.to_lowercase().contains(&address) {
+                return Err(format!(
+                    "alamat {address} belum pernah disebut. Tanyakan alamatnya"
+                ));
+            }
+            (id, address)
+        } else {
+            let mail = |id: &String| {
+                let l = self.rooms.lock().unwrap();
+                l.get(id)?.people.keys().find_map(|u| self.mx.address_of(u))
+            };
+            let l: Vec<(String, String)> = self
+                .chats_named(&format!("{to} email"))
+                .into_iter()
+                .filter_map(|(id, _)| mail(&id).map(|a| (id, a)))
+                .collect();
+            match &l[..] {
+                [] => {
+                    return Err(format!(
+                        "belum ada email dengan {to}. Tanyakan alamat emailnya"
+                    ))
+                }
+                [one] => (Some(one.0.clone()), one.1.clone()),
+                more => {
+                    let l: Vec<&str> = more.iter().take(6).map(|x| x.1.as_str()).collect();
+                    return Err(format!(
+                        "ada beberapa alamat: {}. Tanyakan yang mana",
+                        l.join("; ")
+                    ));
+                }
+            }
+        };
+        if crate::email::no_reply(&address) {
+            return Err(format!("{address} tidak menerima balasan"));
+        }
+        if id.is_none() && subject.is_empty() {
+            return Err("email baru perlu subjek".into());
+        }
+        let bot = {
+            let (l, b) = (
+                self.rooms.lock().unwrap(),
+                format!("@emailbot:{}", self.mx.server()),
+            );
+            l.iter()
+                .find(|(_, r)| r.people.contains_key(&b))
+                .map(|(id, _)| id.clone())
+        };
+        if id.is_none() && bot.is_none() {
+            return Err(
+                "email pemilik belum tersambung. Katakan: di Chat tekan + lalu Email".into(),
+            );
+        }
+        draft.part("*Menulis email…*").await;
+        let head = if subject.is_empty() {
+            "balasan untuk email terakhirnya".to_string()
+        } else {
+            format!("subjek: **{}**", calm(&subject))
+        };
+        self.may(
+            room,
+            &format!(
+                "Boleh saya kirim email ini atas nama Anda ke **{}**, {head}?",
+                calm(&address)
+            ),
+            Some(&text),
+        )
+        .await?;
+        let say = |id: String, body: String| {
+            let path = format!(
+                "/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+                enc(&id),
+                crate::util::random_token(12)
+            );
+            let c = json!({"msgtype": "m.text", "body": body});
+            let owner = owner.clone();
+            async move {
+                let r = self
+                    .mx
+                    .call(As::Person(&owner), Method::PUT, &path, Some(c))
+                    .await;
+                r.map_err(|e| e.to_string())
+            }
+        };
+        let id = match (id, bot) {
+            (Some(id), _) => id,
+            (None, Some(bot)) => {
+                // the chat for a new address is made by the one who looks after the mail
+                say(bot, format!("tulis {address}")).await?;
+                let mut there = None;
+                for _ in 0..40 {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    there = self.mail_chat(&address);
+                    if there.is_some() {
+                        break;
+                    }
+                }
+                there.ok_or("chat emailnya tidak terbuka. Mungkin email pemilik belum tersambung: di Chat tekan + lalu Email")?
+            }
+            _ => return Err("email pemilik belum tersambung".into()),
+        };
+        let body = if subject.is_empty() {
+            text
+        } else {
+            format!("Subjek: {subject}\n{text}")
+        };
+        let begun = crate::email::now_ms();
+        let sent = say(id.clone(), body).await?;
+        let sent = sent["event_id"].as_str().unwrap_or("").to_string();
+        println!("an email was written in the name of its owner, who said yes");
+        // it can be taken back for 8 seconds; how it went is said in that chat
+        for _ in 0..15 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let p = format!(
+                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=6",
+                enc(&id)
+            );
+            let v = self
+                .mx
+                .call(As::Person(&owner), Method::GET, &p, None)
+                .await;
+            let l = v.map_or(vec![], |v| {
+                v["chunk"].as_array().cloned().unwrap_or_default()
+            });
+            for e in l {
+                if e["sender"] == owner.as_str() {
+                    continue;
+                }
+                let c = &e["content"];
+                if e["type"] == "m.reaction" && c["m.relates_to"]["event_id"] == sent.as_str() {
+                    return Ok(format!("Email ke {address} sudah terkirim."));
+                }
+                if c["msgtype"] == "m.notice"
+                    && e["origin_server_ts"].as_i64().unwrap_or(0) > begun
+                    && c["body"].as_str().is_some_and(|b| b.contains("erkirim"))
+                {
+                    let why = c["body"].as_str().unwrap_or("");
+                    if why.starts_with('⏳') {
+                        // it goes on by itself: written once more, it would arrive twice
+                        return Ok(format!("Email ke {address} BELUM terkirim, karena server emailnya belum bisa dihubungi ({}). HomeSuite mencobanya terus sendiri. Jangan kirim ulang; katakan itu saja.", docs::cut(why, 200)));
+                    }
+                    return Err(format!("emailnya belum terkirim: {}", docs::cut(why, 300)));
+                }
+            }
+        }
+        Ok(format!("Email ke {address} sudah masuk antrean, tapi belum ada kabar terkirim. Hasilnya muncul di chat email itu."))
+    }
+
     /// "WhatsApp", "WhatsApp, grup 23 orang"
     pub(super) fn kind_of(&self, id: &str) -> String {
         let rooms = self.rooms.lock().unwrap();
