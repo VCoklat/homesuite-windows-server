@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small Windows fixes to upstream's server (tubehaus_server.py and server/parts/*.py), applied at build time.
+"""Small Windows fixes to upstream's server (tubehaus_server.py and server/tubehaus/**/*.py), applied at build time.
 
 Each fix names the exact text it replaces and how often upstream has it, so a new upstream version
 that changed those lines fails the build loudly instead of shipping a half-patched server.
@@ -21,13 +21,16 @@ SERVER_FIXES = [
     # runs this server ("python -m yt_dlp --js-runtimes bun:..."), not as a second, self-unpacking .exe
     ('YTDLP = env("HT_YTDLP", "yt-dlp")\n',
      'YTDLP = env("HT_YTDLP", "yt-dlp")\nYTDLP_CMD = __import__("json").loads(env("HT_YTDLP_CMD", "") or "null") or [YTDLP]\n', 1),
+    # the modules that run it
+    ("PIC, YT, YTDLP, YT_PROXY\n", "PIC, YT, YTDLP, YTDLP_CMD, YT_PROXY\n", 1),
+    ("SERVER_DIR, STATE, YT, YTDLP, YT_PROXY, env\n", "SERVER_DIR, STATE, YT, YTDLP, YTDLP_CMD, YT_PROXY, env\n", 1),
     ('[YTDLP] + ', 'YTDLP_CMD + ', 2),
     # the age-restricted fallback looks yt-dlp up on PATH: with HT_YTDLP_CMD it runs that command instead
     ('    if not yt:\n        return None\n    out = subprocess.run([yt] + ',
      '    if not yt and YTDLP_CMD == [YTDLP]:\n        return None\n    out = subprocess.run((YTDLP_CMD if YTDLP_CMD != [YTDLP] else [yt]) + ', 1),
     # the SABR helper on bun: bun has no Deno.*, so a small shim (deno-shim.mjs, beside sabr.mjs) is preloaded
-    ('proc = subprocess.Popen([rt, "run", "--allow-all", "--quiet", "--no-lock", os.path.join(SABR_DIR, "sabr.mjs")], env=e,',
-     'proc = subprocess.Popen(([rt, "--preload", os.path.join(SABR_DIR, "deno-shim.mjs"), os.path.join(SABR_DIR, "sabr.mjs")] if "bun" in os.path.basename(rt).lower() else [rt, "run", "--allow-all", "--quiet", "--no-lock", os.path.join(SABR_DIR, "sabr.mjs")]), env=e,', 1),
+    ('proc = subprocess.Popen([rt, "run", "--allow-all", "--quiet", "--no-lock", *small, os.path.join(SABR_DIR, "sabr.mjs")], env=e,',
+     'proc = subprocess.Popen(([rt, "--preload", os.path.join(SABR_DIR, "deno-shim.mjs"), os.path.join(SABR_DIR, "sabr.mjs")] if "bun" in os.path.basename(rt).lower() else [rt, "run", "--allow-all", "--quiet", "--no-lock", *small, os.path.join(SABR_DIR, "sabr.mjs")]), env=e,', 1),
 ]
 
 def apply(server, fixes):

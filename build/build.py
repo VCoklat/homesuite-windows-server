@@ -160,6 +160,8 @@ def part_tubehaus(out, v, record):
     dest = os.path.join(out, "tubehaus")
     for d in ("server", "web"):
         shutil.copytree(os.path.join(src, d), os.path.join(dest, d), ignore=shutil.ignore_patterns("__pycache__", "build", "*.pyc"))
+    # the page written once more for TVs with a Chromium before 85: HomeSuite does not serve it
+    shutil.rmtree(os.path.join(dest, "web", "old"), ignore_errors=True)
     shutil.copyfile(os.path.join(src, "LICENSE"), os.path.join(dest, "LICENSE-tubehaus.txt"))
     shutil.rmtree(tmp, ignore_errors=True)
     subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_server.py"),

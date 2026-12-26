@@ -120,7 +120,7 @@ FIXES = {
          "  const before = chip === \"all\" && !incognito.on ? remember(local.get(\"hs.home\", [])) : [];\n"
          "  box.innerHTML = before.map((v) => card(v)).join(\"\") || skel();\n"
          "  await state.libReady;\n  const later = [];"),
-        ("  if (!alive()) return;\n  box.innerHTML = \"\";\n  if (!pool.length) {\n    box.outerHTML = chip === \"recent\"",
+        ("  if (!alive()) return;\n  box.innerHTML = \"\";\n  if (!pool.length) {\n    if (chip === \"all\" && settings.recLanguages",
          "  if (!alive()) return;\n"
          "  if (chip === \"all\" && pool.length && !incognito.on) local.set(\"hs.home\", pool.slice(0, 24));\n"
          "  if (before.length && pool.length && scrollY > 200) {\n"
@@ -128,13 +128,25 @@ FIXES = {
          "    const seen = new Set(before.map((v) => v.id));\n"
          "    pool = pool.filter((v) => !seen.has(v.id));\n"
          "  } else box.innerHTML = \"\";\n"
-         "  if (!pool.length && !before.length) {\n    box.outerHTML = chip === \"recent\""),
+         "  if (!pool.length && !before.length) {\n    if (chip === \"all\" && settings.recLanguages"),
     ],
     "y/player.js": [
         # from the address that browsers keep (launcher/src/sites.rs)
-        ("    s.src = \"/y/lib/shaka-player.compiled.js\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
+        ("    s.src = \"/y/lib/shaka-player.compiled.js?v=4.16.51\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
+        # from TubeHaus after 3.1.1 (cffde0f): it starts with the sound that is picked right after; another codec then
+        # opened the MediaSource again, and a video could stay at 0:00
+        ("import { $t, LANG, LANGS, LOCALE } from \"./i18n.js\";\n",
+         "// sound codecs, the best first (surround where the device plays it); AAC comes after them\n"
+         "const SOUND = [\"ec-3\", \"ac-3\", \"opus\"];\n"
+         "const soundRank = (t) => { const i = SOUND.indexOf(t.audioCodec); return i < 0 ? SOUND.length : i; };\n"
+         "import { $t, LANG, LANGS, LOCALE } from \"./i18n.js\";\n"),
+        ("    try { this.sp.configure(\"preferredDecodingAttributes\", [\"smooth\", \"powerEfficient\"]); } catch { }\n",
+         "    try { this.sp.configure(\"preferredDecodingAttributes\", [\"smooth\", \"powerEfficient\"]); } catch { }\n"
+         "    this.sp.configure(\"preferredAudioCodecs\", SOUND);\n"),
+        ("(a.videoCodec === cur?.videoCodec)) || fps(b) - fps(a) || b.bandwidth - a.bandwidth)[0];",
+         "(a.videoCodec === cur?.videoCodec)) || fps(b) - fps(a) || soundRank(a) - soundRank(b) || b.bandwidth - a.bandwidth)[0];"),
         ("      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || b.bandwidth - a.bandwidth);",
-         "      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) ||\n"
+         "      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || soundRank(a) - soundRank(b) ||\n"
          "      (settings.dataSaver ? (a.videoBandwidth || 0) - (b.videoBandwidth || 0) : 0) || b.bandwidth - a.bandwidth);"),
         # a slow line
         ("import { installDashCapabilities } from \"./dash-capabilities.js\";\n", "import { installDashCapabilities } from \"./dash-capabilities.js\";\n" + METER),

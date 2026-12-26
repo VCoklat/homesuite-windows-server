@@ -1,0 +1,43 @@
+# TubeHaus' SABR helper (what brings the videos) on bun, against YouTube itself, on Windows and Linux. A few minutes.
+name: tubehaus-uji
+
+on:
+  push:
+    branches: [main]
+    paths: ["build/tubehaus/**", "UPSTREAM.env", ".github/workflows/tubehaus-uji.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: |
+          set -- $(grep ^TUBEHAUS= UPSTREAM.env | cut -d= -f2)
+          echo "repo=$1" >> "$GITHUB_OUTPUT"; echo "tag=$2" >> "$GITHUB_OUTPUT"
+          echo "bun=$(grep ^BUN= UPSTREAM.env | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ steps.v.outputs.repo }}
+          ref: ${{ steps.v.outputs.tag }}
+          path: th
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.v.outputs.bun }}
+      - run: python build/tubehaus/patch_server.py th/server/tubehaus_server.py
+      - run: python build/tubehaus/patch_web.py th/web
+      # with the browser that is on the computer, and without one
+      - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr
+      - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr --chrome ""
