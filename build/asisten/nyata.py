@@ -195,6 +195,7 @@ ok(i, f"noted from the poster: {i and i['title']}")
 # ---- talking
 say("besok aku ada apa aja?", "(?i)rapat|andi")
 say("Pak Andi bilang apa soal rapat?", "(?i)10|jaya")
+say("apa chat terakhir dari Pak Andi?", "(?i)lomba|hackathon|poster|foto|gambar|rapat|jaya")
 say("kamu ingat apa tentang lomba yang dikirim Pak Andi? batas daftarnya kapan?", "(?i)18 jan|2027-01-18")
 say("berapa 17,5% dari 48.250.000?", r"8\.443\.750")
 say("buatin word surat izin tidak masuk kerja tanggal 28 karena sakit", None)

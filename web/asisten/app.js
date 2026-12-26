@@ -484,6 +484,8 @@ function settingsView() {
   if (!m.there) rows.push(h('p', {}, 'Mesin AI (bin\\llama) tidak ada di folder HomeSuite. Jalankan Update.cmd sekali lagi. Tanpa itu pengingat, jadwal, dan ingatan tetap jalan, dan AI online tetap bisa dipakai.'));
   else if (busy) {
     const got = st.phase === 'mengunduh' && st.size;
+    // what is used already goes on meanwhile
+    if (use && hearing) rows.push(h('div', { class: 'in' }, h('b', {}, `Dipakai: ${use.name}`), h('div', { class: 'note' }, m.state.device ? `di ${m.state.device}` : 'menyala saat dibutuhkan')));
     rows.push(h('div', { class: 'in' }, h('b', {}, m.doing), got && h('span', { class: 'note' }, ` ${size(st.got)} dari ${size(st.size)}`), h('progress', got ? { max: st.size, value: st.got } : {}),
       got && h('button', { class: 'btn bad', type: 'button', onclick: () => send('model', { do: 'berhenti' }) }, 'Hentikan')));
   } else {

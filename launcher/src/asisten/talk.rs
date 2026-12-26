@@ -472,6 +472,8 @@ pub const ONLY_SAID: &str = "[Pesan sistem, bukan dari pemilik: kamu baru menuli
 pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu belum ada tombol kirim, pesan, atau daftar yang ditekan, jadi itu belum terjadi. Lanjutkan dengan alat browser sampai tombolnya ditekan, atau katakan dengan jujur bahwa belum selesai dan kenapa.]";
 /// a password that stands among other things on a page is no reason to stop
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
+/// what it was told is still to be filled in, it hands on to the person
+pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi halaman itu, bukan pemilik. Isi sekarang dengan alat browser dari permintaannya, lalu tekan tombolnya. Hanya kalau datanya memang tidak ia sebut: tanyakan data itu saja.]";
 pub const NOTHING_FOUND: &str = "[Pesan sistem, bukan dari pemilik: pencariannya sedang gagal. Katakan begitu, dan bahwa bisa dicoba lagi nanti.";
 /// for a model that falls silent once a tool has answered
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
@@ -479,6 +481,8 @@ pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
 pub const FIND_IT: &str =
     "\n[Petunjuk: cari dulu di chat pemilik dengan cari_chat atau baca_chat, baru jawab dari isinya.]";
+pub const READ_IT: &str =
+    "\n[Petunjuk: baca chat itu dengan baca_chat, cukup nama orangnya, lalu jawab dari pesan yang paling bawah. Jangan minta kata kunci.]";
 pub const SEE_THE_NOTES: &str =
     "\n[Petunjuk: lihat dulu catatan pemilik dengan lihat_catatan, baru jawab dari isinya.]";
 pub const OPEN_IT: &str =
@@ -581,6 +585,15 @@ fn about_a_chat(a: &str) -> bool {
             .is_match(a)
 }
 
+/// "apa chat terakhir dari Jeany?": no word to look for, the chat itself is read
+fn about_the_last(a: &str) -> bool {
+    static LAST: OnceLock<Regex> = OnceLock::new();
+    LAST.get_or_init(|| {
+        Regex::new(r"\b(?:chat|chatnya|pesan|pesannya|wa|whatsapp|dm|email|imel)\s+(?:\w+\s+){0,5}(?:terakhir|terakhirnya|terbaru|barusan)\b|\b(?:terakhir|terbaru|barusan)\s+(?:\w+\s+){0,2}(?:chat|bilang|ngomong|nulis|kirim|pesan|wa|email)\b").unwrap()
+    })
+    .is_match(a)
+}
+
 /// Is it about a contest, a scholarship or a place that was noted? A small model looks for it on the internet otherwise,
 /// and finds those of others.
 fn about_the_notes(a: &str) -> bool {
@@ -639,6 +652,9 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     if about_the_pc(asked) {
         return Some(&["periksa_laptop"]);
     }
+    if about_the_last(&a) {
+        return Some(&["baca_chat", "cari_chat"]);
+    }
     if about_a_chat(&a) {
         return Some(&["cari_chat", "baca_chat"]);
     }
@@ -657,6 +673,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
         "cari_chat" => Some(FIND_IT),
+        "baca_chat" => Some(READ_IT),
         "lihat_catatan" => Some(SEE_THE_NOTES),
         "cari_web" => Some(LOOK_IT_UP),
         _ => None,
@@ -713,6 +730,17 @@ pub fn blames_a_sign_in(text: &str) -> bool {
         Regex::new(r"(?i)\b(?:login|log ?in|sign ?in|kata sandi|sandinya|password)\b|\b(?:minta|meminta|diminta|harus|perlu|mesti|wajib|butuh|belum)\s+(?:anda\s+|kamu\s+|untuk\s+)?(?:masuk|akun)\b").unwrap()
     })
     .is_match(text)
+}
+
+/// "Tolong isi kolom yang kosong": what the person asked for is handed back to them
+pub fn hands_back(text: &str) -> bool {
+    static BACK: OnceLock<Regex> = OnceLock::new();
+    !text.contains('?')
+        && BACK
+            .get_or_init(|| {
+                Regex::new(r"(?i)\b(?:tolong|silakan|silahkan|mohon|coba)\s+(?:\w+\s+){0,2}(?:isi|lengkapi|pilih|tekan|klik)\b|\b(?:harus|perlu|wajib|belum)\s+(?:\w+\s+)?(?:diisi|dilengkapi|dipilih)\b").unwrap()
+            })
+            .is_match(text)
 }
 
 /// Names and numbers in an answer that stand neither in what was read (`read`, small letters) nor in the question. A small
@@ -1937,7 +1965,11 @@ impl Asisten {
                     && self.browser.password() == Some(Password::Besides);
                 let n = nudge(asked, missing, &said.text, &used, did, &read)
                     .or_else(|| early.then(|| NOT_ORDERED.into()))
-                    .or_else(|| shy.then(|| NO_SIGN_IN.into()));
+                    .or_else(|| shy.then(|| NO_SIGN_IN.into()))
+                    .or_else(|| {
+                        let back = open && !leave.refused && hands_back(&said.text);
+                        back.then(|| FILL_IT.into())
+                    });
                 // the way through a page is long, and small models stop to tell of each step
                 if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
                     told += 1;
@@ -2068,8 +2100,12 @@ impl Asisten {
         let by = match &online {
             Some(o) => format!("☁ {} · {} · lewat internet", o.name, o.model),
             None => format!(
-                "di laptop · {} · {:.0} token/detik{}",
+                "di laptop · {} · {} · {:.0} token/detik{}",
                 self.engine.name_of(&mind.model),
+                match self.engine.state().device.as_str() {
+                    "" | "prosesor saja" => "CPU",
+                    _ => "GPU",
+                },
                 last.speed,
                 if secret { " · 🔒 rahasia" } else { "" }
             ),
@@ -2793,6 +2829,9 @@ mod tests {
             ("kirim file itu ke sini", None),
             ("Ko Max kirim apa ke aku kemarin?", Some("cari_chat")),
             ("Pak Andi bilang apa soal rapat?", Some("cari_chat")),
+            ("apa chat terakhir dari Jeany?", Some("baca_chat")),
+            ("pesan dari Pak Andi yang terakhir apa?", Some("baca_chat")),
+            ("terakhir Ko Max bilang apa?", Some("baca_chat")),
             ("rangkum chat Ko Max minggu ini", Some("cari_chat")),
             ("aku harus bilang apa ke klien yang marah?", None),
             ("rangkum obrolan ini", None),
@@ -2965,6 +3004,19 @@ mod tests {
         );
         // what may well be known by heart
         assert!(n("apa bedanya RAM dan VRAM?", "VRAM dipakai Nvidia Geforce.").is_none());
+    }
+
+    #[test]
+    fn what_is_handed_back() {
+        for t in [
+            "Maaf, ada yang harus diisi dulu di halaman tersebut. Tolong isi kolom yang kosong.",
+            "Silakan klik tombol Pesan sekarang.",
+        ] {
+            assert!(hands_back(t), "{t}");
+        }
+        for t in ["Alamatnya di mana? Itu harus diisi.", "Stoknya habis."] {
+            assert!(!hands_back(t), "{t}");
+        }
     }
 
     #[test]

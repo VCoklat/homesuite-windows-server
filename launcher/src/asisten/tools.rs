@@ -462,6 +462,16 @@ impl Asisten {
     }
 
     async fn search_chats(&self, word: &str, chat: &str) -> Result<String, String> {
+        // "chat terakhir" is no word that stands there: the chat itself is meant
+        let nothing = word.to_lowercase().split_whitespace().all(|w| {
+            [
+                "chat", "pesan", "terakhir", "terbaru", "terkini", "semua", "*",
+            ]
+            .contains(&w)
+        });
+        if nothing && !chat.is_empty() {
+            return self.read_chat(chat, "", "").await;
+        }
         if word.is_empty() {
             return Err("kata yang dicari kosong".into());
         }
@@ -621,6 +631,8 @@ impl Asisten {
             return Err(format!("tidak ada chat bernama {chat}"));
         };
         let today = At::now().day;
+        // without days: the last week, and never less than the last messages, however old
+        let open = dates::day_of(from).is_none();
         let from = dates::day_of(from).unwrap_or(today - 7);
         let to = dates::day_of(to).unwrap_or(today);
         let owner = self.owner();
@@ -648,7 +660,7 @@ impl Asisten {
                 .map_err(|e| e.to_string())?;
             for e in v["chunk"].as_array().into_iter().flatten() {
                 let t = At::ms(e["origin_server_ts"].as_i64().unwrap_or(0));
-                if t.day < from {
+                if t.day < from && (!open || lines.len() >= 20) {
                     break 'more;
                 }
                 if t.day > to {
@@ -684,8 +696,24 @@ impl Asisten {
                 crate::util::date_of(to)
             ));
         }
+        // where it is too much, the newest stay
+        let (mut size, mut keep) = (0, 0);
+        for l in &lines {
+            size += l.chars().count() + 1;
+            if size > MOST - 600 {
+                break;
+            }
+            keep += 1;
+        }
+        let left = lines.len() - keep;
+        lines.truncate(keep);
         lines.reverse();
-        let mut out = format!("Chat {name}:\n");
+        let mut out = format!("Chat {name} (pesan terbaru paling bawah):\n");
+        if left > 0 {
+            out.push_str(&format!(
+                "({left} pesan yang lebih lama tidak ikut; pakai dari dan sampai untuk itu)\n"
+            ));
+        }
         if l.len() > 1 {
             out.push_str(&format!(
                 "(ada {} chat dengan nama mirip: {})\n",

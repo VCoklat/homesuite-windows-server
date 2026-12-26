@@ -151,10 +151,10 @@ fn sum_of(file: &Path) -> Result<String, String> {
     }
 }
 
-/// the memory of the graphics card (MB), from what the engine lists; not that of the one inside the processor, which is
+/// the graphics card and its memory (MB), from what the engine lists; not that of the one inside the processor, which is
 /// the PC's own, if there is another
-fn card_of(list: &str) -> Option<u32> {
-    let l: Vec<(bool, u32)> = list
+fn card_of(list: &str) -> Option<(String, u32)> {
+    let l: Vec<(bool, String, u32)> = list
         .lines()
         .filter_map(|l| {
             // "  Vulkan0: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)"
@@ -166,11 +166,15 @@ fn card_of(list: &str) -> Option<u32> {
             }
             let own =
                 !(n.contains("intel") && !n.contains("arc") || n.ends_with("radeon graphics"));
-            Some((own, mb))
+            let name = name.split_once(": ").map_or(name, |n| n.1).trim();
+            Some((own, name.to_string(), mb))
         })
         .collect();
     let any = l.iter().any(|c| c.0);
-    l.iter().filter(|c| c.0 || !any).map(|c| c.1).max()
+    l.into_iter()
+        .filter(|c| c.0 || !any)
+        .map(|c| (c.1, c.2))
+        .max_by_key(|c| c.1)
 }
 
 /// a file that goes with a model, and is none itself
@@ -243,6 +247,9 @@ pub struct State {
     /// the memory of the graphics card, once it was asked for
     #[serde(skip)]
     room: Option<u32>,
+    /// its name
+    #[serde(skip)]
+    card: String,
     /// what it runs on, in the engine's words
     pub device: String,
     /// how long a talk may be, in tokens
@@ -625,7 +632,11 @@ impl Engine {
                 return Err(format!("mesin AI tidak mau menyala: {why}"));
             }
         }
-        let device = self.device();
+        // the engine itself does not say so any more in its log
+        let device = match self.state().card {
+            c if card && !c.is_empty() => c,
+            _ => "prosesor saja".into(),
+        };
         let props = agent
             .get(&format!("http://127.0.0.1:{}/props", self.port))
             .set("authorization", &format!("Bearer {}", self.key))
@@ -676,18 +687,6 @@ impl Engine {
             .chars()
             .take(200)
             .collect()
-    }
-
-    /// the graphics card's name out of the engine's log, or the processor
-    fn device(&self) -> String {
-        let w = self.words();
-        for l in w.lines() {
-            // "ggml_vulkan: 0 = NVIDIA GeForce GTX 980M (NVIDIA) | uma: 0 | fp16: 0 ..."
-            if let Some(i) = l.find("ggml_vulkan: 0 = ") {
-                return l[i + 17..].split('|').next().unwrap_or("").trim().into();
-            }
-        }
-        "prosesor saja".into()
     }
 
     // ------------------------------------------------------------------------------------ fetching
@@ -1068,7 +1067,11 @@ impl Engine {
         let t = out.map_or(String::new(), |o| {
             String::from_utf8_lossy(&o.stdout).into_owned()
         });
-        card_of(&t).map_or(0, |m| m - m / 12 - 150)
+        let Some((name, m)) = card_of(&t) else {
+            return 0;
+        };
+        self.set(|s| s.card = name);
+        m - m / 12 - 150
     }
 
     /// how much is fetched before it can begin, in words
@@ -1234,10 +1237,10 @@ mod tests {
     #[test]
     fn the_right_card() {
         let l = "Available devices:\n  Vulkan0: Intel(R) HD Graphics 4600 (HSW GT2) (15900 MiB, 15000 MiB free)\n  Vulkan1: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)\n";
-        assert_eq!(card_of(l), Some(4096));
+        assert_eq!(card_of(l), Some(("NVIDIA GeForce GTX 980M".into(), 4096)));
         assert_eq!(
             card_of("  Vulkan0: Intel(R) UHD Graphics 620 (7900 MiB, 7000 MiB free)"),
-            Some(7900)
+            Some(("Intel(R) UHD Graphics 620".into(), 7900))
         );
         assert_eq!(
             card_of("  Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (31900 MiB, 31000 MiB free)"),
