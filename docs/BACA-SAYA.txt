@@ -197,8 +197,8 @@ BROWSER UNTUK ASISTEN
 Untuk halaman yang harus diklik atau diisi, asisten memakai browser yang sudah ada di PC ini (Brave, Chrome, Edge, atau
 Chromium; yang portabel juga) tanpa jendela dan dengan profil sendiri, terpisah dari browser Anda. Browser portabel
 dikenali sendiri kalau sedang jalan; atau tulis foldernya di halaman Asisten > Atur > Browser untuk asisten.
-  - Sebelum menekan tombol yang mengirim, membeli, mengubah, atau menghapus, ia mengirim gambar halamannya dan bertanya di
-    chat. Balas  ya  atau  tidak . Tanpa jawaban dalam 10 menit, tidak dilakukan.
+  - Sebelum menekan tombol yang mengirim, membeli, mengubah, atau menghapus, ia mengirim gambar halamannya dan isi
+    formulirnya saat itu, lalu bertanya di chat. Balas  ya  atau  tidak . Tanpa jawaban dalam 10 menit, tidak dilakukan.
   - Data yang tidak Anda tulis sendiri di obrolan itu (misalnya alamat dari ingatannya) ditanyakan dulu sebelum diisikan.
   - Kata sandi, kode OTP, dan nomor kartu tidak pernah ia isi. Untuk situs yang perlu masuk: di halaman yang sama tekan
     "Buka jendelanya di laptop", masuk sendiri sekali, lalu tutup jendelanya.

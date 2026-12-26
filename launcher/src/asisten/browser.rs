@@ -1126,7 +1126,7 @@ pub fn fits(act: &str, t: &Thing, text: &str, all: &[Thing]) -> Result<(), Strin
         l.is_empty() || words(text).iter().any(|w| l.contains(w))
     };
     match (act, t.kind.as_str()) {
-        ("isi", "isian" | "pilihan") | ("pilih", "pilihan") => Ok(()),
+        ("isi" | "pilih", "isian" | "pilihan") => Ok(()),
         ("isi", "centang") => Err(format!("{} tidak diisi, tapi diklik", show(t))),
         ("isi", _) => {
             let l: Vec<String> = all
@@ -1136,7 +1136,7 @@ pub fn fits(act: &str, t: &Thing, text: &str, all: &[Thing]) -> Result<(), Strin
                 .map(show)
                 .collect();
             Err(format!(
-                "{} bukan isian. {}",
+                "{} bukan isian, hanya bisa diklik. {}",
                 show(t),
                 if l.is_empty() {
                     "Tidak ada isian di halaman ini".into()
@@ -1289,12 +1289,14 @@ mod tests {
         let f = |act: &str, i: usize, text: &str| fits(act, &l[i], text, &l);
         assert_eq!(f("isi", 2, "Dedy"), Ok(()));
         assert_eq!(f("pilih", 4, "Bandung"), Ok(()));
+        // one to type into that offers a list
+        assert_eq!(f("pilih", 2, "Bandung"), Ok(()));
         assert_eq!(f("klik", 6, ""), Ok(()));
         assert_eq!(f("klik", 6, "tombol pesan"), Ok(()));
         // as it did in the trial: the link to the front page, which emptied the form
         assert_eq!(
             f("isi", 0, "SSD 1TB").unwrap_err(),
-            "[3] tautan \"Beranda\" bukan isian. Yang bisa diisi: [5] isian \"Cari produk\", [7] isian \"Nama\", [9] pilihan \"Kota\""
+            "[3] tautan \"Beranda\" bukan isian, hanya bisa diklik. Yang bisa diisi: [5] isian \"Cari produk\", [7] isian \"Nama\", [9] pilihan \"Kota\""
         );
         assert_eq!(
             f("klik", 0, "SSD 1TB").unwrap_err(),

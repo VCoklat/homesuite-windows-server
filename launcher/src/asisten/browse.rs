@@ -374,12 +374,13 @@ impl Asisten {
     }
 }
 
-/// To choose a button is to press it, whatever a model calls it: it is asked about in the same way
+/// What is done in truth, whatever a model calls it: a button that is "chosen" is pressed, and asked about in the same way
 fn in_truth<'a>(act: &'a str, t: &Thing) -> &'a str {
-    if ["isi", "pilih"].contains(&act) && !["isian", "pilihan"].contains(&t.kind.as_str()) {
-        "klik"
-    } else {
-        act
+    match (act, t.kind.as_str()) {
+        ("isi" | "pilih", "isian") => "isi",
+        ("isi" | "pilih", "pilihan") => "pilih",
+        ("isi" | "pilih", _) => "klik",
+        _ => act,
     }
 }
 
@@ -537,7 +538,9 @@ mod tests {
             assert_eq!(in_truth(act, &lanjut), "klik");
         }
         assert_eq!(in_truth("pilih", &t("pilihan", "Kota", "", "")), "pilih");
+        assert_eq!(in_truth("isi", &t("pilihan", "Kota", "", "")), "pilih");
         assert_eq!(in_truth("isi", &t("isian", "Nama", "", "")), "isi");
+        assert_eq!(in_truth("pilih", &t("isian", "Kota", "", "")), "isi");
         for label in [
             "Bayar sekarang",
             "Hapus akun",
