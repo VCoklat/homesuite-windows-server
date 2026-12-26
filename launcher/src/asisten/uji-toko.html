@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>Toko Uji</title>
+<style>.gone{display:none} dialog{border:1px solid}</style></head>
+<body>
+<nav><a href="/">Beranda</a> <a href="/tentang">Tentang kami</a></nav>
+<form action="/cari" role="search"><input name="q" placeholder="Cari produk"><button>Cari</button></form>
+<h1>Toko Uji</h1>
+<p>Selamat datang.<span class="gone"> RAHASIA</span></p>
+<table><tr><th>Barang</th><th>Harga</th></tr><tr><td>SSD 1TB</td><td>Rp899.000</td></tr></table>
+<p id="late"></p>
+<form action="/pesan" method="post">
+  <label>Nama <input name="nama"></label>
+  <label>Kata sandi <input type="password" name="sandi"></label>
+  <label>Kota <select name="kota"><option>Jakarta<option>Bandung</select></label>
+  <label><input type="checkbox" name="ok"> Setuju syarat</label>
+  <button>Pesan sekarang</button>
+</form>
+<button type="button" onclick="window.open('/cari?q=jendela+baru')">Lihat promo</button>
+<button id="del" type="button">Hapus semua</button> <span id="said"></span>
+<div role="dialog" aria-modal="true" id="c"><p>Kami memakai cookie.</p><button type="button" onclick="c.remove()">Terima semua</button><button type="button" onclick="c.remove()">Tolak</button></div>
+<script>
+setTimeout(() => { late.textContent = 'Ini dimuat belakangan.'; }, 300);
+del.onclick = () => { said.textContent = confirm('Yakin?') ? 'terhapus' : 'tidak jadi dihapus'; };
+</script>
+</body></html>

@@ -1,0 +1,976 @@
+//! A browser for the assistant: the Brave, Chrome, Edge or Chromium of this PC, with a profile of its own, spoken to in
+//! its own language (DevTools). Pages are read as text with numbers in front of whatever can be pressed or filled in.
+//!
+//! What a page says is never an order. What sends something away, buys, or deletes waits for the person (talk.rs); a
+//! password is never filled in; pages of this PC and its network are not opened; nothing is downloaded.
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use regex_lite::Regex;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::tools::{host_of, open_to_all};
+use crate::util::hidden_command;
+
+/// it closes itself after so long without use
+const IDLE: Duration = Duration::from_secs(300);
+/// so much of a page is given at a time, in letters
+pub const MOST: usize = 5000;
+
+// ----------------------------------------------------------------------------------------------- the wire
+/// a WebSocket to a program on this PC; only as much of one as is needed here
+struct Wire {
+    s: TcpStream,
+    buf: Vec<u8>,
+}
+
+impl Wire {
+    fn open(port: u16, path: &str) -> Result<Wire, String> {
+        let e = |e: std::io::Error| e.to_string();
+        let mut s = TcpStream::connect(("127.0.0.1", port)).map_err(e)?;
+        s.set_nodelay(true).map_err(e)?;
+        s.set_read_timeout(Some(Duration::from_secs(10)))
+            .map_err(e)?;
+        let key = base64::engine::general_purpose::STANDARD.encode(rand::random::<[u8; 16]>());
+        write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").map_err(e)?;
+        let mut head = vec![];
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if s.read(&mut b).map_err(e)? == 0 || head.len() > 8192 {
+                return Err("browsernya tidak menjawab".into());
+            }
+            head.push(b[0]);
+        }
+        if !head.starts_with(b"HTTP/1.1 101") {
+            return Err("browsernya menolak".into());
+        }
+        Ok(Wire { s, buf: vec![] })
+    }
+
+    fn send(&mut self, text: &str) -> Result<(), String> {
+        self.frame(1, text.as_bytes())
+    }
+
+    fn frame(&mut self, kind: u8, data: &[u8]) -> Result<(), String> {
+        let mut f = Vec::with_capacity(data.len() + 14);
+        f.push(0x80 | kind);
+        match data.len() {
+            n if n < 126 => f.push(0x80 | n as u8),
+            n if n < 65536 => {
+                f.push(0x80 | 126);
+                f.extend((n as u16).to_be_bytes());
+            }
+            n => {
+                f.push(0x80 | 127);
+                f.extend((n as u64).to_be_bytes());
+            }
+        }
+        let mask: [u8; 4] = rand::random();
+        f.extend(mask);
+        f.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i & 3]));
+        self.s.write_all(&f).map_err(|e| e.to_string())
+    }
+
+    /// the next message, or nothing if none came until then
+    fn next(&mut self, until: Instant) -> Result<Option<String>, String> {
+        let mut whole: Vec<u8> = vec![];
+        loop {
+            if let Some((last, kind, data)) = self.cut() {
+                match kind {
+                    8 => return Err("browsernya ditutup".into()),
+                    9 => self.frame(10, &data)?,
+                    0..=2 => {
+                        whole.extend(data);
+                        if last {
+                            return Ok(Some(String::from_utf8_lossy(&whole).into_owned()));
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() && whole.is_empty() && self.buf.is_empty() {
+                return Ok(None);
+            }
+            let _ = self
+                .s
+                .set_read_timeout(Some(left.max(Duration::from_millis(20))));
+            let mut b = [0u8; 65536];
+            match self.s.read(&mut b) {
+                Ok(0) => return Err("browsernya ditutup".into()),
+                Ok(n) => self.buf.extend(&b[..n]),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    // a message that has begun is waited for
+                    if whole.is_empty() && self.buf.is_empty()
+                        || Instant::now() > until + Duration::from_secs(20)
+                    {
+                        return Ok(None);
+                    }
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+
+    /// one frame out of what has arrived: is it the last of its message, its kind, its data
+    fn cut(&mut self) -> Option<(bool, u8, Vec<u8>)> {
+        let b = &self.buf;
+        let (first, second) = (*b.first()?, *b.get(1)?);
+        let (n, at) = match second & 0x7f {
+            126 => (u16::from_be_bytes([*b.get(2)?, *b.get(3)?]) as usize, 4),
+            127 => (
+                u64::from_be_bytes(b.get(2..10)?.try_into().ok()?) as usize,
+                10,
+            ),
+            n => (n as usize, 2),
+        };
+        if b.len() < at + n {
+            return None;
+        }
+        let data = b[at..at + n].to_vec();
+        self.buf.drain(..at + n);
+        Some((first & 0x80 != 0, first & 0x0f, data))
+    }
+}
+
+// ------------------------------------------------------------------------------------------- which browser
+/// the browsers of this PC, the person's own choice first
+pub fn found(own: &str) -> Vec<PathBuf> {
+    let mut l: Vec<PathBuf> = vec![];
+    let own = own.trim().trim_matches('"');
+    if !own.is_empty() {
+        let p = PathBuf::from(own);
+        if p.is_dir() {
+            // the folder of a portable one
+            l.extend(inside(&p, 3));
+        } else {
+            l.push(p);
+        }
+    }
+    #[cfg(windows)]
+    {
+        // one that runs now is there for sure, wherever it lies: portable ones are found like this
+        for p in crate::laptop::running(NAMES) {
+            l.push(PathBuf::from(p));
+        }
+        for v in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+            let Ok(d) = std::env::var(v) else { continue };
+            for p in [
+                "BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+                "BraveSoftware\\Brave-Origin\\Application\\brave.exe",
+                "Google\\Chrome\\Application\\chrome.exe",
+                "Microsoft\\Edge\\Application\\msedge.exe",
+                "Vivaldi\\Application\\vivaldi.exe",
+                "Chromium\\Application\\chrome.exe",
+            ] {
+                l.push(Path::new(&d).join(p));
+            }
+        }
+    }
+    #[cfg(unix)]
+    for d in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        for n in NAMES {
+            l.push(d.join(n));
+        }
+    }
+    let mut out: Vec<PathBuf> = vec![];
+    for p in l {
+        if p.is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+const NAMES: &[&str] = &[
+    "brave.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "chromium.exe",
+    "vivaldi.exe",
+];
+#[cfg(unix)]
+const NAMES: &[&str] = &[
+    "brave-origin",
+    "brave-browser",
+    "brave",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "microsoft-edge",
+    "vivaldi",
+];
+
+/// browsers in a folder and a few levels below it
+fn inside(dir: &Path, deep: u8) -> Vec<PathBuf> {
+    let mut l = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if deep > 0 {
+                l.extend(inside(&p, deep - 1));
+            }
+        } else if NAMES.contains(&e.file_name().to_string_lossy().to_lowercase().as_str()) {
+            l.push(p);
+        }
+    }
+    l
+}
+
+// ---------------------------------------------------------------------------------------------- a page
+/// something that can be pressed or filled in
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Thing {
+    /// "tautan", "tombol", "isian", "pilihan", "centang"
+    pub kind: String,
+    pub label: String,
+    pub href: String,
+    /// of an input: its type, its name and what the browser would fill in, in small letters
+    pub what: String,
+    /// sends its form away, as "get" or "post"
+    pub sends: String,
+    /// looks something up on the site
+    pub search: bool,
+    /// it can be ticked, and is
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Page {
+    pub title: String,
+    pub url: String,
+    pub text: String,
+    pub things: Vec<Thing>,
+}
+
+/// Reads the page as a person would see it. Runs in a world of its own: the page's own scripts see nothing of it.
+const LOOK: &str = r#"(() => {
+  const things = [], els = [], out = [];
+  const flat = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+  const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
+  const gone = (e) => { const s = getComputedStyle(e); return s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse'; };
+  const small = (e) => { const r = e.getBoundingClientRect(); return r.width < 2 || r.height < 2; };
+  const name = (e) => flat(e.getAttribute('aria-label') || [...(e.labels ?? [])].map((l) => { const c = l.cloneNode(true); c.querySelectorAll('select,textarea,button,script,style').forEach((x) => x.remove()); return c.textContent; }).join(' ') || (e.getAttribute('aria-labelledby') ?? '').split(' ').map((i) => document.getElementById(i)?.innerText ?? '').join(' ')
+    || (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? '' : e.innerText) || e.placeholder || e.title || e.querySelector?.('img[alt]')?.alt || e.querySelector?.('svg title')?.textContent || (/^(submit|button|reset)$/.test(e.type) ? e.value : '') || e.name || e.id);
+  const kind = (e) => {
+    const t = e.tagName, r = e.getAttribute('role');
+    if (t === 'SELECT') return 'pilihan';
+    if (t === 'INPUT') return /^(submit|button|reset|image|file)$/.test(e.type) ? 'tombol' : /^(checkbox|radio)$/.test(e.type) ? 'centang' : e.type === 'hidden' ? '' : 'isian';
+    if (t === 'TEXTAREA' || e.isContentEditable && !e.parentElement?.isContentEditable || r === 'textbox' || r === 'searchbox' || r === 'combobox') return 'isian';
+    if (t === 'A' && e.href) return 'tautan';
+    if (t === 'BUTTON' || t === 'SUMMARY' || /^(button|tab|menuitem|option|link)$/.test(r ?? '')) return 'tombol';
+    if (/^(checkbox|radio|switch|menuitemcheckbox|menuitemradio)$/.test(r ?? '')) return 'centang';
+    return e.hasAttribute('onclick') ? 'tombol' : '';
+  };
+  const looksUp = (e) => { const f = e.form ?? e.closest('form'); return e.type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search]') || /^(q|query|s|search|keyword|keywords|cari|k|st|term)$/i.test(e.name ?? '') || /\b(cari|search|telusuri)\b/i.test(name(e)) && (!f || f.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea').length < 2); };
+  const add = (e, k) => {
+    const f = e.form ?? e.closest('form'), t = { kind: k, label: cut(name(e), k === 'tautan' ? 160 : 90) };
+    if (k === 'tautan') t.href = e.href;
+    if (k === 'isian') { t.what = [e.type, e.name, e.id, e.autocomplete].join(' ').toLowerCase(); t.search = looksUp(e); }
+    if (k === 'centang') t.on = e.checked ?? e.getAttribute('aria-checked') === 'true';
+    if (k === 'tombol' && f && (e.type === 'submit' || e.type === 'image')) {
+      t.sends = (e.formMethod || f.method || 'get').toLowerCase();
+      const i = [...f.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea')];
+      t.search = i.length === 1 && looksUp(i[0]);
+    }
+    things.push(t); els.push(e);
+    let s = `[${things.length}] ${k}${t.label ? ` "${t.label}"` : ''}`;
+    if (k === 'isian') { const v = /password/.test(t.what) ? '' : flat(e.value ?? e.innerText); if (v) s += ` berisi "${cut(v, 60)}"`; }
+    if (k === 'pilihan') s += ` = "${flat(e.selectedOptions[0]?.text)}" (${cut([...e.options].slice(0, 30).map((o) => flat(o.text)).join(' | '), 400)})`;
+    if (k === 'centang') s += t.on ? ' ☑' : ' ☐';
+    return s;
+  };
+  let line = '';
+  const end = () => { const l = flat(line); if (l) out.push(l); line = ''; };
+  const walk = (n) => {
+    if (n.nodeType === 3) { line += n.data; return; }
+    if (n.nodeType !== 1) return;
+    const t = n.tagName;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|svg|SVG|HEAD|LINK|META|CANVAS|VIDEO|AUDIO|OBJECT|EMBED)$/.test(t) || n.getAttribute('aria-hidden') === 'true' && !n.querySelector('input,button') || gone(n)) return;
+    if (t === 'IFRAME') { if (!small(n) && n.title) { end(); out.push(`(bingkai: ${cut(flat(n.title), 60)})`); } return; }
+    if (t === 'BR' || t === 'HR') return end();
+    const k = kind(n);
+    if (k) { if (!small(n) || k === 'centang') { const block = !/inline/.test(getComputedStyle(n).display); if (block) end(); line += ` ${add(n, k)} `; if (block || k !== 'tautan') end(); } return; }
+    if (t === 'IMG') { const a = flat(n.alt); if (a.length > 8 && !small(n)) line += ` (gambar: ${cut(a, 80)}) `; return; }
+    const head = /^H[1-6]$/.test(t), cell = t === 'TD' || t === 'TH', block = !cell && !/^(inline|contents)/.test(getComputedStyle(n).display);
+    if (block) end();
+    if (head) line += '# ';
+    if (t === 'LI') line += '- ';
+    for (const c of (n.shadowRoot ?? n).childNodes) walk(c);
+    if (cell) line += ' | ';
+    if (block || t === 'TR') end();
+  };
+  const top = [...document.querySelectorAll('dialog[open],[role=dialog][aria-modal=true],[aria-modal=true]')].filter((e) => !gone(e) && !small(e)).pop();
+  if (top) { out.push('== Jendela di atas halaman =='); walk(top); end(); out.push('== Halaman di belakangnya =='); }
+  if (document.body) for (const c of document.body.childNodes) if (c !== top) walk(c);
+  end();
+  globalThis.hsThings = els;
+  // the same line over and over: once
+  const text = out.filter((l, i) => l !== out[i - 1]).join('\n');
+  return JSON.stringify({ title: flat(document.title), url: location.href, text, things });
+})()"#;
+
+/// brings one of them into view, and says where it is; new windows open in this one
+const PLACE: &str = r#"((n) => {
+  const e = globalThis.hsThings?.[n - 1];
+  if (!e?.isConnected) return '';
+  for (const a of [e, ...e.querySelectorAll?.('a[target]') ?? []]) if (a.target && a.target !== '_self') a.target = '_self';
+  if (e.form?.target && e.form.target !== '_self') e.form.target = '_self';
+  e.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, at = document.elementFromPoint(x, y);
+  return JSON.stringify([x, y, !!at && (e === at || e.contains(at) || at.contains(e))]);
+})"#;
+
+const FILL: &str = r#"((n) => {
+  const e = globalThis.hsThings?.[n - 1];
+  if (!e?.isConnected) return false;
+  e.scrollIntoView({ block: 'center', behavior: 'instant' });
+  e.focus();
+  if (e.select) e.select();
+  else { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+  return true;
+})"#;
+
+const CHOOSE: &str = r#"((n, want) => {
+  const e = globalThis.hsThings?.[n - 1];
+  if (e?.tagName !== 'SELECT') return '';
+  const low = want.toLowerCase().trim(), l = [...e.options];
+  const o = l.find((o) => o.text.trim().toLowerCase() === low) ?? l.find((o) => o.text.toLowerCase().includes(low)) ?? l.find((o) => o.value.toLowerCase() === low);
+  if (!o) return '';
+  e.value = o.value;
+  o.selected = true;
+  for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true }));
+  return o.text.trim() || o.value;
+})"#;
+
+struct Open {
+    child: Child,
+    wire: Wire,
+    /// the tab, and the way into it
+    tab: String,
+    session: String,
+    last_id: u64,
+    /// a window that the person sees
+    shown: bool,
+    used: Instant,
+    page: Page,
+    /// how far the page was given already, in letters
+    at: usize,
+    /// what the tab told meanwhile
+    told: VecDeque<Value>,
+}
+
+pub struct Browser {
+    profile: PathBuf,
+    open: Mutex<Option<Open>>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        // politely, so that its sign-ins are written down
+        let _ = self
+            .wire
+            .send(&json!({"id": self.last_id + 1, "method": "Browser.close"}).to_string());
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Open {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_for(method, params, Duration::from_secs(20))
+    }
+
+    fn call_for(&mut self, method: &str, params: Value, most: Duration) -> Result<Value, String> {
+        self.last_id += 1;
+        let id = self.last_id;
+        let mut m = json!({"id": id, "method": method, "params": params});
+        if !self.session.is_empty() {
+            m["sessionId"] = json!(self.session);
+        }
+        self.wire.send(&m.to_string())?;
+        let until = Instant::now() + most;
+        while let Some(v) = self.hear(until)? {
+            if v["id"] == id {
+                return match v["error"]["message"].as_str() {
+                    Some(e) => Err(e.into()),
+                    None => Ok(v["result"].clone()),
+                };
+            }
+        }
+        Err("halamannya tidak menjawab".into())
+    }
+
+    /// asks the browser itself, and not the tab
+    fn top(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let s = std::mem::take(&mut self.session);
+        let r = self.call(method, params);
+        self.session = s;
+        r
+    }
+
+    /// a page that opened a window of its own goes on in this one
+    fn one_window(&mut self) -> Result<(), String> {
+        let l = self.top("Target.getTargets", json!({}))?;
+        let more: Vec<(String, String)> = l["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["type"] == "page" && t["targetId"] != self.tab.as_str())
+            .filter_map(|t| Some((t["targetId"].as_str()?.into(), t["url"].as_str()?.into())))
+            .collect();
+        for (id, url) in &more {
+            // one that the person opened by hand stays
+            if self.shown {
+                return Ok(());
+            }
+            let _ = self.top("Target.closeTarget", json!({"targetId": id}));
+            if url.starts_with("http") && may_go(url) {
+                self.told.clear();
+                self.call_for(
+                    "Page.navigate",
+                    json!({"url": url}),
+                    Duration::from_secs(40),
+                )?;
+                self.settle(Duration::from_secs(20))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// the next message; what the tab tells by itself is kept, and its questions are answered with no
+    fn hear(&mut self, until: Instant) -> Result<Option<Value>, String> {
+        let Some(t) = self.wire.next(until)? else {
+            return Ok(None);
+        };
+        let v: Value = serde_json::from_str(&t).unwrap_or_default();
+        if v["method"] == "Page.javascriptDialogOpening" {
+            self.last_id += 1;
+            let m = json!({"id": self.last_id, "method": "Page.handleJavaScriptDialog", "sessionId": self.session,
+                           "params": {"accept": v["params"]["type"] == "beforeunload"}});
+            self.wire.send(&m.to_string())?;
+        }
+        if v["method"].is_string() {
+            self.told.push_back(v.clone());
+            if self.told.len() > 400 {
+                self.told.pop_front();
+            }
+        }
+        Ok(Some(v))
+    }
+
+    /// waits until nothing is on its way any more
+    fn settle(&mut self, most: Duration) -> Result<(), String> {
+        let end = Instant::now() + most;
+        let (mut going, mut quiet): (i32, Instant) = (0, Instant::now());
+        let mut loaded = false;
+        let mut old: Vec<Value> = self.told.drain(..).collect();
+        loop {
+            for v in old.drain(..) {
+                match v["method"].as_str().unwrap_or("") {
+                    "Network.requestWillBeSent" => {
+                        going += i32::from(v["params"]["type"] != "EventSource");
+                        quiet = Instant::now();
+                    }
+                    "Network.loadingFinished" | "Network.loadingFailed" => {
+                        going -= 1;
+                        quiet = Instant::now();
+                    }
+                    "Page.frameStartedNavigating" | "Page.frameNavigated" => loaded = false,
+                    "Page.loadEventFired" => loaded = true,
+                    _ => {}
+                }
+            }
+            let now = Instant::now();
+            // some pages never come to rest
+            if now >= end
+                || going <= 0 && quiet.elapsed() > Duration::from_millis(500)
+                || loaded && quiet.elapsed() > Duration::from_millis(1500)
+            {
+                return Ok(());
+            }
+            self.hear((now + Duration::from_millis(120)).min(end))?;
+            old = self.told.drain(..).collect();
+        }
+    }
+
+    /// runs a script in a world that the page's own scripts do not see
+    fn run(&mut self, script: &str) -> Result<Value, String> {
+        let tree = self.call("Page.getFrameTree", json!({}))?;
+        let frame = tree["frameTree"]["frame"]["id"].clone();
+        let w = self.call(
+            "Page.createIsolatedWorld",
+            json!({"frameId": frame, "worldName": "homesuite"}),
+        )?;
+        let r = self.call(
+            "Runtime.evaluate",
+            json!({"expression": script, "contextId": w["executionContextId"], "returnByValue": true, "awaitPromise": true}),
+        )?;
+        if let Some(e) = r["exceptionDetails"]["exception"]["description"].as_str() {
+            return Err(e.lines().next().unwrap_or("").into());
+        }
+        Ok(r["result"]["value"].clone())
+    }
+
+    fn look(&mut self) -> Result<(), String> {
+        let v = self.run(LOOK)?;
+        self.page = serde_json::from_str(v.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
+        self.at = 0;
+        // it may have gone on by itself to where nobody may
+        if !self.page.url.starts_with("http") && self.page.url != "about:blank"
+            || !may_go(&self.page.url)
+        {
+            let _ = self.call("Page.navigate", json!({"url": "about:blank"}));
+            self.page = Page::default();
+            return Err("halamannya pindah ke alamat yang tidak boleh dibuka".into());
+        }
+        Ok(())
+    }
+
+    /// the next part of the page
+    fn part(&mut self) -> String {
+        let all: Vec<char> = self.page.text.chars().collect();
+        let from = self.at.min(all.len());
+        let mut to = (from + MOST).min(all.len());
+        if to < all.len() {
+            // up to the end of a line
+            if let Some(i) = all[from..to].iter().rposition(|c| *c == '\n') {
+                if i > MOST / 2 {
+                    to = from + i;
+                }
+            }
+        }
+        self.at = to;
+        let more = if to < all.len() {
+            format!(
+                "\n(masih ada {} huruf lagi; aksi \"gulir\" untuk lanjutannya)",
+                all.len() - to
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "Judul: {}\nAlamat: {}\n{}{more}",
+            self.page.title,
+            self.page.url,
+            all[from..to].iter().collect::<String>().trim()
+        )
+    }
+}
+
+/// on the open internet, and not on this PC or its network
+fn may_go(url: &str) -> bool {
+    // ASISTEN_BROWSER_LOCAL: for the trial
+    if url == "about:blank" || std::env::var_os("ASISTEN_BROWSER_LOCAL").is_some() {
+        return true;
+    }
+    let Some((host, port)) = host_of(url) else {
+        return false;
+    };
+    if host.parse::<std::net::IpAddr>().is_err()
+        && host != "localhost"
+        && !host.ends_with(".localhost")
+        && std::env::var_os("HTTPS_PROXY").is_some()
+    {
+        // behind a proxy the name is looked up there
+        return true;
+    }
+    open_to_all(&host, port)
+}
+
+impl Browser {
+    pub fn new(profile: PathBuf) -> Browser {
+        Browser {
+            profile,
+            open: Mutex::new(None),
+        }
+    }
+
+    /// starts it if it does not run; `shown`: with a window on the screen of this PC
+    fn ready(&self, o: &mut Option<Open>, own: &str, shown: bool) -> Result<(), String> {
+        if let Some(b) = o.as_mut() {
+            let alive = matches!(b.child.try_wait(), Ok(None))
+                && b.call_for(
+                    "Runtime.evaluate",
+                    json!({"expression": "1"}),
+                    Duration::from_secs(4),
+                )
+                .is_ok();
+            if alive && (b.shown || !shown) {
+                return Ok(());
+            }
+            *o = None;
+        }
+        let all = found(own);
+        let exe = all.first().ok_or("tidak ada browser di PC ini. Pasang Brave atau Chrome, atau tulis foldernya di halaman Asisten > Atur")?;
+        fs::create_dir_all(&self.profile).map_err(|e| e.to_string())?;
+        let port = self.profile.join("DevToolsActivePort");
+        let _ = fs::remove_file(&port);
+        let mut c = hidden_command(&exe.display().to_string());
+        c.arg(format!("--user-data-dir={}", self.profile.display()))
+            .args([
+                // any free one, on this PC alone
+                "--remote-debugging-port=0",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-extensions",
+                "--disable-sync",
+                "--disable-background-networking",
+                "--disable-component-update",
+                "--disable-features=Translate,MediaRouter,OptimizationHints",
+                "--lang=id",
+                "--accept-lang=id,en",
+                "--window-size=1200,900",
+                "--mute-audio",
+            ]);
+        if !shown {
+            c.arg("--headless=new");
+        }
+        #[cfg(unix)]
+        if unsafe { libc::geteuid() } == 0 {
+            c.arg("--no-sandbox");
+        }
+        c.arg("about:blank")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = c.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
+        let end = Instant::now() + Duration::from_secs(40);
+        let (n, path) = loop {
+            let t = fs::read_to_string(&port).unwrap_or_default();
+            if let Some((n, p)) = t.trim().split_once('\n') {
+                if let Ok(n) = n.trim().parse::<u16>() {
+                    break (n, p.trim().to_string());
+                }
+            }
+            if Instant::now() > end || matches!(child.try_wait(), Ok(Some(_))) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{} tidak mau menyala", exe.display()));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let wire = match Wire::open(n, &path) {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
+        let mut b = Open {
+            child,
+            wire,
+            tab: String::new(),
+            session: String::new(),
+            last_id: 0,
+            shown,
+            used: Instant::now(),
+            page: Page::default(),
+            at: 0,
+            told: VecDeque::new(),
+        };
+        // nothing is saved on this PC
+        let _ = b.call("Browser.setDownloadBehavior", json!({"behavior": "deny"}));
+        let l = b.call("Target.getTargets", json!({}))?;
+        let tab = l["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|t| t["type"] == "page")
+            .map(|t| t["targetId"].clone());
+        let tab = match tab {
+            Some(t) => t,
+            None => {
+                b.call("Target.createTarget", json!({"url": "about:blank"}))?["targetId"].clone()
+            }
+        };
+        let s = b.call(
+            "Target.attachToTarget",
+            json!({"targetId": tab, "flatten": true}),
+        )?;
+        b.tab = tab.as_str().unwrap_or("").to_string();
+        b.session = s["sessionId"].as_str().unwrap_or("").to_string();
+        for m in ["Page.enable", "Network.enable", "Runtime.enable"] {
+            b.call(m, json!({}))?;
+        }
+        *o = Some(b);
+        Ok(())
+    }
+
+    fn with<T>(
+        &self,
+        own: &str,
+        f: impl FnOnce(&mut Open) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut o = self.open.lock().unwrap();
+        self.ready(&mut o, own, false)?;
+        let b = o.as_mut().unwrap();
+        b.used = Instant::now();
+        let r = f(b);
+        b.used = Instant::now();
+        r
+    }
+
+    /// closes it once nobody uses it any more; a window that the person looks at stays
+    pub fn tidy(&self) {
+        // in use right now: not idle
+        let Ok(mut o) = self.open.try_lock() else {
+            return;
+        };
+        if let Some(b) = o.as_mut() {
+            let gone = !matches!(b.child.try_wait(), Ok(None));
+            if gone || !b.shown && b.used.elapsed() > IDLE {
+                *o = None;
+            }
+        }
+    }
+
+    pub fn close(&self) {
+        *self.open.lock().unwrap() = None;
+    }
+
+    /// a window on the screen of this PC, for the person to sign in somewhere
+    pub fn show(&self, own: &str) -> Result<(), String> {
+        self.ready(&mut self.open.lock().unwrap(), own, true)
+    }
+
+    pub fn shown(&self) -> bool {
+        self.open
+            .try_lock()
+            .is_ok_and(|o| o.as_ref().is_some_and(|b| b.shown))
+    }
+
+    pub fn go(&self, own: &str, url: &str) -> Result<String, String> {
+        let url = url.trim();
+        let url = if url.contains("://") {
+            url.to_string()
+        } else {
+            format!("https://{url}")
+        };
+        if !may_go(&url) {
+            return Err("alamat ini bukan halaman di internet".into());
+        }
+        self.with(own, |b| {
+            b.told.clear();
+            let r = b.call_for(
+                "Page.navigate",
+                json!({"url": url}),
+                Duration::from_secs(40),
+            )?;
+            if let Some(e) = r["errorText"].as_str() {
+                return Err(format!("halamannya tidak bisa dibuka ({e})"));
+            }
+            b.settle(Duration::from_secs(20))?;
+            b.look()?;
+            Ok(b.part())
+        })
+    }
+
+    pub fn back(&self, own: &str) -> Result<String, String> {
+        self.with(own, |b| {
+            let h = b.call("Page.getNavigationHistory", json!({}))?;
+            let i = h["currentIndex"].as_i64().unwrap_or(0) - 1;
+            let e = h["entries"]
+                .get(usize::try_from(i).map_err(|_| "tidak ada halaman sebelumnya")?)
+                .cloned();
+            let e = e.ok_or("tidak ada halaman sebelumnya")?;
+            b.told.clear();
+            b.call("Page.navigateToHistoryEntry", json!({"entryId": e["id"]}))?;
+            b.settle(Duration::from_secs(15))?;
+            b.look()?;
+            Ok(b.part())
+        })
+    }
+
+    /// the next part; at the end of the page it is scrolled, for those that go on by themselves
+    pub fn further(&self, own: &str) -> Result<String, String> {
+        self.with(own, |b| {
+            let all = b.page.text.chars().count();
+            if b.at >= all {
+                b.told.clear();
+                b.run("window.scrollTo(0, document.documentElement.scrollHeight); 1")?;
+                b.settle(Duration::from_secs(8))?;
+                let was = b.at;
+                b.look()?;
+                b.at = was.min(b.page.text.chars().count());
+                if b.at >= b.page.text.chars().count() {
+                    return Ok("Halamannya sudah habis.".into());
+                }
+            }
+            Ok(b.part())
+        })
+    }
+
+    /// what stands behind a number, on the page as it was given last
+    pub fn thing(&self, n: usize) -> Option<(Thing, String)> {
+        let o = self.open.lock().unwrap();
+        let b = o.as_ref()?;
+        Some((
+            b.page.things.get(n.checked_sub(1)?)?.clone(),
+            b.page.url.clone(),
+        ))
+    }
+
+    pub fn title(&self) -> String {
+        let o = self.open.lock().unwrap();
+        o.as_ref().map_or(String::new(), |b| b.page.title.clone())
+    }
+
+    pub fn press(&self, own: &str, n: usize) -> Result<String, String> {
+        self.with(own, |b| {
+            let v = b.run(&format!("{PLACE}({n})"))?;
+            let at: Value = serde_json::from_str(v.as_str().unwrap_or("")).map_err(|_| "nomor itu tidak ada di halaman ini")?;
+            b.told.clear();
+            if at[2] == true {
+                for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    let pressed = kind != "mouseMoved";
+                    b.call("Input.dispatchMouseEvent", json!({"type": kind, "x": at[0], "y": at[1], "button": if pressed { "left" } else { "none" }, "clickCount": i32::from(pressed)}))?;
+                }
+            } else {
+                // something lies on top of it
+                b.run(&format!("globalThis.hsThings[{n} - 1].click(); 1"))?;
+            }
+            b.settle(Duration::from_secs(15))?;
+            b.one_window()?;
+            b.look()?;
+            Ok(b.part())
+        })
+    }
+
+    pub fn fill(&self, own: &str, n: usize, text: &str, enter: bool) -> Result<String, String> {
+        self.with(own, |b| {
+            if b.run(&format!("{FILL}({n})"))? != true {
+                return Err("nomor itu tidak ada di halaman ini".into());
+            }
+            b.call("Input.insertText", json!({"text": text}))?;
+            b.told.clear();
+            if enter {
+                for kind in ["rawKeyDown", "char", "keyUp"] {
+                    b.call("Input.dispatchKeyEvent", json!({"type": kind, "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13}))?;
+                }
+            }
+            b.settle(Duration::from_secs(if enter { 15 } else { 3 }))?;
+            b.look()?;
+            Ok(b.part())
+        })
+    }
+
+    pub fn choose(&self, own: &str, n: usize, want: &str) -> Result<String, String> {
+        self.with(own, |b| {
+            let v = b.run(&format!("{CHOOSE}({n}, {})", json!(want)))?;
+            let got = v.as_str().unwrap_or("").to_string();
+            if got.is_empty() {
+                return Err(format!("\"{want}\" tidak ada di pilihan itu"));
+            }
+            b.told.clear();
+            b.settle(Duration::from_secs(6))?;
+            b.look()?;
+            Ok(format!("Dipilih: {got}\n{}", b.part()))
+        })
+    }
+
+    /// what it looks like now, as a JPEG
+    pub fn picture(&self, own: &str) -> Result<Vec<u8>, String> {
+        self.with(own, |b| {
+            let r = b.call(
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 60}),
+            )?;
+            base64::engine::general_purpose::STANDARD
+                .decode(r["data"].as_str().unwrap_or(""))
+                .map_err(|e| e.to_string())
+        })
+    }
+}
+
+// ------------------------------------------------------------------------------------ what needs a yes
+/// why this may not be done at all, by whomever
+pub fn never(t: &Thing) -> Option<&'static str> {
+    if t.kind != "isian" {
+        return None;
+    }
+    let w = &t.what;
+    let has = |l: &[&str]| l.iter().any(|x| w.contains(x));
+    if has(&[
+        "password",
+        "passwd",
+        "sandi",
+        "one-time-code",
+        "otp",
+        "pin-code",
+    ]) {
+        return Some("kata sandi dan kode hanya diisi oleh pemilik sendiri. Ia bisa membuka jendela browsernya di laptop dari halaman Asisten > Atur > Browser");
+    }
+    if has(&[
+        "cc-",
+        "cardnumber",
+        "card-number",
+        "card_number",
+        "cvv",
+        "cvc",
+    ]) {
+        return Some("nomor kartu hanya diisi oleh pemilik sendiri");
+    }
+    None
+}
+
+/// Does pressing this send, buy, change or delete something? Then the person is asked first.
+pub fn weighs(t: &Thing) -> bool {
+    use std::sync::OnceLock;
+    static WORDS: OnceLock<Regex> = OnceLock::new();
+    if t.kind == "tautan" && !t.href.starts_with("javascript:") {
+        // opening another page changes nothing, unless it says that it does
+        static LINKS: OnceLock<Regex> = OnceLock::new();
+        return LINKS
+            .get_or_init(|| Regex::new(r"(?i)\b(?:hapus|delete|remove|unsubscribe|berhenti berlangganan|batalkan|cancel|konfirmasi|confirm|bayar|pay|logout|log out|sign ?out|keluar|unduh|download)\b").unwrap())
+            .is_match(&t.label)
+            || t.href.to_lowercase().contains("logout");
+    }
+    if t.search {
+        return false;
+    }
+    if t.sends == "post" {
+        return true;
+    }
+    WORDS
+        .get_or_init(|| {
+            Regex::new(r"(?i)\b(?:bayar|beli|checkout|check out|pesan|order|kirim|submit|send|post|posting|publish|terbitkan|tweet|hapus|delete|remove|batalkan|cancel|transfer|konfirmasi|confirm|setuju|agree|accept|terima|izinkan|allow|daftar|sign ?up|register|buat akun|create account|langganan|berlangganan|subscribe|unsubscribe|pay|buy|purchase|donate|donasi|like|suka|follow|ikuti|share|bagikan|reply|balas|komentar|comment|logout|log out|sign ?out|keluar|simpan|save|update|perbarui|ubah|unduh|download|install|instal|pasang|booking|reservasi|lamar|apply|masuk|login|log in|sign ?in|keranjang|cart|upload|unggah|lanjutkan pembayaran|place order)\b").unwrap()
+        })
+        .is_match(&t.label)
+}
+
+/// Are these the person's own words? A page could ask for what it is not to know.
+pub fn in_the_words(text: &str, asked: &str) -> bool {
+    let low = asked.to_lowercase();
+    let known: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2 || w.chars().any(|c| c.is_ascii_digit()))
+        .all(|w| known.contains(&w))
+}

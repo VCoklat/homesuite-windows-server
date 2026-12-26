@@ -410,6 +410,8 @@ jobs:
           & "$r/HomeSuite-Server.exe" --asisten-uji mesin $r mungil; if ($LASTEXITCODE -ne 0) { Get-Content mungil/mesin.log -Tail 40; $ok = $false }
           # what the assistant sees of this PC, and harmless changes there and back
           & "$r/HomeSuite-Server.exe" --asisten-uji laptop mungil; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          # the browser that the assistant uses, on a shop of its own
+          & "$r/HomeSuite-Server.exe" --asisten-uji browser mungil; if ($LASTEXITCODE -ne 0) { $ok = $false }
           foreach ($ps in Get-ChildItem "$r/*.ps1") {
             $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$null, [ref]$errs)
             if ($errs) { Write-Host "::error::$($ps.Name): $($errs[0].Message)"; $ok = $false }
@@ -775,6 +777,7 @@ jobs:
           mkdir mungil && curl -sSfL --retry 5 -o mungil/stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji mesin dist/HomeSuite-Server mungil || { tail -40 mungil/mesin.log; exit 1; }
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji laptop mungil
+          dist/HomeSuite-Server/HomeSuite-Server --asisten-uji browser mungil
           tar -C dist -czf dist/HomeSuite-Server-linux-x64.tar.gz HomeSuite-Server
           ls -l dist/*.tar.gz
 

@@ -170,6 +170,7 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya)
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
+  - "buka tokopedia.com, cari SSD 1TB, berapa yang termurah?" (lihat BROWSER UNTUK ASISTEN)
 Dari chat yang boleh dibaca ia mencatat jadwal, tempat, lomba dan peluang, serta tugas, dan mengingatkan sebelum waktunya.
 Tandai chat pasangan sebagai "Pasangan" supaya tempat yang ia kirim (juga reels) masuk wishlist kencan, dan chat kerja
 sebagai "Kerja" supaya dirangkum tiap hari per klien. Catatan yang salah: balas dengan  hapus . Semuanya bisa diubah di
@@ -187,6 +188,18 @@ Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawa
 .gguf pilihan Anda sendiri di data\asisten\model lalu pilih di halaman itu. Model yang diunduh tidak ikut backup; catatan dan
 ingatan ikut. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
 Matikan semuanya: ASISTEN_ENABLE=0 di homesuite.env.
+
+BROWSER UNTUK ASISTEN
+Untuk halaman yang harus diklik atau diisi, asisten memakai browser yang sudah ada di PC ini (Brave, Chrome, Edge, atau
+Chromium; yang portabel juga) tanpa jendela dan dengan profil sendiri, terpisah dari browser Anda. Browser portabel
+dikenali sendiri kalau sedang jalan; atau tulis foldernya di halaman Asisten > Atur > Browser untuk asisten.
+  - Sebelum menekan tombol yang mengirim, membeli, mengubah, atau menghapus, ia mengirim gambar halamannya dan bertanya di
+    chat. Balas  ya  atau  tidak . Tanpa jawaban dalam 10 menit, tidak dilakukan.
+  - Data yang tidak Anda tulis sendiri di obrolan itu (misalnya alamat dari ingatannya) ditanyakan dulu sebelum diisikan.
+  - Kata sandi, kode OTP, dan nomor kartu tidak pernah ia isi. Untuk situs yang perlu masuk: di halaman yang sama tekan
+    "Buka jendelanya di laptop", masuk sendiri sekali, lalu tutup jendelanya.
+  - Hanya halaman di internet; halaman di PC ini dan jaringan rumah tidak dibuka. Tidak ada yang diunduh.
+  - Browsernya menutup sendiri setelah 5 menit tidak dipakai.
 
 PERIKSA LAPTOP
 Halaman Asisten > Laptop (atau tulis  cek laptop  ke asisten) menunjukkan apa yang jalan di PC ini, berapa prosesor dan RAM

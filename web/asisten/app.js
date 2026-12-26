@@ -434,6 +434,36 @@ function laptopView() {
   return out;
 }
 
+// ----------------------------------------------------------------------------------------- its browser
+let B = null, browserAsked = 0;
+async function lookAtBrowser() {
+  browserAsked = Date.now();
+  try { B = await api('browser'); } catch (e) { if (!(e instanceof Problem)) toast(e.message); }
+  if (part() === 'atur') draw(true);
+}
+async function onBrowser(body, said) {
+  try {
+    await api('browser', body);
+    if (said) toast(said);
+  } catch (e) {
+    toast(e instanceof Problem ? 'Perlu sambungan ke PC. Coba lagi sebentar lagi.' : e.message);
+  }
+  lookAtBrowser();
+}
+function browserCard() {
+  if (!off && Date.now() - browserAsked > 55_000) lookAtBrowser();
+  const name = (p) => ({ 'brave.exe': 'Brave', 'chrome.exe': 'Chrome', 'msedge.exe': 'Edge', 'vivaldi.exe': 'Vivaldi' }[p.split(/[\\/]/).pop().toLowerCase()] ?? p.split(/[\\/]/).pop());
+  const path = text('path', B?.own, { placeholder: 'D:\\Brave-Origin-Portable', 'aria-label': 'Folder atau file browser' });
+  return h('div', { class: 'card' },
+    h('div', { class: 'in' }, h('b', {}, B ? (B.found.length ? `Dipakai: ${name(B.found[0])}` : 'Tidak ada browser yang ditemukan') : 'Browser'), B?.found[0] && h('div', { class: 'note' }, B.found[0]),
+      h('div', { class: 'note' }, 'Asisten memakainya untuk halaman yang harus diklik atau diisi, dengan profil sendiri, terpisah dari browser Anda. Sebelum mengirim, membeli, atau menghapus, ia bertanya dulu di chat. Kata sandi tidak pernah ia isi.'),
+      B?.found.length > 0 && h('div', { class: 'acts', style: 'margin-top:12px' }, B.shown
+        ? h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => onBrowser({ do: 'tutup' }, 'Ditutup') }, 'Tutup jendelanya')
+        : h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => onBrowser({ do: 'tampil' }, 'Terbuka di layar laptop') }, 'Buka jendelanya di laptop'))),
+    h('div', { class: 'in' }, h('div', { class: 'note' }, 'Perlu masuk ke sebuah situs? Buka jendelanya di laptop, masuk sendiri sekali, lalu tutup. Untuk browser portabel, tulis foldernya:'),
+      h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px;margin-top:8px' }, path, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => onBrowser({ do: 'pakai', path: path.value.trim() }, 'Disimpan') }, 'Pakai'))));
+}
+
 // ---------------------------------------------------------------------------------------- settings
 const beforeWords = () => { const n = D.settings.before; return n ? (n % 60 ? `${n} menit` : `${n / 60} jam`) : 'malam sebelumnya'; };
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1e6)} MB`);
@@ -471,6 +501,7 @@ function settingsView() {
       m.ears.there ? h('button', { class: 'btn bad', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'tuli' }, 'Dihapus dari laptop') }, 'Hapus') : !m.ears.own && h('button', { class: 'btn', type: 'button', disabled: busy || !!off, onclick: () => send('model', { do: 'dengar' }) }, 'Unduh')));
   }
   out.push(h('div', { class: 'card' }, rows), m.battery && h('p', { class: 'note' }, 'Laptop sedang memakai baterai: chat dibaca nanti, waktu dicas. Pertanyaan tetap dijawab.'), m.there && h('p', { class: 'note' }, 'Model lain (file .gguf, juga yang tanpa sensor): taruh filenya di ', h('code', {}, m.folder), ', lalu buka lagi halaman ini. File mmproj dengan awal nama yang sama membuatnya bisa melihat gambar.'));
+  out.push(h('h2', {}, 'Browser untuk asisten'), browserCard());
   // services on the internet
   out.push(h('h2', {}, 'AI online (kalau perlu)'), h('div', { class: 'card' },
     h('p', { class: 'note' }, 'Dipakai hanya di obrolan yang Anda alihkan dengan /online, dan jawabannya selalu ditandai ☁. Membaca chat tidak pernah lewat AI online.'),

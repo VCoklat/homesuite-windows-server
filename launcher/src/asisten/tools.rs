@@ -23,8 +23,10 @@ pub const PRIVATE: &[&str] = &[
     "ingat",
     "lupakan",
     "periksa_laptop",
+    // the person may be signed in there
+    "browser",
 ];
-pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman"];
+pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman", "browser"];
 
 /// how much of an answer goes back to the model
 const MOST: usize = 7000;
@@ -111,6 +113,17 @@ pub fn doing(name: &str, a: &Value) -> String {
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
+        "browser" => match s("aksi").as_str() {
+            "buka" => format!(
+                "Membuka {}…",
+                s("alamat")
+                    .trim_start_matches("https://")
+                    .trim_start_matches("www.")
+            ),
+            "isi" => "Mengisi…".into(),
+            "klik" => "Mengeklik…".into(),
+            _ => "Melihat halaman…".into(),
+        },
         _ => String::new(),
     }
 }
@@ -726,7 +739,7 @@ impl Asisten {
 }
 
 /// is this an address on the open internet? Not this PC, and not something at home: a page or a message could ask for it
-fn open_to_all(host: &str, port: u16) -> bool {
+pub(super) fn open_to_all(host: &str, port: u16) -> bool {
     let Ok(l) = (host, port).to_socket_addrs() else {
         return false;
     };
@@ -760,7 +773,7 @@ fn open_to_all(host: &str, port: u16) -> bool {
     any
 }
 
-fn host_of(url: &str) -> Option<(String, u16)> {
+pub(super) fn host_of(url: &str) -> Option<(String, u16)> {
     let (scheme, rest) = url.split_once("://")?;
     let port = match scheme {
         "http" => 80,

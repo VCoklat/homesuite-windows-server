@@ -5,6 +5,8 @@
 //! It is a process of its own (HomeSuite-Server --asisten), so nothing that a model or a strange file does to it stops
 //! anything else. What it reads stays on this PC: reading chats always uses the model here. A service on the internet
 //! is used only in the talks for which the person chose one, with their own key.
+mod browse;
+mod browser;
 mod dates;
 mod docs;
 mod engine;
@@ -83,6 +85,9 @@ pub struct Asisten {
     ffmpeg: PathBuf,
     /// what runs on this PC
     laptop: Arc<crate::laptop::Laptop>,
+    browser: Arc<browser::Browser>,
+    /// questions that wait for a yes, by chat
+    asks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     rooms: Mutex<HashMap<String, Room>>,
     /// answers that are being written: how to stop them; and whose turn it is in a chat
     answers: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -178,6 +183,8 @@ async fn serve(
             root.to_path_buf(),
             dir.join("laptop.json"),
         )),
+        browser: Arc::new(browser::Browser::new(dir.join("browser"))),
+        asks: Default::default(),
         rooms: Default::default(),
         answers: Default::default(),
         turns: Default::default(),
@@ -235,13 +242,17 @@ async fn serve(
     );
     tokio::spawn(me.clone().reader());
     tokio::spawn(me.clone().clock());
-    let laptop = me.laptop.clone();
+    let (laptop, browser) = (me.laptop.clone(), me.browser.clone());
     tokio::spawn(async move {
         // the second look comes soon, so that there is something to see
         let mut wait = Duration::from_secs(15);
         loop {
-            let l = laptop.clone();
-            let _ = tokio::task::spawn_blocking(move || l.look()).await;
+            let (l, b) = (laptop.clone(), browser.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                l.look();
+                b.tidy();
+            })
+            .await;
             tokio::time::sleep(wait).await;
             wait = crate::laptop::EVERY;
         }
@@ -553,10 +564,24 @@ impl Asisten {
         match r {
             Ok(id) => {
                 let st = self.engine.state();
-                self.with(|d| d.settings.model = id.clone());
+                let first =
+                    self.with(|d| std::mem::replace(&mut d.settings.model, id.clone()).is_empty());
                 self.save();
                 let speed = st.speeds.get(&id).copied().unwrap_or(0.0);
-                self.say(&home, &format!("Saya siap. Model: **{}**, {:.0} token per detik di {}. Coba tanya: *besok ada apa?*", self.engine.name_of(&id), speed, st.device), json!({"text": false})).await;
+                let mut t = format!(
+                    "Saya siap. Model: **{}**, {speed:.0} token per detik di {}. Coba tanya: *besok ada apa?*",
+                    self.engine.name_of(&id),
+                    st.device
+                );
+                if let Some(p) = self.engine.larger().filter(|_| first) {
+                    t.push_str(&format!(
+                        "\n\nLaptop ini juga cukup untuk **{}**, yang paling pandai menjawab (unduhan {}). Kecepatannya baru ketahuan setelah dicoba, dan bisa kembali ke yang ini kapan saja: [pilih di sini]({}/#model).",
+                        p.name,
+                        engine::gb(p.size()),
+                        page::HERE
+                    ));
+                }
+                self.say(&home, &t, json!({"text": false})).await;
             }
             Err(e) => {
                 println!("no model: {e}");

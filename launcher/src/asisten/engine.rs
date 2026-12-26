@@ -41,15 +41,15 @@ pub static PACKS: &[Pack] = &[
     Pack {
         id: "qwen4-35b",
         name: "Qwen4 35B A3B",
-        about: "lebih pandai menjawab, tapi besar: unduhan 24 GB, perlu RAM 24 GB. Kecepatannya baru diketahui setelah dicoba di laptop ini",
+        about: "paling pandai menjawab dan memakai alat, tapi besar: perlu RAM 24 GB. Kecepatannya baru diketahui setelah dicoba di laptop ini",
         card: 3300,
         reads: 2600,
         ram: 24,
         asked: true,
         files: &[
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", 0, ""),
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf", 0, ""),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 11_876_524_128, "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", 11_520_258_240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf", 899_283_200, "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"),
         ],
     },
     Pack {
@@ -992,6 +992,18 @@ impl Engine {
         } else {
             format!("sekitar {}", gb(n))
         }
+    }
+
+    /// a larger one that this PC could hold, for whoever wants to try it
+    pub fn larger(&self) -> Option<&'static Pack> {
+        let ram = crate::util::memory()?;
+        let free = crate::util::free_disk(&self.dir)?;
+        self.packs.iter().find(|p| {
+            p.asked
+                && !self.has(p.id)
+                && ram >= u64::from(p.ram) * 900_000_000
+                && free >= p.size() + 15_000_000_000
+        })
     }
 
     /// how fast a model is here, fetched and tried if that is not known

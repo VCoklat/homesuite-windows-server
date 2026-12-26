@@ -40,6 +40,21 @@ pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
         match what.as_str() {
             "semua" => answer_json(me.all().to_string()),
             "model" => answer_json(me.model_state().to_string()),
+            "browser" => {
+                let (b, own) = (me.browser.clone(), me.with(|d| d.settings.browser.clone()));
+                match tokio::task::spawn_blocking(move || {
+                    let l: Vec<String> = super::browser::found(&own)
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect();
+                    json!({"own": own, "found": l, "shown": b.shown()})
+                })
+                .await
+                {
+                    Ok(v) => answer_json(v.to_string()),
+                    Err(e) => text(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+                }
+            }
             "laptop" => {
                 let (l, anew) = (me.laptop.clone(), req.uri().query() == Some("baru"));
                 match tokio::task::spawn_blocking(move || l.state(anew)).await {
@@ -185,6 +200,34 @@ impl Asisten {
         };
         let now = crate::email::now_ms();
         match what {
+            "browser" => {
+                let (b, act) = (self.browser.clone(), s("do"));
+                if act == "pakai" {
+                    let own = s("path");
+                    if !own.is_empty()
+                        && super::browser::found(&own)
+                            .first()
+                            .map_or(true, |p| !p.starts_with(own.trim_matches('"')))
+                    {
+                        return Err("tidak ada browser di alamat itu".into());
+                    }
+                    self.with(|d| d.settings.browser = own);
+                    self.save();
+                }
+                let own = self.with(|d| d.settings.browser.clone());
+                tokio::task::spawn_blocking(move || {
+                    if act == "tampil" {
+                        b.show(&own)
+                    } else {
+                        // another one, or no window any more
+                        b.close();
+                        Ok(())
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+                Ok(json!({}))
+            }
             // one thing at a time, and only what the person pressed
             "laptop" => {
                 let (l, act, id, to) = (self.laptop.clone(), s("do"), s("id"), s("to"));

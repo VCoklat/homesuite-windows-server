@@ -367,6 +367,39 @@ pub fn about_the_pc(text: &str) -> bool {
             .is_match(&t)
 }
 
+/// the text of a message, without its pictures
+fn words_of(m: &Value) -> String {
+    match m["content"].as_array() {
+        Some(l) => l.iter().filter_map(|p| p["text"].as_str()).collect(),
+        None => m["content"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+/// Is there next to nothing on this page?
+fn thin(got: &str) -> bool {
+    got.starts_with("Gagal")
+        || got
+            .lines()
+            .filter(|l| !l.starts_with("Judul:") && !l.starts_with("Alamat:"))
+            .map(|l| l.trim().chars().count())
+            .sum::<usize>()
+            < 200
+}
+
+/// what the browser showed before is not looked at again: its first lines are enough
+fn forget_pages(msgs: &mut [Value]) {
+    for m in msgs
+        .iter_mut()
+        .filter(|m| m["role"] == "tool" && m["name"] == "browser")
+    {
+        let t = m["content"].as_str().unwrap_or("");
+        if t.chars().count() > 400 {
+            let head: Vec<&str> = t.lines().take(3).collect();
+            m["content"] = json!(format!("{}\n(isinya sudah berganti)", head.join("\n")));
+        }
+    }
+}
+
 /// "https://www.Detik.com/a/" > "detik.com/a"
 fn bare_address(url: &str) -> String {
     let u = url.trim().to_lowercase();
@@ -459,7 +492,7 @@ pub fn wants_doing(text: &str) -> bool {
 }
 
 /// a message that grows
-struct Draft<'a> {
+pub(super) struct Draft<'a> {
     a: &'a Asisten,
     room: &'a str,
     /// what it answers, in a group
@@ -533,6 +566,17 @@ impl Draft<'_> {
     async fn finish(&mut self, md: &str, own: Value) {
         let c = self.content(md, own);
         self.put(c).await;
+    }
+
+    /// what comes next stands below what was said meanwhile: this message stays as it is, with these words
+    pub(super) async fn part(&mut self, md: &str) {
+        if self.id.is_some() {
+            self.finish(md, json!({"text": false})).await;
+        }
+        self.id = None;
+        self.shown.clear();
+        self.next = Instant::now();
+        self.gap = 1.2;
     }
 }
 
@@ -623,6 +667,16 @@ impl Asisten {
                 }
                 Some(_) => {}
                 None => return,
+            }
+        }
+        // it waits for a yes or a no
+        let asks = self.asks.lock().unwrap().remove(&room);
+        if let Some(a) = asks {
+            let answer = super::browse::yes(&text) || super::browse::no(&text);
+            let _ = a.send(text.clone());
+            // a word about something else is a no, and is answered in its turn
+            if answer && orders::read(&text, At::now()) != Some(Order::Stop) {
+                return;
             }
         }
         if let (Some(m), Some(word)) = (&mine, orders::word_for_note(&text)) {
@@ -1394,10 +1448,18 @@ impl Asisten {
         let mut must = false;
         // what the last tool that changed something said, and whether it was asked to speak up already
         let (mut done, mut nudged) = (String::new(), false);
+        let (mut leave, mut most) = (super::browse::Leave::default(), 9);
+        // the person's own words, for what may be typed into a page without a question
+        let words: String = msgs
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(words_of)
+            .collect::<Vec<_>>()
+            .join("\n");
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
         let mut last = Said::default();
-        for round in 0..9 {
+        for round in 0..30 {
             fit(&mut msgs, room_for);
             let mut body = json!({"messages": msgs});
             if mind.local {
@@ -1407,7 +1469,7 @@ impl Asisten {
                 body["max_tokens"] = json!(ctx / 5);
             }
             // at the end it has to say something
-            if round < 8 && !tools.is_empty() {
+            if round + 1 < most && !tools.is_empty() {
                 body["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
                     body["tool_choice"] = json!("required");
@@ -1415,6 +1477,10 @@ impl Asisten {
             }
             let mut said = self.stream(&mind, body, stop, draft).await?;
             settle(&mut said, &tools);
+            if round + 1 >= most {
+                // enough: what it says now is the answer
+                said.calls.clear();
+            }
             if said.calls.is_empty() {
                 if !did && !told && claims(&said.text) {
                     told = true;
@@ -1446,16 +1512,34 @@ impl Asisten {
                 // a model may name one that is not offered here
                 let got = if !offered(&c.name) {
                     "Gagal: alat ini tidak bisa dipakai di obrolan ini".into()
-                } else if c.name == "buka_halaman"
+                } else if (c.name == "buka_halaman"
+                    || c.name == "browser" && c.args["aksi"] == "buka")
                     && !self
                         .may_open(c.args["alamat"].as_str().unwrap_or(""), &msgs)
                         .await
                 {
                     "Gagal: alamat ini belum pernah disebut. Cari dulu dengan cari_web, lalu buka salah satu hasilnya.".into()
+                } else if c.name == "browser" {
+                    // only the page as it is now counts, and it takes more steps than other things
+                    most = 26;
+                    forget_pages(&mut msgs);
+                    self.browse(room, &c.args, &words, &mut leave, draft)
+                        .await
+                        .unwrap_or_else(|e| format!("Gagal: {e}."))
                 } else {
-                    self.tool(room, &c.name, &c.args, asked).await
+                    let got = self.tool(room, &c.name, &c.args, asked).await;
+                    // a page that is empty without its scripts, or that only lets browsers in
+                    let more = if c.name == "buka_halaman" && offered("browser") && thin(&got) {
+                        let a = json!({"aksi": "buka", "alamat": c.args["alamat"]});
+                        self.browse(room, &a, &words, &mut leave, draft).await.ok()
+                    } else {
+                        None
+                    };
+                    more.unwrap_or(got)
                 };
-                if !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal") {
+                if c.name == "browser" {
+                    did = true;
+                } else if !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal") {
                     did = true;
                     done = got.clone();
                 }
@@ -1508,10 +1592,7 @@ impl Asisten {
         let named: String = msgs
             .iter()
             .filter(|m| m["role"] == "user" || m["role"] == "tool")
-            .map(|m| match m["content"].as_array() {
-                Some(l) => l.iter().filter_map(|p| p["text"].as_str()).collect(),
-                None => m["content"].as_str().unwrap_or("").to_string(),
-            })
+            .map(words_of)
             .collect::<Vec<String>>()
             .join("\n");
         if named_in(url, &named) {

@@ -783,6 +783,21 @@ fn set_or_ask(id: &str, to: &str) -> Result<(), String> {
     }
 }
 
+/// where programs of these names lie that run right now
+#[cfg(windows)]
+pub fn running(names: &[&str]) -> Vec<String> {
+    let mut l: Vec<String> = vec![];
+    for p in os::processes() {
+        if names.iter().any(|n| p.name.eq_ignore_ascii_case(n)) {
+            let at = os::path_of(p.pid);
+            if !at.is_empty() && !l.contains(&at) {
+                l.push(at);
+            }
+        }
+    }
+    l
+}
+
 /// HomeSuite-Server --laptop-ubah <what> <to what>: the same with the rights of an administrator
 pub fn main(args: &[String]) -> i32 {
     let b = |s: &String| {

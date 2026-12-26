@@ -295,6 +295,8 @@ pub struct Settings {
     /// the model on this PC, and a file of one's own
     pub model: String,
     pub online: Vec<Online>,
+    /// which browser it uses: a program or its folder; nothing: whichever is found
+    pub browser: String,
 }
 
 impl Default for Settings {
@@ -310,6 +312,7 @@ impl Default for Settings {
             opens: true,
             model: String::new(),
             online: vec![],
+            browser: String::new(),
         }
     }
 }

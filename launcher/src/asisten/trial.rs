@@ -200,7 +200,9 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let ask = q["q"].as_str().unwrap_or("");
         let t = std::time::Instant::now();
         let mut first = ask.to_string();
-        if talk::needs_the_web(ask) {
+        if talk::about_the_pc(ask) {
+            first.push_str(talk::LOOK_AT_IT);
+        } else if talk::needs_the_web(ask) {
             first.push_str(talk::LOOK_IT_UP);
         }
         let mut msgs = vec![
@@ -219,9 +221,9 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         {
             println!("\n(every day this is done without the model: {o:?})");
         }
-        for round in 0..6 {
+        for round in 0..12 {
             let mut b = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": false}, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
-            if round < 5 {
+            if round < 11 {
                 b["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
                     b["tool_choice"] = json!("required");
@@ -264,10 +266,18 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 .collect();
             msgs.push(json!({"role": "assistant", "content": s.text, "tool_calls": l}));
             for c in &s.calls {
+                // a tool that is used more than once brings one thing after the other
+                let nth = calls.iter().filter(|x| x.starts_with(&c.name)).count();
                 calls.push(format!("{}{}", c.name, by_the_words(&c.args, ask, now.day)));
                 did |= !talk::LOOKS.contains(&c.name.as_str());
                 let got = match &q["hasil"][&c.name] {
                     Value::String(t) => t.clone(),
+                    Value::Array(l) => l
+                        .get(nth)
+                        .or(l.last())
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .into(),
                     _ if c.name == "hitung" => {
                         super::tools::count(c.args["rumus"].as_str().unwrap_or(""))
                             .map_or_else(|e| format!("Gagal: {e}"), super::tools::number)
@@ -281,7 +291,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                     ),
                     _ => "Berhasil.".into(),
                 };
-                if !talk::LOOKS.contains(&c.name.as_str()) {
+                if c.name != "browser" && !talk::LOOKS.contains(&c.name.as_str()) {
                     done = got.clone();
                 }
                 msgs.push(
@@ -497,6 +507,9 @@ pub fn main(args: &[String]) -> i32 {
         }
     }
     if let [what, dir] = args {
+        if what == "browser" {
+            return browser(dir);
+        }
         if what == "laptop" {
             return crate::laptop::trial(std::path::Path::new(dir));
         }
@@ -518,6 +531,171 @@ pub fn main(args: &[String]) -> i32 {
         return questions(&mind, file);
     }
     reading(&mind, file, args.iter().any(|a| a == "--semua"))
+}
+
+/// The assistant's browser: one of this PC, on pages of its own
+fn browser(dir: &str) -> i32 {
+    use super::browser::{in_the_words, never, weighs, Browser, Page};
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+    std::env::set_var("ASISTEN_BROWSER_LOCAL", "1");
+    println!("browsers here: {:?}", super::browser::found(""));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let posted = Arc::new(Mutex::new(String::new()));
+    let kept = posted.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let mut s = s;
+                let mut b = vec![0u8; 65536];
+                let n = s.read(&mut b).unwrap_or(0);
+                let t = String::from_utf8_lossy(&b[..n]).into_owned();
+                let path = t.split_whitespace().nth(1).unwrap_or("/").to_string();
+                if t.starts_with("POST") {
+                    *kept.lock().unwrap() = t.split("\r\n\r\n").nth(1).unwrap_or("").into();
+                }
+                let page = match path.split('?').next().unwrap_or("/") {
+                    "/" => include_str!("uji-toko.html").to_string(),
+                    "/cari" => format!("<title>Hasil</title><h1>Hasil untuk {}</h1><p>SSD 1TB Rp899.000</p><a href='/' target='_blank'>Kembali ke toko</a>", path.split("q=").nth(1).unwrap_or("").replace('+', " ")),
+                    "/pesan" => "<title>Terima kasih</title><h1>Pesanan diterima</h1>".into(),
+                    _ => String::new(),
+                };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}", page.len());
+            });
+        }
+    });
+    let b = Browser::new(std::path::Path::new(dir).join("browser"));
+    let mut wrong: Vec<String> = vec![];
+    let mut ok = |what: &str, r: bool| {
+        println!("{} {what}", if r { "ok  " } else { "BAD " });
+        if !r {
+            wrong.push(what.to_string());
+        }
+    };
+    let n = |name: &str| -> usize {
+        (1..60)
+            .find(|i| b.thing(*i).is_some_and(|t| t.0.label.contains(name)))
+            .unwrap_or(0)
+    };
+    let t = std::time::Instant::now();
+    let r = b.go("", &at);
+    println!(
+        "first page after {:?}\n{}",
+        t.elapsed(),
+        r.clone().unwrap_or_else(|e| e)
+    );
+    let Ok(r) = r else { return 1 };
+    ok(
+        "what stands there, and nothing that is hidden",
+        r.contains("Toko Uji") && r.contains("dimuat belakangan") && !r.contains("RAHASIA"),
+    );
+    ok(
+        "the window on top comes first",
+        r.find("Kami memakai cookie") < r.find("# Toko Uji"),
+    );
+    ok("a table", r.contains("SSD 1TB | Rp899.000"));
+    let r = b.press("", n("Tolak"));
+    ok(
+        "the window is gone",
+        r.as_ref().is_ok_and(|r| !r.contains("Kami memakai cookie")),
+    );
+    ok(
+        "choosing",
+        b.choose("", n("Kota"), "bandung")
+            .is_ok_and(|r| r.contains("= \"Bandung\"")),
+    );
+    ok(
+        "a choice that is not there",
+        b.choose("", n("Kota"), "Mars").is_err(),
+    );
+    ok(
+        "ticking",
+        b.press("", n("Setuju"))
+            .is_ok_and(|r| r.contains("\"Setuju syarat\" ☑")),
+    );
+    let thing = |name: &str| b.thing(n(name)).map(|t| t.0).unwrap_or_default();
+    ok(
+        "a password is never filled in",
+        never(&thing("Kata sandi")).is_some() && never(&thing("Cari produk")).is_none(),
+    );
+    ok(
+        "ordering needs a yes, looking up does not",
+        weighs(&thing("Pesan sekarang")) && !weighs(&thing("Cari")) && !weighs(&thing("Tentang")),
+    );
+    ok(
+        "the person's own words",
+        in_the_words("ssd 1tb", "cari harga SSD 1TB di toko uji dong")
+            && !in_the_words("kode 482913", "cari harga ssd"),
+    );
+    ok(
+        "filling in",
+        b.fill("", n("Nama"), "Dedy \"O'\" Van", false)
+            .is_ok_and(|r| r.contains("berisi \"Dedy \"O'\" Van\"")),
+    );
+    ok(
+        "a question of the page is answered with no",
+        b.press("", n("Hapus semua"))
+            .is_ok_and(|r| r.contains("tidak jadi dihapus")),
+    );
+    let r = b.press("", n("Pesan sekarang"));
+    ok(
+        "sending",
+        r.is_ok_and(|r| r.contains("Pesanan diterima"))
+            && posted.lock().unwrap().contains("kota=Bandung"),
+    );
+    println!("sent: {}", posted.lock().unwrap());
+    ok("back", b.back("").is_ok_and(|r| r.contains("Toko Uji")));
+    ok(
+        "a window that the page opens",
+        b.press("", n("Lihat promo"))
+            .is_ok_and(|r| r.contains("Hasil untuk jendela baru")),
+    );
+    ok(
+        "back again",
+        b.back("").is_ok_and(|r| r.contains("Toko Uji")),
+    );
+    let r = b.fill("", n("Cari produk"), "ssd 1tb", true);
+    ok(
+        "looking up with Enter",
+        r.is_ok_and(|r| r.contains("Hasil untuk ssd 1tb")),
+    );
+    ok(
+        "a link that wants a window of its own",
+        b.press("", n("Kembali ke toko"))
+            .is_ok_and(|r| r.contains("Alamat: ") && r.contains("Toko Uji")),
+    );
+    let p = b.picture("");
+    ok(
+        "a picture",
+        p.as_ref()
+            .is_ok_and(|p| p.len() > 3000 && p.starts_with(&[0xff, 0xd8])),
+    );
+    if let Ok(p) = p {
+        let _ = std::fs::write(std::path::Path::new(dir).join("browser.jpg"), p);
+    }
+    ok("a number that is not there", b.press("", 999).is_err());
+    std::env::remove_var("ASISTEN_BROWSER_LOCAL");
+    ok(
+        "not to this PC",
+        b.go("", &at).is_err()
+            && b.go("", "file:///etc/passwd").is_err()
+            && b.go("", "http://localhost:9400").is_err(),
+    );
+    let _ = Page::default();
+    let t = std::time::Instant::now();
+    b.close();
+    println!("closed after {:?}", t.elapsed());
+    println!(
+        "{}",
+        if wrong.is_empty() {
+            "BROWSER OK".into()
+        } else {
+            format!("BROWSER WRONG: {wrong:?}")
+        }
+    );
+    i32::from(!wrong.is_empty())
 }
 
 /// the chats: what would be noted of them, and what is
