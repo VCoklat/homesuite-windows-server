@@ -3,7 +3,7 @@ name: tubehaus-uji
 
 on:
   push:
-    branches: [main, "tubehaus-*"]
+    branches: [main]
     paths: ["build/tubehaus/**", "UPSTREAM.env", ".github/workflows/tubehaus-uji.yml"]
   workflow_dispatch:
 

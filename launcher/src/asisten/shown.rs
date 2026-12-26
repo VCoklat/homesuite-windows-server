@@ -222,7 +222,15 @@ fn fetch(url: &str, page: &str) -> Result<Vec<u8>, String> {
         }
         let r = agent
             .get(&url)
-            .set("user-agent", BROWSER)
+            // Wikimedia wants to know who asks, and turns "browsers" without cookies away
+            .set(
+                "user-agent",
+                if host.ends_with("wikimedia.org") {
+                    OURSELVES
+                } else {
+                    BROWSER
+                },
+            )
             .set("accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
             .set("referer", page)
             .call()

@@ -4,7 +4,7 @@ name: telepon-uji
 
 on:
   push:
-    branches: [main, "telepon-*"]
+    branches: [main]
     paths: ["build/whatsapp/**", "build/telepon/**", "web/gomuks/src/api/calls.ts", ".github/workflows/telepon-uji.yml"]
   workflow_dispatch:
 
