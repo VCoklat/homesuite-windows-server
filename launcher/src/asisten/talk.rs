@@ -1304,10 +1304,15 @@ impl Asisten {
             }
             Err(e) => {
                 println!("no answer: {e}");
-                let mut c = e.chars();
-                let e = c.next().map_or(String::new(), |f| {
-                    f.to_uppercase().collect::<String>() + c.as_str()
-                });
+                // what a program says of an address on this PC tells nobody anything
+                let e = if e.contains("://127.0.0.1") {
+                    "Mesin AI di laptop ini berhenti waktu menjawab. Coba sekali lagi.".to_string()
+                } else {
+                    let mut c = e.chars();
+                    c.next().map_or(String::new(), |f| {
+                        f.to_uppercase().collect::<String>() + c.as_str()
+                    })
+                };
                 draft
                     .finish(
                         &format!("Belum bisa saya jawab. {e}"),
@@ -1414,7 +1419,7 @@ impl Asisten {
         draft: &mut Draft<'_>,
     ) -> Result<(String, String), String> {
         let _talk = self.engine.talking();
-        let (mind, online) = self.mind_for(room).await?;
+        let (mut mind, online) = self.mind_for(room).await?;
         let secret = self.with(|d| d.chat(room).secret);
         let knows = !group && online.as_ref().map_or(true, |o| o.knows);
         let tools: Vec<Value> = serde_json::from_str::<Vec<Value>>(TOOLS)
@@ -1475,7 +1480,18 @@ impl Asisten {
                     body["tool_choice"] = json!("required");
                 }
             }
-            let mut said = self.stream(&mind, body, stop, draft).await?;
+            let mut tries = 0;
+            let mut said = loop {
+                match self.stream(&mind, body.clone(), stop, draft).await {
+                    // an old graphics card or its driver gave up: it starts again, in the end without the card
+                    Err(e) if mind.local && tries < 2 && !self.engine.alive() => {
+                        println!("the engine went away: {e}");
+                        tries += 1;
+                        mind = self.mind_for(room).await?.0;
+                    }
+                    r => break r?,
+                }
+            };
             settle(&mut said, &tools);
             if round + 1 >= most {
                 // enough: what it says now is the answer

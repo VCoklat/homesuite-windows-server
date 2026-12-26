@@ -489,6 +489,7 @@ function settingsView() {
   } else {
     rows.push(h('div', { class: 'in' }, use ? [h('b', {}, `Dipakai: ${use.name}`), h('div', { class: 'note' }, [use.speed && `${String(use.speed).replace('.', ',')} token per detik`, st.device && `di ${st.device}`].filter(Boolean).join(' ') || 'menyala saat dibutuhkan')] : h('span', {}, 'Belum ada model. Asisten bisa mencari sendiri yang paling pintar dan masih cepat (15 token per detik atau lebih) di laptop ini. Unduhannya beberapa GB, sekali saja.'),
       st.why && h('div', { class: 'note', style: 'color:var(--bad)' }, st.why),
+      m.state.no_card && h('div', { class: 'note' }, `Kartu grafis tidak dipakai (${m.state.no_card}), jadi lebih lambat. Sesudah memperbarui driver kartu grafis, tekan "Pilihkan otomatis" untuk mencobanya lagi.`),
       h('div', { class: 'acts', style: 'margin-top:12px' }, h('button', { class: `btn${use ? '' : ' main'}`, type: 'button', disabled: !!off, onclick: () => send('model', { do: 'cari' }, 'Baik, saya periksa laptopnya.') }, 'Pilihkan otomatis'))));
   }
   for (const c of m.there ? m.choices : []) {

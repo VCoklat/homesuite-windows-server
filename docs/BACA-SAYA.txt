@@ -185,8 +185,9 @@ Privasi:
     halaman Asisten > Atur dengan kunci API sendiri, lalu mengalihkan satu obrolan dengan /online. Jawabannya bertanda awan.
     Catatan dan ingatan tidak ikut dikirim kecuali Anda mengizinkannya. Kembali: /lokal.
 Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawab (Qwen4 35B, unduhan 24 GB, perlu RAM 24 GB), atau taruh file
-.gguf pilihan Anda sendiri di data\asisten\model lalu pilih di halaman itu. Model yang diunduh tidak ikut backup; catatan dan
-ingatan ikut. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
+.gguf pilihan Anda sendiri di data\asisten\model lalu pilih di halaman itu. Model yang diunduh tidak ikut backup (diunduh
+lagi di PC baru); catatan dan ingatan ikut. Folder HomeSuite baru yang mengambil data dari folder lama di PC yang sama
+membawa modelnya juga. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
 Matikan semuanya: ASISTEN_ENABLE=0 di homesuite.env.
 
 BROWSER UNTUK ASISTEN

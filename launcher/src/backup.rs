@@ -54,8 +54,9 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "chat" && two == "homeserver" && three.starts_with("archive"))
         || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
-        // the assistant's model: gigabytes, and fetched again when it is needed
-        || (top == "asisten" && two == "model")
+        // the assistant's model: gigabytes, and fetched again when it is needed; its browser's profile, which only opens
+        // on this PC
+        || (top == "asisten" && matches!(two, "model" | "browser"))
         || (top == "code" && matches!(two, "cli" | "cli-data"))
         // the Android emulator of a 0.4 test build: gigabytes
         || top == "android"
@@ -388,6 +389,30 @@ fn newest_backup_day(dest: &Path) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn models_come_along_from_folder_to_folder() {
+        for f in [
+            "asisten/model",
+            "asisten/model/gemma.gguf",
+            "asisten/browser/Default/Cookies",
+        ] {
+            assert!(excluded(f), "{f}");
+        }
+        assert!(
+            !left_behind("asisten/model")
+                && !left_behind("asisten\\model\\gemma.gguf")
+                && !left_behind("asisten/asisten.json")
+        );
+        for f in [
+            "asisten/model/gemma.part",
+            "asisten/model/kecepatan.json",
+            "asisten/browser",
+            "logs/homesuite.log",
+        ] {
+            assert!(left_behind(f), "{f}");
+        }
+    }
 
     #[test]
     fn days() {
@@ -1010,6 +1035,19 @@ fn not_the_same(from: &Path, data: &Path) -> Result<(), String> {
     }
 }
 
+/// what a new folder does not take over from the old one beside it: as a backup, but with the assistant's models, which
+/// would have to be fetched again
+fn left_behind(rel: &str) -> bool {
+    let rel = rel.replace('\\', "/");
+    excluded(&rel) && !(a_model(&rel) || rel == "asisten/model")
+}
+
+/// a model of the assistant, whole: it never changes
+fn a_model(rel: &str) -> bool {
+    rel.strip_prefix("asisten/model/")
+        .is_some_and(|f| f.to_ascii_lowercase().ends_with(".gguf"))
+}
+
 /// the data of another HomeSuite folder, which stays as it is: what never changes is linked where both are on
 /// one drive (no copy, no time), the rest copied
 fn take_over(from: &Path, data: &Path) -> Result<PathBuf, String> {
@@ -1017,9 +1055,11 @@ fn take_over(from: &Path, data: &Path) -> Result<PathBuf, String> {
     say!("backup", "taking over {}", from.display());
     let pictures = |f: &str| {
         let ext = f.rsplit_once('.').map_or("", |e| e.1).to_ascii_lowercase();
-        write_once(f) || lasting(f) && !matches!(ext.as_str(), "pdf" | "zip" | "7z" | "jar" | "apk")
+        write_once(f)
+            || a_model(f)
+            || lasting(f) && !matches!(ext.as_str(), "pdf" | "zip" | "7z" | "jar" | "apk")
     };
-    copy_into(from, data, excluded, |f, to| {
+    copy_into(from, data, left_behind, |f, to| {
         pictures(f) && fs::hard_link(from.join(f), to).is_ok()
     })
 }

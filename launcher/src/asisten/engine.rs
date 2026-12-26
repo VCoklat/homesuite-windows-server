@@ -143,6 +143,28 @@ fn sum_of(file: &Path) -> Result<String, String> {
     }
 }
 
+/// the memory of the graphics card (MB), from what the engine lists; not that of the one inside the processor, which is
+/// the PC's own, if there is another
+fn card_of(list: &str) -> Option<u32> {
+    let l: Vec<(bool, u32)> = list
+        .lines()
+        .filter_map(|l| {
+            // "  Vulkan0: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)"
+            let (name, rest) = l.rsplit_once(" (")?;
+            let mb = rest.split_once(" MiB,")?.0.trim().parse().ok()?;
+            let n = name.to_lowercase();
+            if n.contains("llvmpipe") {
+                return None;
+            }
+            let own =
+                !(n.contains("intel") && !n.contains("arc") || n.ends_with("radeon graphics"));
+            Some((own, mb))
+        })
+        .collect();
+    let any = l.iter().any(|c| c.0);
+    l.iter().filter(|c| c.0 || !any).map(|c| c.1).max()
+}
+
 /// a file that goes with a model, and is none itself
 fn helper(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -208,6 +230,8 @@ pub struct State {
     pub speeds: BTreeMap<String, f64>,
     /// models that are faster here without their helper
     pub alone: Vec<String>,
+    /// why the graphics card is not used, if there is one
+    pub no_card: String,
     /// the memory of the graphics card, once it was asked for
     #[serde(skip)]
     room: Option<u32>,
@@ -237,6 +261,8 @@ pub struct Engine {
     pub talking: AtomicUsize,
     pub reading: Arc<AtomicBool>,
     used: AtomicU64,
+    /// how often it ended by itself
+    died: AtomicUsize,
 }
 
 impl Engine {
@@ -262,6 +288,7 @@ impl Engine {
             st: Mutex::new(State {
                 speeds: serde_json::from_value(known["speeds"].clone()).unwrap_or_default(),
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
+                no_card: known["no_card"].as_str().unwrap_or("").into(),
                 ..State::default()
             }),
             child: Mutex::new(None),
@@ -270,6 +297,7 @@ impl Engine {
             talking: AtomicUsize::new(0),
             reading: Default::default(),
             used: AtomicU64::new(0),
+            died: AtomicUsize::new(0),
         })
     }
 
@@ -391,11 +419,23 @@ impl Engine {
         if self.alive() && self.state().model == model {
             return Ok(self.mind());
         }
+        // it ran, and is gone: an old driver may take it down again and again
+        let gone = self.state().phase == Phase::Ready
+            && self
+                .child
+                .lock()
+                .unwrap()
+                .as_mut()
+                .is_some_and(|c| !matches!(c.try_wait(), Ok(None)));
+        if gone && self.died.fetch_add(1, Ordering::SeqCst) >= 1 && self.on_card() {
+            self.without_card("mesin AI-nya berhenti sendiri berkali-kali di situ");
+        }
         self.start(model)?;
         Ok(self.mind())
     }
 
-    fn alive(&self) -> bool {
+    /// does it run right now?
+    pub fn alive(&self) -> bool {
         self.st.lock().unwrap().phase == Phase::Ready
             && match &mut *self.child.lock().unwrap() {
                 Some(c) => matches!(c.try_wait(), Ok(None)),
@@ -410,7 +450,50 @@ impl Engine {
         }
     }
 
+    fn on_card(&self) -> bool {
+        !std::ptr::eq(self.packs, EARS) && self.state().no_card.is_empty() && self.room() > 0
+    }
+
+    /// from now on without the graphics card; what was measured with it does not count any more
+    fn without_card(&self, why: &str) {
+        println!("the graphics card is not used any more: {why}");
+        self.set(|s| {
+            s.no_card = why.chars().take(200).collect();
+            s.speeds.clear();
+            s.alone.clear();
+            s.room = Some(0);
+        });
+        self.note();
+    }
+
+    /// what was found out about this PC, for the next time
+    fn note(&self) {
+        let s = self.state();
+        let _ = fs::write(
+            self.dir.join("kecepatan.json"),
+            serde_json::to_vec_pretty(
+                &json!({"speeds": s.speeds, "alone": s.alone, "no_card": s.no_card}),
+            )
+            .unwrap_or_default(),
+        );
+    }
+
+    /// starts a model, on the processor alone if it does not run on the graphics card
     fn start(&self, model: &str) -> Result<(), String> {
+        if !self.on_card() {
+            return self.start_on(model, false);
+        }
+        let why = match self.start_on(model, true) {
+            Err(e) if self.has(model) => e,
+            r => return r,
+        };
+        println!("{model} does not run on the graphics card: {why}");
+        self.start_on(model, false)?;
+        self.without_card(&why);
+        Ok(())
+    }
+
+    fn start_on(&self, model: &str, card: bool) -> Result<(), String> {
         self.stop();
         if !self.has(model) {
             return Err("modelnya belum diunduh".into());
@@ -466,13 +549,16 @@ impl Engine {
             c.args(["-c", "4096", "--device", "none", "--no-mmproj-offload"])
                 .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
         } else {
-            // room for a long talk and a document
-            c.args(["-c", "16384"])
+            if card {
                 // as much on the graphics card as fits, leaving a little for the screen
-                .args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
-                // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
-                .arg("--moe-cache-fit")
-                .args(["--cache-ram", "1024"])
+                c.args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
+                    // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
+                    .arg("--moe-cache-fit");
+            } else {
+                c.args(["--device", "none", "--no-mmproj-offload"]);
+            }
+            // room for a long talk and a document
+            c.args(["-c", "16384", "--cache-ram", "1024"])
                 // a quarter of an hour unused: its memory goes back
                 .args(["--sleep-idle-seconds", "900"]);
         }
@@ -483,13 +569,13 @@ impl Engine {
         if let Some(e) = eyes {
             let e = self.dir.join(e);
             let size = fs::metadata(&e).map_or(0, |m| m.len() >> 20) as u32;
-            let card = self
+            let takes = self
                 .packs
                 .iter()
                 .find(|p| p.id == model)
                 .map_or(0, |p| p.card);
             // its eyes only look now and then: they do not take the card's memory from what is read for every word
-            if card > 0 && card + size > self.room() {
+            if card && takes > 0 && takes + size > self.room() {
                 c.arg("--no-mmproj-offload");
             }
             c.arg("--mmproj").arg(e);
@@ -855,12 +941,7 @@ impl Engine {
         self.set(|s| {
             s.speeds.insert(id.into(), (speed * 10.0).round() / 10.0);
         });
-        let st = self.state();
-        let _ = fs::write(
-            self.dir.join("kecepatan.json"),
-            serde_json::to_vec_pretty(&json!({"speeds": st.speeds, "alone": st.alone}))
-                .unwrap_or_default(),
-        );
+        self.note();
         Ok(speed)
     }
 
@@ -889,7 +970,15 @@ impl Engine {
         // the first time some of it is still being put together (shaders)
         let r = ask(24).and_then(|a| ask(160).map(|b| (a.reading, b)));
         self.set(|s| s.phase = Phase::Ready);
-        let (reading, r) = r?;
+        let (reading, r) = match r {
+            Err(e) if self.on_card() => {
+                // it starts there, but does not get through
+                self.stop();
+                self.without_card(&e);
+                return self.measured(id);
+            }
+            r => r?,
+        };
         println!("{id}: {:.1} tokens a second, reads {reading:.0}", r.speed);
         Ok(r.speed)
     }
@@ -971,14 +1060,7 @@ impl Engine {
         let t = out.map_or(String::new(), |o| {
             String::from_utf8_lossy(&o.stdout).into_owned()
         });
-        // "  Vulkan0: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)"
-        t.lines()
-            .filter_map(|l| {
-                let all = l.rsplit_once(" (")?.1.split_once(" MiB,")?.0;
-                all.trim().parse::<u32>().ok()
-            })
-            .max()
-            .map_or(0, |m| m - m / 12 - 150)
+        card_of(&t).map_or(0, |m| m - m / 12 - 150)
     }
 
     /// how much is fetched before it can begin, in words
@@ -1024,6 +1106,15 @@ impl Engine {
     /// Finds the model for this PC, the most capable one that is fast enough: first one that fits on the graphics card,
     /// then better ones if they would be fast enough too. `on` hears what happens. Blocks.
     pub fn choose(&self, on: &dyn Fn(String)) -> Result<String, String> {
+        // looked at anew: the driver may be another one by now
+        if !self.state().no_card.is_empty() {
+            self.stop();
+            self.set(|s| {
+                s.no_card.clear();
+                s.speeds.clear();
+                s.room = None;
+            });
+        }
         let l: Vec<&Pack> = self.packs.iter().filter(|p| !p.asked).collect();
         let room = self.room();
         let begin = l
@@ -1130,6 +1221,21 @@ mod tests {
             asked: false,
             files: &[],
         }
+    }
+
+    #[test]
+    fn the_right_card() {
+        let l = "Available devices:\n  Vulkan0: Intel(R) HD Graphics 4600 (HSW GT2) (15900 MiB, 15000 MiB free)\n  Vulkan1: NVIDIA GeForce GTX 980M (4096 MiB, 3800 MiB free)\n";
+        assert_eq!(card_of(l), Some(4096));
+        assert_eq!(
+            card_of("  Vulkan0: Intel(R) UHD Graphics 620 (7900 MiB, 7000 MiB free)"),
+            Some(7900)
+        );
+        assert_eq!(
+            card_of("  Vulkan0: llvmpipe (LLVM 20.1.2, 256 bits) (31900 MiB, 31000 MiB free)"),
+            None
+        );
+        assert_eq!(card_of("Available devices:\n"), None);
     }
 
     #[test]
