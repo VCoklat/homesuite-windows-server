@@ -791,7 +791,8 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
         return Some(&["cari_chat", "baca_chat"]);
     }
     if about_the_notes(&a) {
-        return Some(&["lihat_catatan", "cari_chat", "baca_chat"]);
+        // the poster itself was read when it was noted: the chat alone does not tell what stands on it
+        return Some(&["lihat_catatan"]);
     }
     needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
 }
