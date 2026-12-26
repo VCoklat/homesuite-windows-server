@@ -10,9 +10,10 @@ use serde_json::Value;
 use crate::email::matrix::enc;
 use crate::email::text::decode;
 
-const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
+pub(super) const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 /// Wikipedia wants to know who asks
-const OURSELVES: &str = "HomeSuite (https://github.com/VCoklat/homesuite-windows-server)";
+pub(super) const OURSELVES: &str =
+    "HomeSuite (https://github.com/VCoklat/homesuite-windows-server)";
 /// so much of what is said about a page is given on, in letters
 pub const ABOUT: usize = 700;
 
@@ -25,7 +26,7 @@ pub struct Hit {
     pub about: String,
 }
 
-fn get(url: &str, who: &str, here: bool, wait: u64) -> Result<String, String> {
+pub(super) fn get(url: &str, who: &str, here: bool, wait: u64) -> Result<String, String> {
     let r = ureq::AgentBuilder::new()
         .try_proxy_from_env(!here)
         .timeout(Duration::from_secs(wait))
@@ -438,6 +439,12 @@ pub fn trial(port: u16, word: &str) -> i32 {
                 }
             }
             Err(e) => println!("{name}: {e}"),
+        }
+    }
+    for (name, r) in super::shown::places(port, word) {
+        match r {
+            Ok(l) => println!("{name}: {} pictures, {:?}", l.len(), l.first()),
+            Err(e) => println!("{name}, pictures: {e}"),
         }
     }
     0

@@ -210,6 +210,8 @@ docs = [m[2] for m in my.shown(home) if m[2].get("msgtype") == "m.file" and m[1]
 ok(docs and docs[-1]["body"].endswith(".docx"), f"a Word file came: {[d['body'] for d in docs]}")
 got = say("buatkan gambar merry christmas untuk saya", None, seconds=500)
 ok(any(b.endswith(".png") for b in got), f"a picture came: {got}")
+got = say("cari di google siapa itu Raisa Andriana dan tunjukkan gambarnya", None, seconds=500)
+print("pictures from the web:", got, flush=True)
 # what each place to search brings here (src/asisten/search.rs), and then the question itself
 exe = os.path.join(ROOT, "HomeSuite-Server" + (".exe" if os.name == "nt" else ""))
 print(subprocess.run([exe, "--asisten-uji", "cari", "9414", "presiden Indonesia sekarang"], capture_output=True, text=True, encoding="utf-8", timeout=200).stdout, flush=True)

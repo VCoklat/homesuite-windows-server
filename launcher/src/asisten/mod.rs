@@ -20,6 +20,7 @@ pub mod page;
 mod read;
 mod search;
 mod senses;
+mod shown;
 mod skills;
 mod talk;
 mod tools;

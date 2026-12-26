@@ -155,6 +155,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "buat_gambar" => "Menggambar…".into(),
+        "cari_gambar" => format!("Mencari gambar \"{}\"…", s("apa")),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
         "kirim_chat" => format!("Menulis pesan untuk {}…", s("chat")),
@@ -240,6 +241,11 @@ impl Asisten {
                     .await
                     .map(|t| format!("{t}\n\nKamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: {}/#laptop", super::page::HERE))
                     .map_err(|e| e.to_string())
+            }
+            "cari_gambar" => {
+                // who or what it is was asked as well: a small model takes one tool, and is done
+                let tell = super::shown::and_who(asked);
+                self.show_pictures(room, &s("apa"), tell).await
             }
             "buat_gambar" => {
                 let shape = s("bentuk");
@@ -1197,7 +1203,7 @@ fn open_page(url: &str) -> Result<String, String> {
     Err("halamannya terus pindah".into())
 }
 
-fn join(base: &str, to: &str) -> String {
+pub(super) fn join(base: &str, to: &str) -> String {
     if to.contains("://") {
         return to.into();
     }

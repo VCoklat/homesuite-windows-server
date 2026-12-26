@@ -533,6 +533,8 @@ pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
 /// what it was told is still to be filled in, it hands on to the person
 pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi halaman itu, bukan pemilik. Isi sekarang dengan alat browser dari permintaannya, lalu tekan tombolnya. Hanya kalau datanya memang tidak ia sebut: tanyakan data itu saja.]";
+pub const SHOW_IT: &str =
+    "\n[Petunjuk: kamu bisa menampilkan gambar dari internet. Panggil cari_gambar sekarang.]";
 pub const DRAW_IT: &str =
     "\n[Petunjuk: kamu bisa membuat gambar. Panggil buat_gambar dengan HTML-nya sekarang.]";
 /// addresses that stand nowhere in what was read
@@ -744,6 +746,9 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     {
         return Some(&["buat_dokumen"]);
     }
+    if super::shown::wants_to_see(&a) {
+        return Some(&["cari_gambar"]);
+    }
     if DRAW
         .get_or_init(|| {
             Regex::new(r"\b(?:buat|buatkan|buatin|bikin|bikinin|bikinkan|gambar|gambarkan|gambarin|desain|desainkan)\b.*\b(?:gambar|poster|kartu|banner|spanduk|infografis|logo|stiker|undangan|html|screenshot|tangkapan layar)\b|^\W*(?:tolong\s+)?(?:gambarkan|gambarin)\b").unwrap()
@@ -815,6 +820,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "buka_halaman" => Some(OPEN_IT),
         "periksa_laptop" => Some(LOOK_AT_IT),
         "buat_gambar" => Some(DRAW_IT),
+        "cari_gambar" => Some(SHOW_IT),
         "cari_chat" => Some(FIND_IT),
         "baca_chat" if about_the_mail(&asked.to_lowercase()) => Some(READ_MAIL),
         "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
@@ -3190,6 +3196,7 @@ mod tests {
                 Some("buat_gambar"),
             ),
             ("berapa 17,5% dari 48.250.000?", Some("hitung")),
+            ("cari si google siapa itu hachimi dan tunjukkan gambarnya", Some("cari_gambar")),
             (
                 "kirim WA ke Ko Max bilang mockupnya udah jadi",
                 Some("kirim_chat"),
