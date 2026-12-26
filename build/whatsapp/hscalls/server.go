@@ -265,6 +265,8 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			call.end("declined", func(c Call) error { return c.Decline() })
 		case "hangup":
 			call.end("hangup", func(c Call) error { return c.HangUp() })
+		case "silent":
+			s.log.Warn().Str("call", call.id).Msg("The browser does not play the sound until something is pressed")
 		case "mute":
 			call.mute(msg.On)
 		}
@@ -457,7 +459,13 @@ func (c *session) over(reason string) {
 	}
 	c.tell()
 	c.mu.Unlock()
-	c.server.log.Info().Str("call", c.id).Str("reason", reason).Msg("Call over")
+	line := c.server.log.Info().Str("call", c.id).Str("reason", reason)
+	if c.media.out != nil {
+		// "I hear nothing": did nothing come, or was it not played?
+		came, sent, loudest := c.media.out.told()
+		line = line.Int("heard", came).Int("to_page", sent).Float32("loudest", loudest)
+	}
+	line.Msg("Call over")
 	go c.media.close()
 	time.AfterFunc(remembered, func() {
 		c.server.mu.Lock()

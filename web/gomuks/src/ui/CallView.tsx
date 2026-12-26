@@ -47,6 +47,9 @@ function what(call: CallInfo): string {
 	case "connecting":
 		return "Menyambungkan…"
 	case "active":
+		if (call.silent) {
+			return "Browser menahan suaranya"
+		}
 		return call.away ? "Menyambungkan lagi…" : length(call.since ?? Date.now())
 	case "ended":
 		return REASONS[call.reason ?? ""] ?? "Telepon selesai"
@@ -77,6 +80,7 @@ const CallView = ({ client }: { client: Client }) => {
 		</div>
 		<div className="buttons">
 			{!over && call.taken && <>
+				{call.silent && <button className="hear" onClick={() => calls.hear()}>Dengarkan</button>}
 				{call.speaker !== undefined && <button
 					title={call.speaker ? "Pengeras suara menyala" : "Pengeras suara mati"}
 					className={call.speaker ? "on" : ""}

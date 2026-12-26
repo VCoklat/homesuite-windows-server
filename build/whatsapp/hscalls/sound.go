@@ -187,6 +187,9 @@ type outbound struct {
 	quiet  bool
 	last   time.Time
 	send   func(*rtp.Packet)
+	// for the log: what came from the other person, how loud it was at most, and what went to the page
+	came, sent int
+	loudest    float32
 }
 
 func newOutbound() (*outbound, error) {
@@ -225,6 +228,8 @@ func (o *outbound) WriteFrame(pcm []float32) error {
 		o.quiet = true
 	}
 	o.last = now
+	o.came++
+	o.loudest = max(o.loudest, loudness(pcm))
 	o.pcm = append(o.pcm, pcm...)
 	for len(o.pcm) >= frame {
 		n, err := o.enc.Encode(o.pcm[:frame], o.packet)
@@ -242,6 +247,7 @@ func (o *outbound) WriteFrame(pcm []float32) error {
 				Payload: append([]byte(nil), o.packet[:n]...),
 			})
 			o.seq++
+			o.sent++
 		}
 		o.quiet = false
 	}
@@ -249,6 +255,13 @@ func (o *outbound) WriteFrame(pcm []float32) error {
 		o.pcm = nil
 	}
 	return nil
+}
+
+// told is for the log, when the call is over.
+func (o *outbound) told() (came, sent int, loudest float32) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.came, o.sent, o.loudest
 }
 
 // Close is for the library: the page's side goes on.

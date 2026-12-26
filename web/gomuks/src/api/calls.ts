@@ -24,6 +24,8 @@ export interface CallInfo {
 	away: boolean
 	/** the phone's loudspeaker instead of the earpiece; undefined where it cannot be chosen */
 	speaker?: boolean
+	/** the browser does not play the other person until something is pressed */
+	silent?: boolean
 }
 
 interface Said {
@@ -156,6 +158,7 @@ export default class Calls {
 			return
 		}
 		this.#clear()
+		this.#allowSound()
 		this.current.emit({
 			roomID, incoming: false, taken: true, video: false, state: "calling", muted: false, away: false,
 		})
@@ -208,11 +211,39 @@ export default class Calls {
 			return
 		}
 		this.#tone.stop()
+		this.#allowSound()
 		this.#set({ taken: true, state: "connecting" })
 		if (await this.#listen()) {
 			await this.#offer()
 			this.#say({ t: "accept" })
 		}
+	}
+
+	/** Some browsers (Brave on Android) play nothing that was not begun by a press. The call is taken by one, but the sound
+	 * comes seconds later: so the player is started within the press, with nothing in it yet, and may go on from there. */
+	#allowSound() {
+		this.#audio ??= new Audio()
+		this.#audio.autoplay = true
+		this.#audio.srcObject = new MediaStream()
+		this.#audio.play().catch(() => {})
+	}
+
+	/** plays the other person; pressed on the card where the browser would not */
+	hear() {
+		const audio = this.#audio
+		if (!audio?.srcObject) {
+			return
+		}
+		audio.muted = false
+		audio.volume = 1
+		audio.play().then(() => this.#set({ silent: false }), err => {
+			// "AbortError": something newer is being played
+			if (audio === this.#audio && err instanceof Error && err.name === "NotAllowedError") {
+				console.warn("The browser does not play the sound", err)
+				this.#set({ silent: true })
+				this.#say({ t: "silent" })
+			}
+		})
 	}
 
 	decline() {
@@ -382,7 +413,7 @@ export default class Calls {
 			this.#audio ??= new Audio()
 			this.#audio.autoplay = true
 			this.#audio.srcObject = new MediaStream([evt.track])
-			this.#audio.play().catch(err => console.warn("The sound cannot be played", err))
+			this.hear()
 		}
 		let late: ReturnType<typeof setTimeout> | undefined
 		pc.onconnectionstatechange = () => {

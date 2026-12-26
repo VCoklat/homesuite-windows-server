@@ -1,0 +1,46 @@
+# WhatsApp calls without WhatsApp: the call server's own tests, and a call taken in Chrome, which has to be heard. A few
+# minutes, where the whole build takes an hour.
+name: telepon-uji
+
+on:
+  push:
+    branches: [main, "telepon-*"]
+    paths: ["build/whatsapp/**", "build/telepon/**", "web/gomuks/src/api/calls.ts", ".github/workflows/telepon-uji.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.x"
+          cache: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: The bridge, with calls
+        run: |
+          set -- $(grep ^WHATSAPP= UPSTREAM.env | cut -d= -f2)
+          git clone -q --depth 1 -b "$2" "https://github.com/$1" wa
+          python3 build/whatsapp/patch_whatsapp.py wa
+          mkdir -p wa/cmd/telepon && cp build/telepon/main.go wa/cmd/telepon/
+          cd wa && go mod tidy && go vet -tags goolm ./pkg/hscalls ./pkg/connector && go test -tags goolm ./pkg/hscalls ./pkg/connector -run 'Call|Sound|Page|Echo|In|Out' && go build -tags goolm -o ../telepon ./cmd/telepon
+      - name: A call in Chrome
+        run: |
+          set -- $(grep ^GOMUKS= UPSTREAM.env | cut -d= -f2)
+          git clone -q --depth 1 -b "$2" "https://github.com/$1" gm
+          mkdir uji && cd uji && npm init -y >/dev/null && npm i --silent esbuild playwright && npx playwright install --with-deps chromium >/dev/null
+          cp ../build/telepon/call-check.mjs .
+          bundle() { cp "$1" ../gm/web/src/api/calls.ts; echo 'import Calls from "@/api/calls.ts"; window.Calls = Calls' > ../gm/web/src/uji.ts; npx esbuild ../gm/web/src/uji.ts --bundle --format=esm --alias:@=../gm/web/src --outfile="$2"; }
+          git show ${{ github.event.repository.default_branch == github.ref_name && 'HEAD' || 'origin/main' }}:web/gomuks/src/api/calls.ts > old.ts
+          bundle old.ts old.js; bundle ../web/gomuks/src/api/calls.ts new.js
+          node call-check.mjs ../telepon old.js old || true
+          node call-check.mjs ../telepon new.js
