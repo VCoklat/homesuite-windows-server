@@ -586,7 +586,18 @@ fn browser(dir: &str) -> i32 {
         t.elapsed(),
         r.clone().unwrap_or_else(|e| e)
     );
-    let Ok(r) = r else { return 1 };
+    let Ok(r) = r else {
+        let l = std::fs::read_dir(std::path::Path::new(dir).join("browser"));
+        println!(
+            "its folder: {:?}",
+            l.into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect::<Vec<_>>()
+        );
+        return 1;
+    };
     ok(
         "what stands there, and nothing that is hidden",
         r.contains("Toko Uji") && r.contains("dimuat belakangan") && !r.contains("RAHASIA"),

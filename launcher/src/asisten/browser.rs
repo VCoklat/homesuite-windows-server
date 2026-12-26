@@ -426,6 +426,15 @@ impl Open {
         Err("halamannya tidak menjawab".into())
     }
 
+    fn answers(&mut self) -> bool {
+        self.call_for(
+            "Runtime.evaluate",
+            json!({"expression": "1"}),
+            Duration::from_secs(4),
+        )
+        .is_ok()
+    }
+
     /// asks the browser itself, and not the tab
     fn top(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let s = std::mem::take(&mut self.session);
@@ -606,7 +615,8 @@ fn may_go(url: &str) -> bool {
 impl Browser {
     pub fn new(profile: PathBuf) -> Browser {
         Browser {
-            profile,
+            // the browser has a folder of its own to start from
+            profile: std::path::absolute(&profile).unwrap_or(profile),
             open: Mutex::new(None),
         }
     }
@@ -614,14 +624,7 @@ impl Browser {
     /// starts it if it does not run; `shown`: with a window on the screen of this PC
     fn ready(&self, o: &mut Option<Open>, own: &str, shown: bool) -> Result<(), String> {
         if let Some(b) = o.as_mut() {
-            let alive = matches!(b.child.try_wait(), Ok(None))
-                && b.call_for(
-                    "Runtime.evaluate",
-                    json!({"expression": "1"}),
-                    Duration::from_secs(4),
-                )
-                .is_ok();
-            if alive && (b.shown || !shown) {
+            if b.answers() && (b.shown || !shown) {
                 return Ok(());
             }
             *o = None;
@@ -647,6 +650,8 @@ impl Browser {
                 "--accept-lang=id,en",
                 "--window-size=1200,900",
                 "--mute-audio",
+                // as an administrator it would start once more without those rights, and this one would end
+                "--do-not-de-elevate",
             ]);
         if !shown {
             c.arg("--headless=new");
@@ -668,7 +673,9 @@ impl Browser {
                     break (n, p.trim().to_string());
                 }
             }
-            if Instant::now() > end || matches!(child.try_wait(), Ok(Some(_))) {
+            // one that ended well may have handed over to another of its kind
+            let ended = matches!(child.try_wait(), Ok(Some(s)) if !s.success());
+            if Instant::now() > end || ended {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("{} tidak mau menyala", exe.display()));
@@ -744,7 +751,7 @@ impl Browser {
             return;
         };
         if let Some(b) = o.as_mut() {
-            let gone = !matches!(b.child.try_wait(), Ok(None));
+            let gone = !matches!(b.child.try_wait(), Ok(None)) && !b.answers();
             if gone || !b.shown && b.used.elapsed() > IDLE {
                 *o = None;
             }

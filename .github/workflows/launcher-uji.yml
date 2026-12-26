@@ -1,0 +1,44 @@
+# The launcher alone, on Windows and Linux: its tests, what the page Laptop does to a PC (harmless things, there and back),
+# and the assistant's browser on a shop of its own. A few minutes, where the whole build takes an hour.
+name: launcher-uji
+
+on:
+  push:
+    branches: [main]
+    paths: ["launcher/**", ".github/workflows/launcher-uji.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: launcher
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: The page Laptop
+        run: mkdir -p uji && target/release/HomeSuite-Server --asisten-uji laptop uji
+      - name: The assistant's browser
+        run: target/release/HomeSuite-Server --asisten-uji browser uji
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: browser-${{ matrix.os }}
+          path: launcher/uji/browser.jpg
+          if-no-files-found: ignore
+          retention-days: 3
