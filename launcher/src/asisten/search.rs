@@ -233,7 +233,7 @@ fn holder(wikitext: &str) -> Option<String> {
         let v = MARKS
             .get_or_init(|| Regex::new(r"\{\{[^{}|]*\||\{\{|\}\}|'{2,}").unwrap())
             .replace_all(&v, "");
-        plain(&v.replace("<br", ", <br"))
+        plain(&v.replace("<br", ", <br")).replace(" ,", ",")
     };
     let (mut who, mut since) = (String::new(), String::new());
     for l in wikitext.lines() {
@@ -267,6 +267,24 @@ fn wiki(lang: &str, word: &str) -> Result<Vec<Hit>, String> {
     Ok(wiki_hits(lang, &v, word))
 }
 
+/// how well a title fits what was looked for; 0 if it shares no word with it ("kapolri")
+fn near(title: &str, word: &str) -> i32 {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() > 2)
+            .map(str::to_string)
+            .collect()
+    };
+    let (t, w) = (words(title), words(word));
+    let same = t.iter().filter(|x| w.contains(x)).count() as i32;
+    if same == 0 {
+        return 0;
+    }
+    // even one that fits badly is before those that do not
+    (same * 2 - (t.len() as i32 - same)).max(1)
+}
+
 fn wiki_hits(lang: &str, v: &Value, word: &str) -> Vec<Hit> {
     let mut l: Vec<&Value> = v["query"]["pages"]
         .as_object()
@@ -274,13 +292,22 @@ fn wiki_hits(lang: &str, v: &Value, word: &str) -> Vec<Hit> {
         .flat_map(|o| o.values())
         .collect();
     l.sort_by_key(|p| p["index"].as_i64().unwrap_or(99));
+    let box_of = |p: &Value| {
+        p["revisions"][0]["slots"]["main"]["*"]
+            .as_str()
+            .and_then(holder)
+    };
+    if an_office(word) {
+        // "Menteri Kesehatan Indonesia" before the list of them and before their deputy
+        l.sort_by_key(|p| {
+            let title = p["title"].as_str().unwrap_or("");
+            std::cmp::Reverse((near(title, word), box_of(p).is_some()))
+        });
+    }
     l.iter()
         .map(|p| {
             let title = p["title"].as_str().unwrap_or("");
-            let now = p["revisions"][0]["slots"]["main"]["*"]
-                .as_str()
-                .and_then(holder)
-                .map_or(String::new(), |h| h + " ");
+            let now = box_of(p).map_or(String::new(), |h| h + " ");
             let left = ABOUT.saturating_sub(now.chars().count());
             Hit {
                 title: format!("{title} - Wikipedia"),
@@ -477,10 +504,59 @@ mod tests {
     }
 
     #[test]
+    fn the_office_itself_comes_first() {
+        let page = |i: i64, title: &str, who: &str| {
+            json!({"index": i, "title": title, "extract": "Teks.",
+            "revisions": [{"slots": {"main": {"*": if who.is_empty() { String::new() } else { format!("|incumbent=[[{who}]]\n|incumbent_since = 2025") }}}}]})
+        };
+        let first = |word: &str, l: &[(&str, &str)]| -> Vec<String> {
+            let o: serde_json::Map<String, Value> = l
+                .iter()
+                .enumerate()
+                .map(|(i, (t, w))| (format!("{}", 90 - i), page(i as i64 + 1, t, w)))
+                .collect();
+            wiki_hits("id", &json!({"query": {"pages": o}}), word)
+                .into_iter()
+                .map(|h| h.title.replace(" - Wikipedia", "") + ": " + &h.about)
+                .collect()
+        };
+        // in the order in which Wikipedia found them
+        let l = first(
+            "menteri kesehatan Indonesia",
+            &[
+                ("Daftar Menteri Kesehatan Indonesia", ""),
+                ("Daftar Wakil Menteri Kesehatan Indonesia", "Dante"),
+                ("Menteri Pertanian Indonesia", "lowong"),
+                ("Menteri Kesehatan Indonesia", "Budi"),
+            ],
+        );
+        assert_eq!(
+            l[0],
+            "Menteri Kesehatan Indonesia: Yang menjabat sekarang: Budi, sejak 2025. Teks."
+        );
+        let l = first(
+            "kapolri sekarang",
+            &[
+                ("Staf Utama Operasi", ""),
+                ("Kepala Kepolisian Negara Republik Indonesia", "Suyudi"),
+                ("Listyo Sigit Prabowo", ""),
+            ],
+        );
+        assert!(l[0].starts_with("Kepala Kepolisian Negara"), "{l:?}");
+        // what is no office stays as it was found
+        let l = first(
+            "sejarah Bandung",
+            &[("Jawa Barat", ""), ("Kota Bandung", "")],
+        );
+        assert!(l[0].starts_with("Jawa Barat"), "{l:?}");
+    }
+
+    #[test]
     fn the_box_beside_an_article() {
         for (box_, want) in [
             ("|incumbent={{nowrap|'''[[Dedi Mulyadi|Dedi Mulyadi]]'''}}<ref name=\"a\">Sumber | x</ref>\n|incumbentsince=20 Februari 2025<!-- cek -->", Some("Yang menjabat sekarang: Dedi Mulyadi, sejak 20 Februari 2025.")),
             ("| petahana = Rina Santoso<br />(Pelaksana Tugas)\n| lain = 1", Some("Yang menjabat sekarang: Rina Santoso, (Pelaksana Tugas).")),
+            ("|incumbent = [[Dante]]<br>{{nobold|sejak 2020}} <br> [[Benny]]\n|incumbent_since = 2025", Some("Yang menjabat sekarang: Dante, sejak 2020, Benny, sejak 2025.")),
             ("| incumbent = \n| post = Ketua", None),
             ("Teks biasa: incumbent = siapa", None),
             ("", None),
