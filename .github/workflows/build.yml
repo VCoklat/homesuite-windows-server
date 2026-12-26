@@ -252,7 +252,15 @@ jobs:
           path: tuwunel-bin/tuwunel.exe
           key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
+      - name: Cached redlib.exe
+        id: redlib-cache
+        uses: actions/cache@v4
+        with:
+          path: redlib-src/target/release/redlib.exe
+          key: redlib-exe-${{ hashFiles('build/tubehaus/patch_redlib.py') }}-${{ steps.v.outputs.redlib }}-1
+
       - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
+        if: steps.redlib-cache.outputs.cache-hit != 'true'
         working-directory: redlib-src
         shell: pwsh
         env:
@@ -623,17 +631,22 @@ jobs:
           python build/components.py $r dist/components
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Push-Location dist
-          7z a -tzip -mx=9 -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
+          # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
+          7z a -tzip -mx=5 -mmt=on -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # Lite: without the manga reader (its Java and jar are a large part of the size)
-          New-Item -ItemType Directory lite | Out-Null
-          Copy-Item -Recurse HomeSuite-Server lite/HomeSuite-Server
-          Remove-Item -Recurse -Force lite/HomeSuite-Server/suwayomi
-          python -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(p,'w'),indent=1)" lite/HomeSuite-Server/components.json
+          # Lite: the same file without the manga reader (its Java and jar are a large part of the size)
+          Copy-Item HomeSuite-Server-win64.zip HomeSuite-Server-win64-lite.zip
+          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/suwayomi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory lite/HomeSuite-Server | Out-Null
+          python -c "import json,sys; d=json.load(open(sys.argv[1])); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(sys.argv[2],'w'),indent=1)" HomeSuite-Server/components.json lite/HomeSuite-Server/components.json
           Push-Location lite
-          7z a -tzip -mx=9 -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server
+          7z u -tzip -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server/components.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Pop-Location; Pop-Location
+          Pop-Location
+          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'suwayomi/' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Pop-Location
           Get-Item dist/HomeSuite-Server-win64*.zip, dist/components/* | Select-Object Name, Length
 
       - uses: actions/upload-artifact@v6
@@ -706,10 +719,20 @@ jobs:
             launcher
           cache-on-failure: true
 
-      - name: Build the launcher and Redlib
+      - name: Build the launcher
+        run: (cd launcher && cargo build --release --locked)
+
+      - name: Cached redlib
+        id: redlib-cache
+        uses: actions/cache@v4
+        with:
+          path: redlib-src/target/release/redlib
+          key: redlib-linux-${{ hashFiles('build/tubehaus/patch_redlib.py') }}-${{ steps.v.outputs.redlib }}-1
+
+      - name: Build Redlib
+        if: steps.redlib-cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get install -y -qq nasm clang libclang-dev > /dev/null
-          (cd launcher && cargo build --release --locked)
           python3 build/tubehaus/patch_redlib.py redlib-src
           (cd redlib-src && cargo build --release --locked --bin redlib)
 

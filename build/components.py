@@ -8,6 +8,7 @@ next to one component-<name>.zip per part. HomeSuite-Server.exe --update compare
 folder's own components.json and downloads only the parts that differ.
 """
 import hashlib, json, os, re, sys, zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 # part -> paths in the folder (a folder counts as a whole). Checked in order; the first match wins.
 PARTS = [
@@ -82,23 +83,24 @@ def main():
     for part, known in LATER.items():
         if part in groups and os.path.isfile(os.path.join(root, known)):
             groups[part].append(known)
-    comps = []
-    for name, _ in PARTS:
-        paths = groups.get(name)
-        if not paths:
-            continue
+    def pack(name):
+        paths = groups[name]
         files = [f for rel in paths for f in files_of(root, rel)]
         h = hashlib.sha256()
         for f in files:
             h.update(f.encode() + b"\0" + hashlib.sha256(open(os.path.join(root, *f.split("/")), "rb").read()).digest())
         asset = f"component-{name}.zip"
         zpath = os.path.join(outdir, asset)
-        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for f in files:
                 z.write(os.path.join(root, *f.split("/")), f)
-        comps.append({"name": name, "paths": paths, "hash": h.hexdigest(), "asset": asset, "size": os.path.getsize(zpath),
-                      "sha256": hashlib.sha256(open(zpath, "rb").read()).hexdigest()})
-        print(f"{name:10} {len(files):6} files  {os.path.getsize(zpath) >> 20:5} MB  {', '.join(paths)[:90]}")
+        print(f"{name:10} {len(files):6} files  {os.path.getsize(zpath) >> 20:5} MB  {', '.join(paths)[:90]}", flush=True)
+        return {"name": name, "paths": paths, "hash": h.hexdigest(), "asset": asset, "size": os.path.getsize(zpath),
+                "sha256": hashlib.sha256(open(zpath, "rb").read()).hexdigest()}
+
+    # several at once: zlib works outside Python's lock
+    with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+        comps = list(pool.map(pack, [n for n, _ in PARTS if groups.get(n)]))
     doc = json.dumps({"version": version, "components": comps}, indent=1)
     for d in (root, outdir):
         open(os.path.join(d, "components.json"), "w", encoding="utf-8").write(doc)
