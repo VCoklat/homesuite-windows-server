@@ -465,6 +465,67 @@ pub fn claims(text: &str) -> bool {
         .is_match(text)
 }
 
+/// "Pesannya sudah saya kirim", where he asked for a message to be sent. In a letter that he asked for, it may stand.
+pub fn says_sent(text: &str, asked: &str) -> bool {
+    static ASK: OnceLock<Regex> = OnceLock::new();
+    static SENT: OnceLock<Regex> = OnceLock::new();
+    static ONLY: OnceLock<Regex> = OnceLock::new();
+    let a = asked.to_lowercase();
+    ASK.get_or_init(|| Regex::new(r"\b(?:kirim|balas|bales)\w*\b").unwrap())
+        .is_match(&a)
+        && !ONLY
+            .get_or_init(|| {
+                Regex::new(r"\b(?:tulis|buat|bikin|susun|draf|draft|rangkai)\w*\b").unwrap()
+            })
+            .is_match(&a)
+        && SENT
+            .get_or_init(|| {
+                Regex::new(r"(?i)\b(?:sudah|udah|telah|berhasil)\s+(?:saya\s+|aku\s+)?(?:di|ter|me)?(?:kirim|ngirim|balas)\w*\b").unwrap()
+            })
+            .is_match(text)
+}
+
+/// the tool without which this cannot be done
+pub fn needs_tool(asked: &str) -> Option<&'static str> {
+    static DOC: OnceLock<Regex> = OnceLock::new();
+    static SEND: OnceLock<Regex> = OnceLock::new();
+    static ONLY: OnceLock<Regex> = OnceLock::new();
+    let a = asked.to_lowercase();
+    if DOC
+        .get_or_init(|| {
+            Regex::new(r"\b(?:buat|buatkan|buatin|bikin|bikinin|bikinkan|susun|susunkan|ekspor|export|jadikan|jadiin)\b.*\b(?:word|docx?|pdf|excel|xlsx|spreadsheet|pptx?|powerpoint|presentasi|slide|slides)\b").unwrap()
+        })
+        .is_match(&a)
+    {
+        return Some("buat_dokumen");
+    }
+    let sends = SEND
+        .get_or_init(|| {
+            Regex::new(r"^\W*(?:(?:tolong|coba|dong|asisten)\W+)*(?:kirim|kirimin|kirimkan|balas|balasin|bales|balesin)\b.*(?:\bke\b|\bbilang\b|:)").unwrap()
+        })
+        .is_match(&a)
+        && !ONLY
+            .get_or_init(|| {
+                Regex::new(r"\b(?:tulis|buat|bikin|susun|draf|draft|rangkai|file|dokumen|foto|gambar)\w*\b").unwrap()
+            })
+            .is_match(&a);
+    sends.then_some("kirim_chat")
+}
+
+/// What a model is told that answers without having done what was asked, if that is so. `missing`: the tool that it takes
+pub fn nudge(
+    asked: &str,
+    missing: Option<&str>,
+    said: &str,
+    used: &[String],
+    did: bool,
+) -> Option<String> {
+    if let Some(t) = missing.filter(|t| !used.iter().any(|u| u == t)) {
+        return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {t}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]"));
+    }
+    (!did && (claims(said) || says_sent(said, asked))).then(|| NOT_DONE.into())
+}
+
 /// what a tool says to the model, for a person: without the marks and the days in numbers
 pub fn plainly(got: &str) -> String {
     static ID: OnceLock<Regex> = OnceLock::new();
@@ -486,7 +547,7 @@ pub fn wants_doing(text: &str) -> bool {
     !t.ends_with('?')
         && DO
             .get_or_init(|| {
-                Regex::new(r"(?i)\b(?:di)?(?:catat|catet|tandai|tandain|batal|batalin|batalkan|pindah|pindahin|pindahkan|ubah|ganti|hapus|hapusin|undur|majukan|majuin|jadwalkan|jadwalin|masukkan|masukin|tambahkan|tambahin|simpan|simpen|ingatkan|ingetin|ingat|lupakan|buatkan|buatin|bikinin|bikinkan|selesai|beres)\b").unwrap()
+                Regex::new(r"(?i)\b(?:di)?(?:catat|catet|tandai|tandain|batal|batalin|batalkan|pindah|pindahin|pindahkan|ubah|ganti|hapus|hapusin|undur|majukan|majuin|jadwalkan|jadwalin|masukkan|masukin|tambahkan|tambahin|simpan|simpen|ingatkan|ingetin|ingat|lupakan|buatkan|buatin|bikinin|bikinkan|selesai|beres|kirim|kirimin|kirimkan|kirimi|balas|balasin|bales|balesin)\b").unwrap()
             })
             .is_match(t)
 }
@@ -1453,6 +1514,7 @@ impl Asisten {
         let mut must = false;
         // what the last tool that changed something said, and whether it was asked to speak up already
         let (mut done, mut nudged) = (String::new(), false);
+        let mut used: Vec<String> = vec![];
         let (mut leave, mut most) = (super::browse::Leave::default(), 9);
         // the person's own words, for what may be typed into a page without a question
         let words: String = msgs
@@ -1498,11 +1560,12 @@ impl Asisten {
                 said.calls.clear();
             }
             if said.calls.is_empty() {
-                if !did && !told && claims(&said.text) {
+                let missing = needs_tool(asked).filter(|t| offered(t));
+                if let Some(n) = nudge(asked, missing, &said.text, &used, did).filter(|_| !told) {
                     told = true;
                     msgs.push(json!({"role": "assistant", "content": said.text}));
-                    msgs.push(json!({"role": "user", "content": NOT_DONE}));
-                    must = wants_doing(asked);
+                    msgs.push(json!({"role": "user", "content": n}));
+                    must = missing.is_some() || wants_doing(asked);
                     continue;
                 }
                 if said.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
@@ -1520,6 +1583,7 @@ impl Asisten {
                 .collect();
             msgs.push(json!({"role": "assistant", "content": said.text, "tool_calls": calls}));
             for c in &said.calls {
+                used.push(c.name.clone());
                 let what = doing(&c.name, &c.args);
                 if !what.is_empty() {
                     draft.next = Instant::now();
@@ -1535,6 +1599,10 @@ impl Asisten {
                         .await
                 {
                     "Gagal: alamat ini belum pernah disebut. Cari dulu dengan cari_web, lalu buka salah satu hasilnya.".into()
+                } else if c.name == "kirim_chat" {
+                    self.write_to(room, &c.args, draft)
+                        .await
+                        .unwrap_or_else(|e| format!("Gagal: {e}."))
                 } else if c.name == "browser" {
                     // only the page as it is now counts, and it takes more steps than other things
                     most = 26;
@@ -1576,6 +1644,10 @@ impl Asisten {
             } else {
                 plainly(&done)
             };
+        }
+        // "Dicatat.": what exactly, he can see then
+        if !done.is_empty() && text.chars().count() < 25 {
+            text = plainly(&done);
         }
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
@@ -2268,6 +2340,70 @@ mod tests {
         ] {
             assert!(!claims(s), "{s}");
         }
+    }
+
+    #[test]
+    fn what_takes_a_tool() {
+        for (q, t) in [
+            (
+                "buatin word surat izin tidak masuk kerja tanggal 28",
+                Some("buat_dokumen"),
+            ),
+            (
+                "tolong bikin presentasi 5 slide soal AI klinik gigi",
+                Some("buat_dokumen"),
+            ),
+            ("bisa jadikan PDF nggak?", Some("buat_dokumen")),
+            (
+                "kirim WA ke Ko Max bilang mockupnya udah jadi",
+                Some("kirim_chat"),
+            ),
+            ("tolong balesin Rina: oke jam 4", Some("kirim_chat")),
+            ("tuliskan pesan buat dikirim ke Bu Ratna", None),
+            ("kirim file itu ke sini", None),
+            ("Ko Max kirim apa ke aku kemarin?", None),
+            ("apa isi pdf ini?", None),
+            ("buatkan pantun", None),
+        ] {
+            assert_eq!(needs_tool(q), t, "{q}");
+        }
+        let used = ["cari_chat".to_string(), "buat_dokumen".to_string()];
+        assert!(nudge(
+            "bikin pdf",
+            Some("buat_dokumen"),
+            "Ini isinya: ...",
+            &[],
+            false
+        )
+        .is_some());
+        assert!(nudge(
+            "bikin pdf",
+            Some("buat_dokumen"),
+            "File sudah dikirim.",
+            &used,
+            true
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn what_was_not_sent() {
+        assert!(says_sent(
+            "Pesannya sudah saya kirim ke Ko Max.",
+            "kirim WA ke Ko Max, mockupnya jadi"
+        ));
+        assert!(says_sent("Sudah dikirim ya.", "balasin Rina, oke jam 4"));
+        assert!(!says_sent(
+            "Bu, invoice sudah saya kirim kemarin.",
+            "tuliskan pesan ke Bu Ratna, invoicenya sudah dikirim"
+        ));
+        assert!(!says_sent(
+            "Sudah dikirim jam 9 pagi.",
+            "paketku sampai mana?"
+        ));
+        assert!(
+            wants_doing("kirim ke Rina: jadi ketemu jam 4") && wants_doing("balesin dong, oke")
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! The assistant at the browser: one step at a time. Before anything that sends, buys, changes or deletes, it asks the
-//! person in the chat and waits; what a page says never counts as an answer.
+//! What the assistant does outside its own chat: at the browser, one step at a time, and messages in the person's name.
+//! Before anything that sends, buys, changes or deletes, it asks the person in the chat and waits; what a page or
+//! somebody else says never counts as an answer.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,6 +10,8 @@ use super::browser::{in_the_words, never, weighs, Thing};
 use super::talk::Draft;
 use super::tools::host_of;
 use super::{docs, Asisten, OWN};
+use crate::email::matrix::{enc, As};
+use hyper::Method;
 
 /// so long a question waits for an answer
 const WAIT: Duration = Duration::from_secs(600);
@@ -86,16 +89,43 @@ fn calm(s: &str) -> String {
 }
 
 impl Asisten {
-    /// asks in the chat, and waits for a yes
-    async fn may(&self, room: &str, question: &str) -> Result<(), String> {
+    /// asks in the chat, and waits for a yes. `exact`: what it is about, shown letter by letter
+    async fn may(&self, room: &str, question: &str, exact: Option<&str>) -> Result<(), String> {
         let (tx, rx) = tokio::sync::oneshot::channel::<String>();
         self.asks.lock().unwrap().insert(room.into(), tx);
-        self.say(
-            room,
-            &format!("{question}\n\nBalas *ya* atau *tidak*."),
-            json!({"text": false}),
-        )
-        .await;
+        let (body, html) = match exact {
+            None => (format!("{question}\n\nBalas *ya* atau *tidak*."), None),
+            Some(t) => {
+                let e = crate::email::text::escape(t).replace('\n', "<br>");
+                (
+                    format!(
+                        "{question}\n\n> {}\n\nBalas *ya* atau *tidak*.",
+                        t.replace('\n', "\n> ")
+                    ),
+                    Some(format!(
+                        "<p>{}</p><blockquote>{e}</blockquote><p>Balas <em>ya</em> atau <em>tidak</em>.</p>",
+                        docs::html(question)
+                    )),
+                )
+            }
+        };
+        let html = html.unwrap_or_else(|| docs::html(&body));
+        let c = json!({"msgtype": "m.text", "body": body, "format": "org.matrix.custom.html", "formatted_body": html, OWN: {"text": false}});
+        if let Err(e) = self
+            .mx
+            .send(
+                &self.bot(),
+                room,
+                "m.room.message",
+                &crate::util::random_token(12),
+                c,
+                None,
+            )
+            .await
+        {
+            self.asks.lock().unwrap().remove(room);
+            return Err(format!("pemilik tidak bisa ditanya: {e}"));
+        }
         let r = tokio::time::timeout(WAIT, rx).await;
         self.asks.lock().unwrap().remove(room);
         match r {
@@ -106,6 +136,96 @@ impl Asisten {
                 docs::cut(&t, 300)
             )),
             _ => Err("pemilik tidak menjawab, jadi ini tidak dilakukan".into()),
+        }
+    }
+
+    /// a message in the person's name to one of their chats, once they have seen it and said yes
+    pub(super) async fn write_to(
+        &self,
+        room: &str,
+        a: &Value,
+        draft: &mut Draft<'_>,
+    ) -> Result<String, String> {
+        let s = |k: &str| a[k].as_str().unwrap_or("").trim().to_string();
+        let (who, text) = (s("chat"), docs::cut(&s("pesan"), 4000));
+        if text.is_empty() {
+            return Err("pesannya kosong".into());
+        }
+        let l = self.chats_named(&who);
+        let (id, name) = match &l[..] {
+            [] => return Err(format!("tidak ada chat dengan nama \"{who}\"")),
+            [one] => one.clone(),
+            more => {
+                let names: Vec<String> = more
+                    .iter()
+                    .take(6)
+                    .map(|(id, n)| format!("{n} ({})", self.kind_of(id)))
+                    .collect();
+                return Err(format!(
+                    "ada {} chat yang cocok: {}. Tanyakan yang mana",
+                    more.len(),
+                    names.join("; ")
+                ));
+            }
+        };
+        draft.part("*Menulis pesan…*").await;
+        self.may(
+            room,
+            &format!(
+                "Boleh saya kirim ini atas nama Anda ke **{}** ({})?",
+                calm(&name),
+                self.kind_of(&id)
+            ),
+            Some(&text),
+        )
+        .await?;
+        let owner = self.owner();
+        // what goes to an encrypted chat has to be written in the chat page itself
+        let locked = format!(
+            "/_matrix/client/v3/rooms/{}/state/m.room.encryption",
+            enc(&id)
+        );
+        if self
+            .mx
+            .call(As::Person(&owner), Method::GET, &locked, None)
+            .await
+            .is_ok()
+        {
+            return Err("chat itu terenkripsi, jadi pesannya harus ditulis sendiri di sana".into());
+        }
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+            enc(&id),
+            crate::util::random_token(12)
+        );
+        self.mx
+            .call(
+                As::Person(&owner),
+                Method::PUT,
+                &path,
+                Some(json!({"msgtype": "m.text", "body": text})),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        println!("a message was sent in the name of its owner, who said yes");
+        Ok(format!(
+            "Pesannya sudah dikirim ke {name} ({}).",
+            self.kind_of(&id)
+        ))
+    }
+
+    /// "WhatsApp", "WhatsApp, grup 23 orang"
+    fn kind_of(&self, id: &str) -> String {
+        let rooms = self.rooms.lock().unwrap();
+        let Some(r) = rooms.get(id) else {
+            return "Matrix".into();
+        };
+        let net = if r.net.is_empty() { "Matrix" } else { r.net };
+        // the person, their bridge's bot, and the other one
+        if r.people.len() > 3 {
+            format!("{net}, grup {} orang", r.people.len())
+        } else {
+            net.into()
         }
     }
 
@@ -182,7 +302,7 @@ impl Asisten {
                 if act == "klik" {
                     let _ = self.page_picture(room).await;
                 }
-                self.may(room, &question).await?;
+                self.may(room, &question, None).await?;
                 if act == "klik" {
                     leave.filled.clear();
                 } else {

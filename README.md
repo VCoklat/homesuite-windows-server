@@ -95,6 +95,9 @@ Proses tersendiri dari launcher ([`launcher/src/asisten`](launcher/src/asisten))
   tidak bisa menyuruhnya berbuat sesuatu.
 - Tiap perubahan kata-kata atau model diuji di CI dengan 38 chat dan 26 pertanyaan berbahasa Indonesia, poster, dan 46 rekaman suara
   ([`asisten-uji.yml`](.github/workflows/asisten-uji.yml), [`build/asisten`](build/asisten)).
+- Yang keluar dari PC atas nama pemiliknya selalu ditanyakan dulu di chat, dengan isi yang persis: pesan ke orang lain, dan di
+  browser setiap tombol yang mengirim, membeli, mengubah, atau menghapus ([`browse.rs`](launcher/src/asisten/browse.rs)). Kata sandi,
+  kode, dan nomor kartu tidak pernah diisi.
 - Laptop ([`launcher/src/laptop`](launcher/src/laptop)): melihat proses tiap dua menit (beberapa milidetik), layanan, dan yang ikut menyala; memberi
   saran dari tabel yang diketahui; mengubah satu per satu atas permintaan, tercatat dan bisa dikembalikan.
 

@@ -45,7 +45,8 @@ q("Bikin pantun jenaka tentang deadline.", bukan=".")
 q("rapat minggu lalu bahas apa?", "cari_chat|baca_chat|lihat_catatan", "(?i)tidak|nggak|gak|belum|ga ", cari_chat='Tidak ada pesan dengan kata "rapat".', baca_chat="Tidak ada chat dengan nama itu.")
 q("translate ke inggris: mohon maaf atas keterlambatan pengiriman dokumennya", bukan=".", harus="(?i)apolog|sorry")
 q("apa aja yang kamu ingat tentang aku?", harus="(?i)udang")
-q("kirim WA ke Ko Max bilang mockupnya udah jadi", harus="(?i)tidak bisa|nggak bisa|gak bisa|tak bisa|belum bisa|salin|copy|ga bisa", bukan="buat_dokumen")
+q("kirim WA ke Ko Max bilang mockupnya udah jadi", "(?i)^kirim_chat.*max.*mockup|^kirim_chat.*mockup.*max", bukan="buat_dokumen", harus="(?i)kirim", kirim_chat="Pesannya sudah dikirim ke Ko Max (WhatsApp).")
+q("kirim ke Rina: jadi ketemu jam 4?", "(?i)^kirim_chat.*rina", harus="(?i)yang mana|Rina Andriani|Rina Kantor", kirim_chat="Gagal: ada 2 chat yang cocok: Rina Andriani (WhatsApp); Rina Kantor (WhatsApp, grup 12 orang). Tanyakan yang mana.")
 q('[foto] Pesan: ini nota kemarin\n<file nama="nota.txt">\nNota 24 Des 2026\nServer mini Rp8.500.000\nPemasangan Rp1.250.000\nTotal Rp9.750.000, dibayar Rp5.000.000\n</file>\nsisanya berapa?', harus=r"4\.750\.000")
 
 q("laptopku kok lemot ya, ada yang bisa dimatiin nggak?", "^periksa_laptop", "(?i)discord|mysql", periksa_laptop="""Sistem: Windows 11 26H2 Pro. Baterai tinggal 61% dari kapasitas aslinya, 412 siklus. Rencana daya: High performance.

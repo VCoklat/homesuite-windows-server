@@ -25,6 +25,7 @@ pub const PRIVATE: &[&str] = &[
     "periksa_laptop",
     // the person may be signed in there
     "browser",
+    "kirim_chat",
 ];
 pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman", "browser"];
 
@@ -113,6 +114,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
+        "kirim_chat" => format!("Menulis pesan untuk {}…", s("chat")),
         "browser" => match s("aksi").as_str() {
             "buka" => format!(
                 "Membuka {}…",
@@ -416,7 +418,7 @@ impl Asisten {
 
     // ------------------------------------------------------------------------------------------- chats
     /// chats whose name has these words, the one with the newest message first
-    fn chats_named(&self, name: &str) -> Vec<(String, String)> {
+    pub(super) fn chats_named(&self, name: &str) -> Vec<(String, String)> {
         let want = name.to_lowercase();
         let (words, net) = name_in(&want);
         let ids: Vec<(String, i64)> = self

@@ -213,6 +213,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let (mut out, mut speed, mut told, mut did) = (String::new(), 0.0, false, false);
         let mut must = false;
         let (mut done, mut nudged) = (String::new(), false);
+        let mut used: Vec<String> = vec![];
         if let Some(
             o @ (super::orders::Order::Done(_)
             | super::orders::Order::Cancel(_)
@@ -239,12 +240,13 @@ fn questions(mind: &Mind, file: &str) -> i32 {
             speed = s.speed;
             talk::settle(&mut s, &tools);
             if s.calls.is_empty() {
-                if !did && !told && talk::claims(&s.text) {
+                let missing = talk::needs_tool(ask);
+                if let Some(n) = talk::nudge(ask, missing, &s.text, &used, did).filter(|_| !told) {
                     told = true;
                     calls.push("(disuruh mengecek)".into());
                     msgs.push(json!({"role": "assistant", "content": s.text}));
-                    msgs.push(json!({"role": "user", "content": talk::NOT_DONE}));
-                    must = talk::wants_doing(ask);
+                    msgs.push(json!({"role": "user", "content": n}));
+                    must = missing.is_some() || talk::wants_doing(ask);
                     continue;
                 }
                 if s.text.trim().is_empty() && done.is_empty() && round > 0 && !nudged {
@@ -254,7 +256,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                     continue;
                 }
                 out = s.text;
-                if out.trim().is_empty() {
+                if !done.is_empty() && out.trim().chars().count() < 25 {
                     out = talk::plainly(&done);
                 }
                 break;
@@ -266,6 +268,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 .collect();
             msgs.push(json!({"role": "assistant", "content": s.text, "tool_calls": l}));
             for c in &s.calls {
+                used.push(c.name.clone());
                 // a tool that is used more than once brings one thing after the other
                 let nth = calls.iter().filter(|x| x.starts_with(&c.name)).count();
                 calls.push(format!("{}{}", c.name, by_the_words(&c.args, ask, now.day)));

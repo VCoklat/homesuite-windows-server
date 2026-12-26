@@ -167,6 +167,7 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "jadwal minggu ini", "tugas", "wishlist", "lomba"
   - "ingat ya, aku tidak suka kopi asam", "lupakan soal kopi"
   - "Pak Andi bilang apa soal harga?", "rangkum chat Ko Max minggu ini"
+  - "kirim WA ke Ko Max: mockupnya sudah jadi" (Anda melihat pesannya dulu dan membalas  ya  sebelum terkirim)
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya)
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
@@ -176,7 +177,8 @@ Tandai chat pasangan sebagai "Pasangan" supaya tempat yang ia kirim (juga reels)
 sebagai "Kerja" supaya dirangkum tiap hari per klien. Catatan yang salah: balas dengan  hapus . Semuanya bisa diubah di
 halaman Asisten. Ringkasan pagi dikirim jam 06.30 kalau ada isinya.
 Ke grup Matrix ia bisa diundang (@asisten:home.lan) dan menjawab kalau disebut. Di chat WhatsApp, Instagram, dan email
-ia tidak pernah menulis; klik kanan chatnya > "Tanya asisten" menjawab di obrolan asisten, hanya untuk Anda.
+ia tidak pernah menulis sendiri; pesan atas nama Anda hanya terkirim setelah Anda melihat isinya dan membalas  ya . Klik kanan
+sebuah chat > "Tanya asisten": jawabannya di obrolan asisten, hanya untuk Anda.
 Privasi:
   - Chat dibaca oleh model di PC ini saja, tidak pernah oleh AI online. Kode OTP dilewati.
   - Yang ia ingat hanya yang Anda katakan sendiri. Daftarnya di halaman Asisten > Ingatan, bisa diubah dan dihapus.
