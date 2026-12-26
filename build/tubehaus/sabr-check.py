@@ -7,7 +7,7 @@ Usage: sabr-check.py <bun> <folder with sabr.mjs, patched> [--chrome <path or no
 """
 import json, os, re, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
-bun, folder = sys.argv[1:3]
+bun, folder = sys.argv[1], os.path.abspath(sys.argv[2])
 chrome = sys.argv[sys.argv.index("--chrome") + 1] if "--chrome" in sys.argv else None
 PORT = 3933
 VIDEOS = ["jNQXAC9IVRw", "aqz-KE-bpKQ"]
