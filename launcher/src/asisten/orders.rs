@@ -20,6 +20,8 @@ pub enum Order {
     Online(String),
     Local,
     Stop,
+    /// what runs on this PC, and what could go
+    Laptop,
     Remember(String),
     Remind(Box<Item>),
     /// "catat ...": what is to be noted, in the person's words
@@ -62,7 +64,17 @@ pub fn read(text: &str, now: At) -> Option<Order> {
         "/online" => return Some(Order::Online(rest.into())),
         "/lokal" | "/local" => return Some(Order::Local),
         "/stop" => return Some(Order::Stop),
+        "/laptop" | "/pc" => return Some(Order::Laptop),
         _ => {}
+    }
+    static LAPTOP: OnceLock<Regex> = OnceLock::new();
+    if re(
+        &LAPTOP,
+        r"^(?:cek|check|periksa|lihat|status|kondisi|keadaan|bersihkan|bersihin)\s+(?:kondisi\s+|keadaan\s+|kesehatan\s+)?(?:laptop|laptopku|laptopnya|pc|pcku|komputer|komputerku|windows|windowsnya|os|os nya|servis|service|services|startup|proses|background)(?:\s+(?:ini|saya|aku|gue|gw|dong|ya|dulu|nih|sekarang))*$",
+    )
+    .is_match(low)
+    {
+        return Some(Order::Laptop);
     }
     match low {
         "bantuan" | "help" => return Some(Order::Help),

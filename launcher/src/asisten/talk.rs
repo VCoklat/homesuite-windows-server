@@ -350,6 +350,23 @@ pub fn needs_the_web(text: &str) -> bool {
     yes.is_match(&t) && !own.is_match(&t)
 }
 
+/// Is it about this PC, how it does or what runs on it?
+pub fn about_the_pc(text: &str) -> bool {
+    static PC: OnceLock<Regex> = OnceLock::new();
+    static HOW: OnceLock<Regex> = OnceLock::new();
+    let t = text.to_lowercase();
+    PC.get_or_init(|| {
+        Regex::new(r"\b(?:laptop|laptopku|laptopnya|pc|pcku|komputer|komputerku|windows|os)\b")
+            .unwrap()
+    })
+    .is_match(&t)
+        && HOW
+            .get_or_init(|| {
+                Regex::new(r"\b(?:lemot|lambat|lelet|berat|panas|kipas|boros|baterai|batre|batere|ram|memori|cpu|prosesor|disk|servis|service|services|layanan|startup|background|latar belakang|jalan sendiri|menyala sendiri|dimatikan|matikan|dimatiin|matiin|debloat|enteng|ringan|optimal|optimalkan|optimasi|performa|sehat|kencang|kenceng)\b").unwrap()
+            })
+            .is_match(&t)
+}
+
 /// said behind the person's words
 fn add(msg: Option<&mut Value>, more: &str) {
     let Some(m) = msg else { return };
@@ -371,9 +388,12 @@ pub const LOOKS: &[&str] = &[
     "cari_web",
     "buka_halaman",
     "hitung",
+    "periksa_laptop",
 ];
 
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
+pub const LOOK_AT_IT: &str =
+    "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
 pub const LOOK_IT_UP: &str =
     "\n[Petunjuk: jawabannya bisa berubah, jadi panggil cari_web dulu, jangan jawab dari ingatan.]";
 
@@ -789,10 +809,18 @@ impl Asisten {
                      - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto, video, dan dokumen lalu tanya isinya\n\
                      - semuanya bisa juga diucapkan: tekan tombol mikrofon\n\n\
                      Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
-                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /baru (mulai obrolan baru), stop.\n\n\
+                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /laptop (periksa laptop ini), /baru (mulai obrolan baru), stop.\n\n\
                      Semua catatan, ingatan, dan pengaturan ada di [halaman Asisten]({}/).",
                     page::HERE
                 );
+                self.say(room, &t, quiet).await;
+            }
+            Order::Laptop => {
+                let l = self.laptop.clone();
+                let t = tokio::task::spawn_blocking(move || l.said())
+                    .await
+                    .unwrap_or_else(|e| e.to_string());
+                let t = format!("{t}\n\nSaya tidak mengubah apa pun sendiri. [Buka halaman Laptop]({}/#laptop) untuk mematikannya satu per satu; semuanya bisa dikembalikan.", page::HERE);
                 self.say(room, &t, quiet).await;
             }
             Order::New => {
@@ -1316,7 +1344,9 @@ impl Asisten {
             return Err("pesannya kosong".into());
         }
         let offered = |n: &str| tools.iter().any(|t| t["function"]["name"] == n);
-        if mind.local && needs_the_web(asked) && offered("cari_web") {
+        if mind.local && about_the_pc(asked) && offered("periksa_laptop") {
+            add(msgs.last_mut(), LOOK_AT_IT);
+        } else if mind.local && needs_the_web(asked) && offered("cari_web") {
             add(msgs.last_mut(), LOOK_IT_UP);
         }
         // was anything written down, changed or made? And was it told already that it was not?

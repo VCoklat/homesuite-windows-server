@@ -477,6 +477,11 @@ pub fn main(args: &[String]) -> i32 {
             return engine(root, dir);
         }
     }
+    if let [what, dir] = args {
+        if what == "laptop" {
+            return crate::laptop::trial(std::path::Path::new(dir));
+        }
+    }
     if args.first().is_some_and(|a| a == "pak") {
         return pack(&args[1..]);
     }

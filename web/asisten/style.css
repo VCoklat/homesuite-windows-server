@@ -90,6 +90,16 @@ label.f > input, label.f > select, label.f > textarea { margin-top:4px; color:va
 .switch input:checked + i { background:var(--accent); opacity:1; }
 .switch input:checked + i::after { transform:translateX(18px); }
 .switch input:focus-visible + i { outline:2px solid var(--accent); outline-offset:2px; }
+a.row { color:inherit; text-decoration:none; }
+a.row svg { color:var(--muted); width:20px; }
+.top { display:flex; gap:4px 12px; justify-content:space-between; align-items:baseline; flex-wrap:wrap; }
+.top > :first-child { overflow-wrap:anywhere; min-width:0; }
+.top .note { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.tip > * + * { margin-top:4px; }
+.tip .acts { margin-top:10px; }
+.btn.plain { background:none; }
+.use { padding:9px 16px 10px; }
+.use > i { display:block; height:5px; border-radius:3px; background:var(--accent); opacity:.7; margin-top:5px; }
 .pick { display:grid; gap:8px; padding:12px 16px; }
 .pick label { display:flex; gap:12px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:12px; cursor:pointer; }
 .pick label:has(input:checked) { border-color:var(--accent); background:var(--soft); }
@@ -112,6 +122,7 @@ dialog .acts .sp { flex:1; }
 #toast { position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#26343c; color:#fff; padding:10px 16px; border-radius:12px; max-width:92vw; display:flex; gap:14px; align-items:center; z-index:9; box-shadow:0 6px 24px #0006; }
 #toast button { color:#6fe7c8; font-weight:700; min-height:32px; }
 
+@media (max-width:859px) { nav button.laptop { display:none; } }
 @media (min-width:860px) {
   body { grid-template:auto 1fr / 232px minmax(0,1fr); }
   header { grid-column:1 / -1; }

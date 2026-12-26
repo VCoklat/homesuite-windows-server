@@ -40,6 +40,13 @@ pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
         match what.as_str() {
             "semua" => answer_json(me.all().to_string()),
             "model" => answer_json(me.model_state().to_string()),
+            "laptop" => {
+                let (l, anew) = (me.laptop.clone(), req.uri().query() == Some("baru"));
+                match tokio::task::spawn_blocking(move || l.state(anew)).await {
+                    Ok(v) => answer_json(v.to_string()),
+                    Err(e) => text(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+                }
+            }
             "kalender.ics" => {
                 let id = req
                     .uri()
@@ -178,6 +185,22 @@ impl Asisten {
         };
         let now = crate::email::now_ms();
         match what {
+            // one thing at a time, and only what the person pressed
+            "laptop" => {
+                let (l, act, id, to) = (self.laptop.clone(), s("do"), s("id"), s("to"));
+                let at = v["at"].as_u64().unwrap_or(0);
+                tokio::task::spawn_blocking(move || {
+                    match act.as_str() {
+                        "ubah" => l.change(&id, &to)?,
+                        "kembalikan" => l.undo(at, &id)?,
+                        "biarkan" => l.leave(&id),
+                        _ => return Err("tidak dikenal".to_string()),
+                    }
+                    Ok(l.state(false))
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
             "catatan" => {
                 let id = s("id");
                 if ["selesai", "batal", "hapus", "buka"].contains(&s("state").as_str())

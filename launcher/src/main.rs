@@ -8,6 +8,7 @@ mod backup;
 mod calls;
 mod email;
 mod games;
+mod laptop;
 mod line;
 mod media;
 mod moving;
@@ -96,6 +97,10 @@ fn main() -> ExitCode {
     // the assistant, too
     if own.first().is_some_and(|a| a == "--asisten") {
         return ExitCode::from(asisten::main(&own[1..]) as u8);
+    }
+    // one change of this PC, with the rights that the person gave on its screen
+    if own.first().is_some_and(|a| a == "--laptop-ubah") {
+        return ExitCode::from(laptop::main(&own[1..]) as u8);
     }
     if own.first().is_some_and(|a| a == "--asisten-uji") {
         return ExitCode::from(asisten::trial(&own[1..]) as u8);

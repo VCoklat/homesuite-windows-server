@@ -81,6 +81,8 @@ pub struct Asisten {
     ears: Arc<Engine>,
     search: u16,
     ffmpeg: PathBuf,
+    /// what runs on this PC
+    laptop: Arc<crate::laptop::Laptop>,
     rooms: Mutex<HashMap<String, Room>>,
     /// answers that are being written: how to stop them; and whose turn it is in a chat
     answers: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -172,6 +174,10 @@ async fn serve(
         ),
         search,
         ffmpeg: root.join(format!("bin/ffmpeg{exe}")),
+        laptop: Arc::new(crate::laptop::Laptop::new(
+            root.to_path_buf(),
+            dir.join("laptop.json"),
+        )),
         rooms: Default::default(),
         answers: Default::default(),
         turns: Default::default(),
@@ -229,6 +235,17 @@ async fn serve(
     );
     tokio::spawn(me.clone().reader());
     tokio::spawn(me.clone().clock());
+    let laptop = me.laptop.clone();
+    tokio::spawn(async move {
+        // the second look comes soon, so that there is something to see
+        let mut wait = Duration::from_secs(15);
+        loop {
+            let l = laptop.clone();
+            let _ = tokio::task::spawn_blocking(move || l.look()).await;
+            tokio::time::sleep(wait).await;
+            wait = crate::laptop::EVERY;
+        }
+    });
     me.follow().await;
     Ok(())
 }
@@ -261,6 +278,11 @@ impl Asisten {
     async fn offer_commands(&self, room: &str) {
         for (name, about, more) in [
             ("bantuan", "Apa saja yang bisa dilakukan asisten", ""),
+            (
+                "laptop",
+                "Periksa laptop: apa yang jalan, apa yang bisa dimatikan",
+                "",
+            ),
             (
                 "rahasia",
                 "Mode rahasia: tidak ke internet, tidak diingat",
@@ -1165,6 +1187,16 @@ impl Asisten {
             });
             if let Some(text) = morning {
                 self.save();
+                let l = self.laptop.clone();
+                let more = tokio::task::spawn_blocking(move || l.news())
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|n| format!("**Laptop**\n- {n}. [Lihat]({}/#laptop)", page::HERE));
+                let text = match (text, more) {
+                    (Some(t), Some(m)) => Some(format!("{}\n\n{m}", t.trim_end())),
+                    (t, m) => t.or(m),
+                };
                 if let (Some(text), Some(home)) = (text, self.home().await) {
                     let hello = format!(
                         "Selamat pagi, {}. {}.\n\n{text}",

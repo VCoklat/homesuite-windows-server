@@ -22,6 +22,7 @@ pub const PRIVATE: &[&str] = &[
     "baca_chat",
     "ingat",
     "lupakan",
+    "periksa_laptop",
 ];
 pub const OUTSIDE: &[&str] = &["cari_web", "buka_halaman"];
 
@@ -50,6 +51,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "lihat_catatan" => "Melihat catatan…".into(),
+        "periksa_laptop" => "Memeriksa laptop…".into(),
         _ => String::new(),
     }
 }
@@ -99,6 +101,13 @@ impl Asisten {
                     .unwrap_or_else(|e| Err(e.to_string()))
             }
             "hitung" => count(&s("rumus")).map(|v| number(v)),
+            "periksa_laptop" => {
+                let l = self.laptop.clone();
+                tokio::task::spawn_blocking(move || l.told())
+                    .await
+                    .map(|t| format!("{t}\n\nKamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: {}/#laptop", super::page::HERE))
+                    .map_err(|e| e.to_string())
+            }
             "buat_dokumen" => {
                 self.make_file(room, &s("jenis"), &s("nama"), &s("isi"))
                     .await

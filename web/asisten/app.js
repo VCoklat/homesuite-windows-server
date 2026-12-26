@@ -10,10 +10,12 @@ const ICON = {
   catatan: 'M8 3v4M16 3v4M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
   ingatan: 'M12 4a4 4 0 0 0-7 3 4 4 0 0 0-1 7 4 4 0 0 0 5 5 3 3 0 0 0 3 1zM12 4a4 4 0 0 1 7 3 4 4 0 0 1 1 7 4 4 0 0 1-5 5 3 3 0 0 1-3 1z',
   chat: 'M4 5h16v11H10l-5 4v-4H4z',
+  laptop: 'M6 5h12a1 1 0 0 1 1 1v9H5V6a1 1 0 0 1 1-1zM2.5 19h19',
   atur: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+  next: 'M9 5l7 7-7 7',
   check: 'M5 12.5l4.5 4.5L19 7.5',
 };
-const NAV = [['hari', 'Hari ini'], ['catatan', 'Catatan'], ['ingatan', 'Ingatan'], ['chat', 'Chat'], ['atur', 'Atur']];
+const NAV = [['hari', 'Hari ini'], ['catatan', 'Catatan'], ['ingatan', 'Ingatan'], ['chat', 'Chat'], ['laptop', 'Laptop'], ['atur', 'Atur']];
 const KINDS = { jadwal: 'Jadwal', tugas: 'Tugas', tempat: 'Tempat', peluang: 'Lomba & peluang', kerja: 'Kerjaan' };
 const ONE = { jadwal: 'jadwal', tugas: 'tugas', tempat: 'tempat', peluang: 'lomba atau peluang' };
 const DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'], DAYS_LONG = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -129,7 +131,7 @@ async function send(what, body, said) {
 let toastTimer;
 function toast(text, act, run) {
   const t = $('#toast');
-  t.replaceChildren(h('span', {}, text), act && h('button', { type: 'button', onclick: () => { t.hidden = true; run(); } }, act));
+  t.replaceChildren(...[h('span', {}, text), act && h('button', { type: 'button', onclick: () => { t.hidden = true; run(); } }, act)].filter(Boolean));
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, act ? 7000 : 4000);
@@ -142,7 +144,7 @@ addEventListener('hashchange', () => { draw(); main.scrollTop = 0; if (at() === 
 
 function draw(quiet) {
   const top = main.scrollTop;
-  $('#nav').replaceChildren(...NAV.map(([n, name]) => h('button', { type: 'button', 'aria-current': n === part() && 'page', onclick: () => { location.hash = n === 'catatan' ? lastKind : n; } }, h('i', {}, icon(n)), h('span', {}, name))));
+  $('#nav').replaceChildren(...NAV.map(([n, name]) => h('button', { type: 'button', class: n, 'aria-current': (n === part() || n === 'atur' && part() === 'laptop' && !matchMedia('(min-width:860px)').matches) && 'page', onclick: () => { location.hash = n === 'catatan' ? lastKind : n; } }, h('i', {}, icon(n)), h('span', {}, name))));
   const chip = $('#chip'), m = D?.model;
   chip.hidden = !D?.owner;
   if (m) {
@@ -152,7 +154,7 @@ function draw(quiet) {
     chip.onclick = () => { location.hash = 'model'; };
   }
   $('#add').hidden = !D?.owner || !!off || !['hari', 'catatan', 'ingatan'].includes(part()) || at() === 'kerja';
-  const view = !D ? nothing() : !D.owner ? begin() : { hari: todayView, catatan: notesView, ingatan: memoryView, chat: chatsView, atur: settingsView }[part()]();
+  const view = !D ? nothing() : !D.owner ? begin() : { hari: todayView, catatan: notesView, ingatan: memoryView, chat: chatsView, laptop: laptopView, atur: settingsView }[part()]();
   main.replaceChildren(...[off && D && h('p', { class: 'warn' }, state === 'menyala' ? 'Asisten sedang menyala…' : `Tanpa sambungan ke PC. Ini keadaan terakhir (${ago(off)}); mengubah perlu sambungan.`), ...[view].flat()].filter(Boolean));
   if (quiet) main.scrollTop = top;
 }
@@ -367,6 +369,71 @@ function kindOf(c, kind) {
   show(form, 'input');
 }
 
+// ----------------------------------------------------------------------------------------- the PC itself
+let L = null, lapAsked = 0, lapDoing = '';
+async function lookAtPC(anew) {
+  lapAsked = Date.now();
+  if (anew) lapDoing = 'baru';
+  try {
+    L = await api(anew ? 'laptop?baru' : 'laptop');
+  } catch (e) {
+    if (!(e instanceof Problem)) toast(e.message);
+  }
+  lapDoing = '';
+  if (part() === 'laptop') draw(true);
+}
+/** changes one thing; on Windows somebody may have to allow it on the screen of the PC */
+async function onPC(body, key, said) {
+  lapDoing = key;
+  draw(true);
+  try {
+    L = await api('laptop', body);
+    if (said) toast(said);
+  } catch (e) {
+    toast(e instanceof Problem ? 'Perlu sambungan ke PC. Coba lagi sebentar lagi.' : e.message);
+  }
+  lapDoing = '';
+  draw(true);
+}
+const comma = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+const TO = { mati: 'Matikan', manual: 'Hanya saat perlu', nyala: 'Nyalakan', otomatis: 'Nyalakan' };
+
+function laptopView() {
+  if (!off && Date.now() - lapAsked > 55_000 && !lapDoing) lookAtPC();
+  if (!L) return [h('p', { class: 'big' }, 'Laptop'), h('p', { class: 'empty' }, off ? 'Perlu sambungan ke PC.' : 'Memeriksa apa saja yang jalan… beberapa detik.')];
+  const f = L.facts, busy = !!lapDoing || !!off, asks = L.windows && !L.admin;
+  const out = [h('p', { class: 'big' }, f.os), h('p', { class: 'sub' }, [
+    f.battery && `Baterai masih ${f.battery.health}% dari waktu baru${f.battery.cycles ? `, ${f.battery.cycles} siklus` : ''}`, f.plan_name && `rencana daya: ${f.plan_name}`,
+  ].filter(Boolean).join(' · '))];
+  const can = L.advice.filter((a) => !a.told), told = L.advice.filter((a) => a.told);
+  const one = (a) => h('div', { class: 'in tip' },
+    h('div', { class: 'top' }, h('b', {}, a.title), a.cost && h('span', { class: 'note' }, a.cost)),
+    h('div', {}, a.what, a.why && ` ${a.why}`),
+    a.loses && h('div', { class: 'note' }, a.loses.startsWith('Tidak') ? a.loses : `Yang hilang: ${a.loses[0].toLowerCase()}${a.loses.slice(1)}`),
+    h('div', { class: 'acts' }, !a.told && h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => onPC({ do: 'ubah', id: a.id, to: a.to }, a.id, 'Sudah. Bisa dikembalikan di bawah.') },
+      lapDoing === a.id ? (asks && !a.id.startsWith('mulai:HKEY_USERS') ? 'Tekan Ya di layar laptop…' : 'Sebentar…') : a.id.startsWith('daya:') ? 'Pakai Balanced' : TO[a.to] ?? 'Ubah'),
+    h('button', { class: 'btn plain', type: 'button', disabled: busy, onclick: () => onPC({ do: 'biarkan', id: a.id }, 'x') }, a.told ? 'Mengerti' : 'Biarkan')));
+  const safe = can.filter((a) => a.safe), think = can.filter((a) => !a.safe);
+  if (safe.length) out.push(h('h2', {}, 'Bisa dimatikan, tidak ada yang terasa hilang'), h('div', { class: 'card' }, safe.map(one)));
+  if (think.length) out.push(h('h2', {}, 'Bisa dimatikan kalau tidak dipakai'), h('div', { class: 'card' }, think.map(one)));
+  if (told.length) out.push(h('h2', {}, 'Perlu dilihat'), h('div', { class: 'card' }, told.map(one)));
+  if (!can.length && !told.length) out.push(h('div', { class: 'card' }, h('p', { class: 'note' }, 'Tidak ada yang perlu dimatikan.')));
+  else if (asks) out.push(h('p', { class: 'note' }, 'Untuk layanan, Windows meminta izin di layar laptop: tekan Ya di sana.'));
+  const long = L.days < 0.05 ? 'baru mulai diamati, besok lebih berarti' : `rata-rata ${L.days < 1 ? `${Math.max(1, Math.round(L.days * 24))} jam` : `${comma(L.days)} hari`} terakhir`;
+  const most = Math.max(200, ...L.rows.map((r) => r.ram));
+  out.push(h('h2', {}, `Yang paling banyak memakai (${long})`), h('div', { class: 'card' }, L.rows.slice(0, 12).map((r) => h('div', { class: 'use' },
+    h('div', { class: 'top' }, h('span', {}, r.title), h('span', { class: 'note' }, `${comma(r.cpu)}% · ${r.ram} MB`)), h('i', { style: `width:${Math.max(1, Math.round(100 * r.ram / most))}%` })))));
+  if (L.starters.length) out.push(h('h2', {}, L.windows ? 'Ikut menyala bersama Windows' : 'Ikut menyala bersama desktop'), h('div', { class: 'card' }, L.starters.map((s) => h('div', { class: 'row' },
+    h('div', { class: 'g' }, h('b', {}, s.title), h('small', {}, [s.keep && 'dilindungi', s.opened && `terakhir dibuka ${ago(s.opened * 1000)}`].filter(Boolean).join(' · '))),
+    h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', 'aria-label': `${s.title} ikut menyala`, checked: s.on, disabled: busy || s.keep && s.on, onchange: (e) => onPC({ do: 'ubah', id: s.id, to: e.target.checked ? 'nyala' : 'mati' }, s.id) }), h('i'))))));
+  if (L.changes.length) out.push(h('h2', {}, 'Yang sudah diubah'), h('div', { class: 'card' }, L.changes.map((c) => h('div', { class: 'row' },
+    h('div', { class: 'g' }, h('b', {}, c.title), h('small', {}, `${ago(c.at * 1000)} · ${c.id.startsWith('daya:') ? 'rencana daya diganti' : `${c.was} → ${c.now}`}`)),
+    c.undone ? h('span', { class: 'note' }, 'dikembalikan') : h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => onPC({ do: 'kembalikan', id: c.id, at: c.at }, `k${c.at}${c.id}`, 'Dikembalikan') }, lapDoing === `k${c.at}${c.id}` ? 'Sebentar…' : 'Kembalikan')))));
+  out.push(h('div', { class: 'acts', style: 'margin:18px auto 0' }, h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => { lookAtPC(true); draw(true); } }, lapDoing === 'baru' ? 'Memeriksa…' : 'Periksa ulang'), h('a', { class: 'btn', href: '/' }, 'Tanya asisten')),
+    h('p', { class: 'note' }, 'Diamati di laptop ini saja dan disimpan 14 hari. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan HomeSuite dilindungi. Tidak ada yang berubah sebelum Anda menekan tombolnya.'));
+  return out;
+}
+
 // ---------------------------------------------------------------------------------------- settings
 const beforeWords = () => { const n = D.settings.before; return n ? (n % 60 ? `${n} menit` : `${n / 60} jam`) : 'malam sebelumnya'; };
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1e6)} MB`);
@@ -378,7 +445,8 @@ function settingsView() {
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ringkasan pagi'), h('small', {}, 'Hanya dikirim kalau ada isinya.')), s.morning && h('input', { type: 'time', 'aria-label': 'Jam ringkasan pagi', value: s.morning, disabled: !!off, onchange: (e) => e.target.value && send('atur', { morning: e.target.value }, 'Disimpan') }), toggle('Ringkasan pagi', s.morning, (on) => send('atur', { morning: on ? '06:30' : '' }))),
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Ingatkan sebelum jadwal'), h('small', {}, 'Selain malam sebelumnya, pukul 19.00.')), h('select', { 'aria-label': 'Ingatkan sebelum jadwal', disabled: !!off, onchange: (e) => send('atur', { before: +e.target.value }, 'Disimpan') }, [[0, 'Tidak'], [15, '15 menit'], [30, '30 menit'], [60, '1 jam'], [120, '2 jam'], [180, '3 jam']].map(([v, n]) => h('option', { value: String(v), selected: s.before === v }, n)))),
     h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Beri tahu yang dicatat'), h('small', {}, 'Pesan kecil tanpa bunyi di obrolan asisten; balas "hapus" kalau salah.')), toggle('Beri tahu yang dicatat', s.tells, (on) => send('atur', { tells: on }))),
-    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Buka foto, suara, dan video'), h('small', {}, 'Di chat yang dibaca: poster acara, pesan suara, reels. Kalau mati, hanya tulisannya yang dibaca.')), toggle('Buka foto, suara, dan video', s.opens, (on) => send('atur', { opens: on }))))];
+    h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Buka foto, suara, dan video'), h('small', {}, 'Di chat yang dibaca: poster acara, pesan suara, reels. Kalau mati, hanya tulisannya yang dibaca.')), toggle('Buka foto, suara, dan video', s.opens, (on) => send('atur', { opens: on }))),
+    h('a', { class: 'row', href: '#laptop' }, h('div', { class: 'g' }, h('b', {}, 'Periksa laptop'), h('small', {}, 'Apa yang jalan, berapa yang dipakai, dan apa yang bisa dimatikan.')), icon('next')))];
   // the model on this PC
   const busy = !!m.doing, hearing = busy && m.ears.state.phase === 'mengunduh', st = hearing ? m.ears.state : m.state;
   out.push(h('h2', { id: 'model' }, 'AI di laptop ini'));
