@@ -94,7 +94,7 @@ jobs:
           python -u build/asisten/nyata.py C:\hs\HomeSuite-Server bahan/poster.jpg bahan/suara.wav
           $code = $LASTEXITCODE
           Write-Host "::group::log"
-          Get-Content C:\hs\HomeSuite-Server\data\logs\homesuite.log | Select-String "asisten" | Select-Object -Last 600
+          Get-Content C:\hs\HomeSuite-Server\data\logs\homesuite.log | Where-Object { $_ -match "asisten" } | Select-Object -Last 600 | ForEach-Object { Write-Host $_ }
           Write-Host "::endgroup::"
           ./build/hs.ps1 stop C:\hs\HomeSuite-Server
           exit $code

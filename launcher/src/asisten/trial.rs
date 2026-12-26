@@ -210,7 +210,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let mut must = false;
         let (mut done, mut nudged) = (String::new(), false);
         let mut used: Vec<String> = vec![];
-        let mut read = format!("{rules}\n{ask}\n").to_lowercase();
+        let mut read = talk::Read::new(&format!("{rules}\n{ask}"));
         if let Some(
             o @ (super::orders::Order::Done(_)
             | super::orders::Order::Cancel(_)
@@ -302,8 +302,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 if c.name != "browser" && !talk::LOOKS.contains(&c.name.as_str()) {
                     done = got.clone();
                 }
-                read.push_str(&got.to_lowercase());
-                read.push('\n');
+                read.add(&c.name, &got);
                 msgs.push(
                     json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
                 );
@@ -548,7 +547,7 @@ pub fn main(args: &[String]) -> i32 {
 
 /// The assistant's browser: one of this PC, on pages of its own
 fn browser(dir: &str) -> i32 {
-    use super::browser::{in_the_words, never, weighs, Browser, Page, Password};
+    use super::browser::{along_with, amiss, in_the_words, never, weighs, Browser, Page, Password};
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
     std::env::set_var("ASISTEN_BROWSER_LOCAL", "1");
@@ -573,6 +572,8 @@ fn browser(dir: &str) -> i32 {
                     "/" => include_str!("uji-toko.html").to_string(),
                     "/cari" => format!("<title>Hasil</title><h1>Hasil untuk {}</h1><p>SSD 1TB Rp899.000</p><a href='/' target='_blank'>Kembali ke toko</a>", path.split("q=").nth(1).unwrap_or("").replace('+', " ")),
                     "/pesan" => "<title>Terima kasih</title><h1>Pesanan diterima</h1>".into(),
+                    // draws its button anew at each press, as many pages do
+                    "/ulang" => "<title>Ulang</title><div id='a'></div><script>let k = 0; const g = () => { a.innerHTML = `<p>Ditekan ${k++} kali</p><button type='button' onclick='g()'>Tambah</button><button type='button'>Lain</button>`; }; g()</script>".into(),
                     "/masuk" => "<title>Masuk</title><h1>Masuk ke akun</h1><form action='/masuk' method='post'><input name='email' placeholder='Email'><input type='password' name='sandi' placeholder='Kata sandi'><button>Masuk</button></form>".into(),
                     _ => String::new(),
                 };
@@ -621,10 +622,15 @@ fn browser(dir: &str) -> i32 {
         r.find("Kami memakai cookie") < r.find("# Toko Uji"),
     );
     ok("a table", r.contains("SSD 1TB | Rp899.000"));
+    let was = (n("Nama"), n("Kota"), n("Pesan sekarang"));
     let r = b.press("", n("Tolak"));
     ok(
         "the window is gone",
         r.as_ref().is_ok_and(|r| !r.contains("Kami memakai cookie")),
+    );
+    ok(
+        "every number stays with its thing",
+        was == (n("Nama"), n("Kota"), n("Pesan sekarang")) && was.0 > 0 && n("Tolak") == 0,
     );
     ok(
         "choosing",
@@ -641,6 +647,22 @@ fn browser(dir: &str) -> i32 {
             .is_ok_and(|r| r.contains("\"Setuju syarat\" ☑")),
     );
     let thing = |name: &str| b.thing(n(name)).map(|t| t.0).unwrap_or_default();
+    let all = b.things_now("").unwrap_or_default();
+    ok(
+        "the form as it is",
+        thing("Kota").value == "Bandung"
+            && thing("Setuju").on
+            && amiss(
+                &along_with(&thing("Pesan sekarang"), &all),
+                "pesan SSD atas nama Dedy, kota Bandung",
+            ) == [format!("[{}] Nama masih kosong", was.0)]
+            && amiss(
+                &along_with(&thing("Pesan sekarang"), &all),
+                "pesan SSD, kota Jakarta",
+            )
+            .len()
+                == 2,
+    );
     ok(
         "a password is never filled in",
         never(&thing("Kata sandi")).is_some() && never(&thing("Cari produk")).is_none(),
@@ -695,6 +717,23 @@ fn browser(dir: &str) -> i32 {
         b.press("", n("Kembali ke toko"))
             .is_ok_and(|r| r.contains("Alamat: ") && r.contains("Toko Uji")),
     );
+    ok(
+        "the same page once more: the same numbers",
+        was == (n("Nama"), n("Kota"), n("Pesan sekarang")),
+    );
+    let r = b.go("", &format!("{at}/ulang"));
+    let was = (n("Tambah"), n("Lain"));
+    ok(
+        "what is drawn anew keeps its number",
+        r.is_ok_and(|r| r.contains("Ditekan 0 kali"))
+            && b.press("", was.0)
+                .is_ok_and(|r| r.contains("Ditekan 1 kali"))
+            && b.press("", was.0)
+                .is_ok_and(|r| r.contains("Ditekan 2 kali"))
+            && was == (n("Tambah"), n("Lain"))
+            && was == (1, 2),
+    );
+    let _ = b.go("", &at);
     let p = b.picture("");
     ok(
         "a picture",

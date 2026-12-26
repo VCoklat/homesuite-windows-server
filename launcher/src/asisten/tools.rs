@@ -83,6 +83,13 @@ fn name_in(want: &str) -> (Vec<&str>, &'static str) {
     (l, net)
 }
 
+/// "Pak Andi rapat": the words that name a chat, and the others; without "pak", "chat" and the like
+fn whose<'a>(word: &'a str, is_name: impl Fn(&str) -> bool) -> (Vec<&'a str>, Vec<&'a str>) {
+    word.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !name_in(&w.to_lowercase()).0.is_empty())
+        .partition(|w| is_name(w))
+}
+
 /// Is this word a part of the name? Short ones have to be a whole word or its beginning.
 fn called(word: &str, name: &str) -> bool {
     let n = word.chars().count();
@@ -470,37 +477,60 @@ impl Asisten {
                 return self.read_chat(word, "", "").await;
             }
         }
-        let mut filter = json!({"limit": 25, "types": ["m.room.message"]});
+        let of = |name: &str| -> Vec<String> {
+            let l = self.chats_named(name);
+            l.into_iter().map(|r| r.0).collect()
+        };
+        // all words together, then each alone
+        let apart = |w: &str| -> Vec<String> {
+            let mut l = vec![w.to_string()];
+            if w.split_whitespace().count() > 1 {
+                let long = w.split_whitespace().filter(|w| w.chars().count() > 3);
+                l.extend(long.map(String::from));
+            }
+            l
+        };
+        // in which chats, and for what
+        let mut tries: Vec<(Vec<String>, String)> = vec![];
+        let mut named = String::new();
         if !chat.is_empty() {
-            let rooms: Vec<String> = self.chats_named(chat).into_iter().map(|r| r.0).collect();
+            let rooms = of(chat);
             if rooms.is_empty() {
                 return Err(format!("tidak ada chat bernama {chat}"));
             }
-            filter["rooms"] = json!(rooms);
+            tries.extend(apart(word).into_iter().map(|w| (rooms.clone(), w)));
+            named = chat.into();
+        } else {
+            let (names, rest) = whose(word, |w| !of(w).is_empty());
+            if !names.is_empty() && !rest.is_empty() {
+                named = names.join(" ");
+                let rooms = of(&named);
+                let l = apart(&rest.join(" ")).into_iter();
+                tries.extend(l.map(|w| (rooms.clone(), w)));
+            }
+            // everywhere but in the talks with the assistant itself: this very question stands there
+            let rooms: Vec<String> = {
+                let l = self.rooms.lock().unwrap();
+                let l = l.iter().filter(|(_, r)| !r.talk);
+                l.map(|(id, _)| id.clone()).collect()
+            };
+            tries.extend(apart(word).into_iter().map(|w| (rooms.clone(), w)));
         }
-        let ask = |w: &str| {
-            json!({"search_categories": {"room_events": {"search_term": w, "order_by": "recent", "filter": filter,
+        let ask = |rooms: &[String], w: &str| {
+            json!({"search_categories": {"room_events": {"search_term": w, "order_by": "recent",
+                   "filter": {"limit": 25, "types": ["m.room.message"], "rooms": rooms},
                    "event_context": {"before_limit": 1, "after_limit": 1, "include_profile": true}}}})
         };
         let owner = self.owner();
         let mut found: Vec<Value> = vec![];
-        // all words together, then each alone
-        let mut tries = vec![word.to_string()];
-        if word.split_whitespace().count() > 1 {
-            tries.extend(
-                word.split_whitespace()
-                    .filter(|w| w.chars().count() > 3)
-                    .map(String::from),
-            );
-        }
-        for w in tries {
+        for (rooms, w) in tries.into_iter().filter(|t| !t.0.is_empty()) {
             let v = self
                 .mx
                 .call(
                     As::Person(&owner),
                     Method::POST,
                     "/_matrix/client/v3/search",
-                    Some(ask(&w)),
+                    Some(ask(&rooms, &w)),
                 )
                 .await
                 .map_err(|e| e.to_string())?;
@@ -526,16 +556,17 @@ impl Asisten {
             }
             let name = self.name_of(&room);
             let people = f["context"]["profile_info"].clone();
+            // the chat server does not always say who they are
+            let there = {
+                let l = self.rooms.lock().unwrap();
+                l.get(&room).map(|r| r.people.clone()).unwrap_or_default()
+            };
             let line = |e: &Value| {
                 let who = e["sender"].as_str().unwrap_or("");
-                let mut names = std::collections::BTreeMap::new();
-                names.insert(
-                    who.to_string(),
-                    people[who]["displayname"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_string(),
-                );
+                let told = people[who]["displayname"].as_str();
+                let n = told.filter(|n| !n.is_empty()).map(str::to_string);
+                let n = n.or_else(|| there.get(who).cloned()).unwrap_or_default();
+                let names = std::collections::BTreeMap::from([(who.to_string(), n)]);
                 self.line(e, who, &owner, &names).map(|l| {
                     format!(
                         "  {}: {}\n",
@@ -569,7 +600,17 @@ impl Asisten {
             }
         }
         if out.is_empty() {
-            return Ok(format!("Tidak ada pesan dengan kata \"{word}\"."));
+            // the word is the model's own: what was written there says it in others
+            if !named.is_empty() {
+                if let Ok(t) = self.read_chat(&named, "", "").await {
+                    return Ok(format!(
+                        "Tidak ada pesan dengan kata \"{word}\". Isi chat itu seminggu terakhir:\n{t}"
+                    ));
+                }
+            }
+            return Ok(format!(
+                "Tidak ada pesan dengan kata \"{word}\". Coba satu kata lain, atau baca_chat."
+            ));
         }
         Ok(out)
     }
@@ -1089,6 +1130,18 @@ mod tests {
         assert!(called("andi", "pak andi (maju jaya)") && called("and", "pak andi"));
         assert!(called("ui", "alumni ui 2015") && !called("ui", "suite kerja"));
         assert!(!called("an", "rina andriani") && called("jaya", "cv jayabaya"));
+    }
+
+    #[test]
+    fn whose_chat_and_what_in_it() {
+        let is = |w: &str| ["andi", "sinta"].contains(&w.to_lowercase().as_str());
+        assert_eq!(whose("Pak Andi rapat", is), (vec!["Andi"], vec!["rapat"]));
+        assert_eq!(
+            whose("chat wa Sinta, kado natal", is),
+            (vec!["Sinta"], vec!["kado", "natal"])
+        );
+        assert_eq!(whose("rapat", is), (vec![], vec!["rapat"]));
+        assert_eq!(whose("Pak Andi", is), (vec!["Andi"], vec![]));
     }
 
     #[test]

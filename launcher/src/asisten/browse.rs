@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::browser::{in_the_words, never, settles, weighs, Password, Thing};
+use super::browser::{
+    along_with, amiss, fits, in_the_words, never, settles, weighs, Password, Thing,
+};
 use super::talk::Draft;
 use super::tools::host_of;
 use super::{docs, Asisten, OWN};
@@ -17,13 +19,13 @@ use hyper::Method;
 const WAIT: Duration = Duration::from_secs(600);
 const REFUSED: &str = "pemilik tidak mengizinkannya";
 
-/// what was allowed, and what was filled in, while one answer is worked on
+/// what was allowed while one answer is worked on
 #[derive(Default)]
 pub struct Leave {
     /// sites on which the person's own details may be filled in
     fills: Vec<String>,
-    /// for the question before it is sent: name and content
-    filled: Vec<(String, String)>,
+    /// buttons whose form was not in order when they were to be pressed: this is said once
+    checked: Vec<(String, usize)>,
     /// something was sent, ordered or changed on a page, after a yes
     pub sent: bool,
     /// the person said no to something
@@ -292,13 +294,34 @@ impl Asisten {
         } else {
             s("teks")
         };
+        let mut act = act;
         let mut weighty = false;
         if ["klik", "isi", "pilih"].contains(&act.as_str()) {
-            let (t, url) = b.thing(n).ok_or(
+            let (was, url) = b.thing(n).ok_or(
                 "nomor itu tidak ada di halaman yang terakhir. Pakai nomor yang terlihat di situ",
             )?;
+            // the page as it is now: what it says is what goes out
+            let (b2, own2) = (b.clone(), own.clone());
+            let all = tokio::task::spawn_blocking(move || b2.things_now(&own2))
+                .await
+                .map_err(|e| e.to_string())??;
+            let t = all
+                .iter()
+                .find(|x| x.n == n && x.kind == was.kind)
+                .cloned()
+                .ok_or("halamannya sudah berganti sendiri, jadi nomor itu tidak berlaku lagi. Buka lagi halamannya dengan aksi buka")?;
+            fits(&act, &t, &text, &all)?;
+            act = in_truth(&act, &t).into();
+            if act == "klik" && weighs(&t) && settles(&t) {
+                let l = amiss(&along_with(&t, &all), asked);
+                let it = (url.clone(), n);
+                if !l.is_empty() && !leave.checked.contains(&it) {
+                    leave.checked.push(it);
+                    return Err(format!("belum ditekan, karena {}. Isi dulu yang diketahui dari permintaan pemilik; yang memang tidak perlu, biarkan. Lalu tekan [{n}] sekali lagi", l.join("; ")));
+                }
+            }
             let (site, title) = (site(&url), b.title());
-            if let Some(question) = weigh(&act, &t, &site, &text, asked, leave)? {
+            if let Some(question) = weigh(&act, &t, &site, &text, asked, leave, &all)? {
                 draft
                     .part(&format!(
                         "*Di halaman {} ({site})*",
@@ -314,17 +337,9 @@ impl Asisten {
                 }
                 if act == "klik" {
                     weighty = settles(&t);
-                    if weighty {
-                        leave.filled.clear();
-                    }
                 } else {
                     leave.fills.push(site);
                 }
-            }
-            if act != "klik" && ["isian", "pilihan"].contains(&t.kind.as_str()) && !t.search {
-                let name = calm(&t.label);
-                leave.filled.retain(|f| f.0 != name);
-                leave.filled.push((name, docs::cut(&text, 200)));
             }
         }
         if act == "foto" {
@@ -359,6 +374,45 @@ impl Asisten {
     }
 }
 
+/// To choose a button is to press it, whatever a model calls it: it is asked about in the same way
+fn in_truth<'a>(act: &'a str, t: &Thing) -> &'a str {
+    if ["isi", "pilih"].contains(&act) && !["isian", "pilihan"].contains(&t.kind.as_str()) {
+        "klik"
+    } else {
+        act
+    }
+}
+
+/// a form as the page has it now, for the one who is asked
+fn stands(form: &[&Thing]) -> String {
+    let (mut lines, mut empty) = (vec![], vec![]);
+    for x in form {
+        let name = calm(&x.label);
+        match x.kind.as_str() {
+            "centang" if x.what == "radio" => {
+                if x.on {
+                    lines.push(format!("- {name}: dipilih"));
+                }
+            }
+            "centang" => lines.push(format!(
+                "- {name}: {}",
+                if x.on { "dicentang" } else { "tidak dicentang" }
+            )),
+            _ if x.value.is_empty() => empty.push(name),
+            _ => lines.push(format!("- {name}: {}", calm(&docs::cut(&x.value, 200)))),
+        }
+    }
+    lines.truncate(25);
+    if !empty.is_empty() {
+        lines.push(format!("- Masih kosong: {}", empty.join(", ")));
+    }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nIsi formulirnya:\n{}", lines.join("\n"))
+    }
+}
+
 /// May this be done? If the person is to be asked first: with which words.
 fn weigh(
     act: &str,
@@ -367,6 +421,7 @@ fn weigh(
     text: &str,
     asked: &str,
     leave: &Leave,
+    all: &[Thing],
 ) -> Result<Option<String>, String> {
     if let Some(why) = never(t) {
         return Err(why.into());
@@ -384,16 +439,14 @@ fn weigh(
     if act != "klik" || !weighs(t) {
         return Ok(None);
     }
-    let filled: String = leave
-        .filled
-        .iter()
-        .map(|(k, v)| format!("\n- {k}: {}", calm(v)))
-        .collect();
-    Ok(Some(if filled.is_empty() {
-        format!("Boleh saya tekan **{name}** di **{site}**?")
+    let form = if t.kind == "tombol" {
+        stands(&along_with(t, all))
     } else {
-        format!("Boleh saya tekan **{name}** di **{site}**?\n\nYang sudah saya isi:{filled}")
-    }))
+        String::new()
+    };
+    Ok(Some(format!(
+        "Boleh saya tekan **{name}** di **{site}**?{form}"
+    )))
 }
 
 #[cfg(test)]
@@ -411,8 +464,33 @@ mod tests {
         };
         let ask = "pesan di toko atas nama Dedy Van";
         let mut l = Leave::default();
-        let w =
-            |act: &str, t: &Thing, text: &str, l: &Leave| weigh(act, t, "toko.id", text, ask, l);
+        let page = [
+            Thing {
+                value: "Dedy Van".into(),
+                form: 1,
+                ..t("isian", "Nama", "text nama", "")
+            },
+            Thing {
+                form: 1,
+                ..t("isian", "Alamat", "text alamat", "")
+            },
+            Thing {
+                form: 1,
+                ..t("centang", "Setuju syarat", "checkbox", "")
+            },
+            Thing {
+                form: 1,
+                ..t("isian", "Kata sandi", "password sandi", "")
+            },
+            Thing {
+                value: "lain".into(),
+                form: 2,
+                ..t("isian", "Buletin", "text surel", "")
+            },
+        ];
+        let w = |act: &str, t: &Thing, text: &str, l: &Leave| {
+            weigh(act, t, "toko.id", text, ask, l, &page)
+        };
         // his own words go in, others only with his leave, and a password never
         assert_eq!(
             w("isi", &t("isian", "Nama", "text nama", ""), "Dedy Van", &l),
@@ -436,7 +514,6 @@ mod tests {
         .is_err());
         assert!(w("isi", &t("isian", "Kode", "text otp", ""), "123456", &l).is_err());
         l.fills.push("toko.id".into());
-        l.filled.push(("Nama".into(), "Dedy Van".into()));
         assert_eq!(
             w(
                 "isi",
@@ -446,11 +523,21 @@ mod tests {
             ),
             Ok(None)
         );
-        // what sends, buys or deletes, with what was filled in
-        assert!(w("klik", &t("tombol", "Lanjut", "", "post"), "", &l)
-            .unwrap()
-            .unwrap()
-            .contains("- Nama: Dedy Van"));
+        // what sends, buys or deletes, with what stands in its form
+        let lanjut = Thing {
+            form: 1,
+            ..t("tombol", "Lanjut", "", "post")
+        };
+        assert_eq!(
+            w("klik", &lanjut, "", &l).unwrap().unwrap(),
+            "Boleh saya tekan **Lanjut** di **toko.id**?\n\nIsi formulirnya:\n- Nama: Dedy Van\n- Setuju syarat: tidak dicentang\n- Masih kosong: Alamat"
+        );
+        // by whatever name it is pressed
+        for act in ["isi", "pilih", "klik"] {
+            assert_eq!(in_truth(act, &lanjut), "klik");
+        }
+        assert_eq!(in_truth("pilih", &t("pilihan", "Kota", "", "")), "pilih");
+        assert_eq!(in_truth("isi", &t("isian", "Nama", "", "")), "isi");
         for label in [
             "Bayar sekarang",
             "Hapus akun",

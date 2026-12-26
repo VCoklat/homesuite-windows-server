@@ -262,9 +262,22 @@ fn holder(wikitext: &str) -> Option<String> {
 fn wiki(lang: &str, word: &str) -> Result<Vec<Hit>, String> {
     // the whole beginning of each, and the box beside it
     let url = format!("https://{lang}.wikipedia.org/w/api.php?action=query&format=json&utf8=1&generator=search&gsrsearch={}&gsrlimit=4&prop=extracts%7Crevisions&exintro=1&explaintext=1&exlimit=4&rvprop=content&rvslots=main&rvsection=0", enc(word));
-    let t = get(&url, OURSELVES, false, 15)?;
-    let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
-    Ok(wiki_hits(lang, &v, word))
+    // now and then it brings nothing at first, and all of it a moment later
+    let mut last = Ok(vec![]);
+    for wait in [0, 900] {
+        std::thread::sleep(Duration::from_millis(wait));
+        last = get(&url, OURSELVES, false, 15).and_then(|t| {
+            let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+            match v["error"]["info"].as_str() {
+                Some(e) => Err(e.to_string()),
+                None => Ok(wiki_hits(lang, &v, word)),
+            }
+        });
+        if last.as_ref().is_ok_and(|l| !l.is_empty()) {
+            break;
+        }
+    }
+    last
 }
 
 /// how well a title fits what was looked for; 0 if it shares no word with it ("kapolri")

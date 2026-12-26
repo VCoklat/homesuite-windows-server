@@ -472,6 +472,7 @@ pub const ONLY_SAID: &str = "[Pesan sistem, bukan dari pemilik: kamu baru menuli
 pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu belum ada tombol kirim, pesan, atau daftar yang ditekan, jadi itu belum terjadi. Lanjutkan dengan alat browser sampai tombolnya ditekan, atau katakan dengan jujur bahwa belum selesai dan kenapa.]";
 /// a password that stands among other things on a page is no reason to stop
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
+pub const NOTHING_FOUND: &str = "[Pesan sistem, bukan dari pemilik: pencariannya sedang gagal. Katakan begitu, dan bahwa bisa dicoba lagi nanti.";
 /// for a model that falls silent once a tool has answered
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
 pub const LOOK_AT_IT: &str =
@@ -812,15 +813,39 @@ fn looked_up(used: &[String]) -> bool {
         .any(|u| ["cari_web", "buka_halaman"].contains(&u.as_str()))
 }
 
+/// what an answer can rest on
+#[derive(Clone, Debug, Default)]
+pub struct Read {
+    /// all that the model was told and that the tools brought, in small letters; not what it said itself
+    text: String,
+    /// something came from the web
+    web: bool,
+}
+
+impl Read {
+    pub fn new(told: &str) -> Read {
+        Read {
+            text: told.to_lowercase() + "\n",
+            web: false,
+        }
+    }
+
+    pub fn add(&mut self, tool: &str, got: &str) {
+        self.text.push_str(&got.to_lowercase());
+        self.text.push('\n');
+        self.web |= looked_up(&[tool.to_string()]) && !got.starts_with("Gagal");
+    }
+}
+
 /// What a model is told that answers without having done what was asked, if that is so. `missing`: the tools of which it
-/// takes one; `read`: what the tools brought, in small letters
+/// takes one
 pub fn nudge(
     asked: &str,
     missing: Option<&[&str]>,
     said: &str,
     used: &[String],
     did: bool,
-    read: &str,
+    read: &Read,
 ) -> Option<String> {
     if let Some(t) = missing.filter(|t| !used.iter().any(|u| t.contains(&u.as_str()))) {
         return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]", t.join(" atau ")));
@@ -833,7 +858,13 @@ pub fn nudge(
         return Some(ONLY_SAID.into());
     }
     if needs_the_web(asked) && looked_up(used) {
-        let l = unread(said, asked, read);
+        let l = unread(said, asked, &read.text);
+        if !l.is_empty() && !read.web {
+            return Some(format!(
+                "{NOTHING_FOUND} {} itu dari ingatanmu yang sudah lama, jadi jangan disebut.]",
+                l.join(", ")
+            ));
+        }
         if !l.is_empty() {
             return Some(format!("[Pesan sistem, bukan dari pemilik: {} tidak ada di hasil yang kamu baca, jadi itu dari ingatanmu yang sudah lama. Buka salah satu hasilnya dengan buka_halaman, lalu jawab dari isinya. Kalau di situ juga tidak ada, katakan belum ketemu.]", l.join(", ")));
         }
@@ -1851,12 +1882,8 @@ impl Asisten {
             .join("\n");
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
-        // all that it was told, and that the tools bring, in small letters; not what it said itself
-        let mut read: String = msgs
-            .iter()
-            .filter(|m| m["role"] != "assistant")
-            .map(|m| words_of(m).to_lowercase() + "\n")
-            .collect();
+        let told_it = msgs.iter().filter(|m| m["role"] != "assistant");
+        let mut read = Read::new(&told_it.map(words_of).collect::<Vec<_>>().join("\n"));
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
@@ -1913,7 +1940,8 @@ impl Asisten {
                 // the way through a page is long, and small models stop to tell of each step
                 if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
                     told += 1;
-                    must = missing.is_some() || wants_doing(asked) || n == ONLY_SAID;
+                    must = !n.starts_with(NOTHING_FOUND)
+                        && (missing.is_some() || wants_doing(asked) || n == ONLY_SAID);
                     if tells() {
                         println!("   told: {n}");
                     }
@@ -1984,8 +2012,7 @@ impl Asisten {
                     return Err("stopped".into());
                 }
                 sources(&c.name, &got, &mut pages, &mut hits);
-                read.push_str(&got.to_lowercase());
-                read.push('\n');
+                read.add(&c.name, &got);
                 if tells() {
                     println!("   {} brought {:?}", c.name, docs::cut(&got, 1500));
                 }
@@ -2020,9 +2047,11 @@ impl Asisten {
             }
         }
         if mind.local && needs_the_web(asked) && looked_up(&used) {
-            let l = unread(&text, asked, &read);
-            if !l.is_empty() {
-                text.push_str(&format!("\n\n⚠️ {} tidak ada di halaman yang saya baca, jadi mungkin sudah tidak berlaku.", l.join(", ")));
+            let l = unread(&text, asked, &read.text).join(", ");
+            if !l.is_empty() && read.web {
+                text.push_str(&format!("\n\n⚠️ {l} tidak ada di halaman yang saya baca, jadi mungkin sudah tidak berlaku."));
+            } else if !l.is_empty() {
+                text.push_str(&format!("\n\n⚠️ Pencarian di internet sedang gagal. {l} hanya dari ingatan model, jadi mungkin sudah tidak berlaku."));
             }
         }
         let from = if pages.is_empty() { hits } else { pages };
@@ -2830,7 +2859,7 @@ mod tests {
             "Ini isinya: ...",
             &[],
             false,
-            ""
+            &Read::default()
         )
         .is_some());
         assert!(nudge(
@@ -2839,7 +2868,7 @@ mod tests {
             "File sudah dikirim.",
             &used,
             true,
-            ""
+            &Read::default()
         )
         .is_none());
     }
@@ -2873,7 +2902,7 @@ mod tests {
         assert!(announces("Klik tombol Pesan sekarang.", true));
         let n = |said: &str, used: &[&str]| {
             let used: Vec<String> = used.iter().map(|u| u.to_string()).collect();
-            nudge("cek dong", None, said, &used, false, "")
+            nudge("cek dong", None, said, &used, false, &Read::default())
         };
         assert_eq!(n("Memeriksa laptop sekarang.", &[]).unwrap(), ONLY_SAID);
         assert!(n("Cek kabelnya dulu.", &["cari_web"]).is_none());
@@ -2916,13 +2945,23 @@ mod tests {
             assert_eq!(unread(said, q, &read), want, "{said}");
         }
         let used = ["cari_web".to_string()];
-        let n =
-            |asked: &str, said: &str| nudge(asked, needs_tool(asked), said, &used, false, &read);
+        let mut all = Read::new("");
+        all.add("cari_web", &read);
+        let n = |asked: &str, said: &str| nudge(asked, needs_tool(asked), said, &used, false, &all);
         let who = "siapa presiden Indonesia sekarang?";
         assert!(n(who, "Presiden Indonesia saat ini adalah Joko Widodo.")
             .unwrap()
             .contains("Joko Widodo tidak ada di hasil"));
         assert!(n(who, "Prabowo Subianto.").is_none());
+        // the search failed: it is to say so, and not to try another page
+        let mut none = Read::new("");
+        none.add("cari_web", "Gagal: tidak ada hasil");
+        let said = "Presiden Indonesia saat ini adalah Joko Widodo.";
+        let t = nudge(who, needs_tool(who), said, &used, false, &none).unwrap();
+        assert!(
+            t.starts_with(NOTHING_FOUND) && t.contains("Joko Widodo"),
+            "{t}"
+        );
         // what may well be known by heart
         assert!(n("apa bedanya RAM dan VRAM?", "VRAM dipakai Nvidia Geforce.").is_none());
     }

@@ -238,6 +238,8 @@ fn inside(dir: &Path, deep: u8) -> Vec<PathBuf> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Thing {
+    /// its number on the page
+    pub n: usize,
     /// "tautan", "tombol", "isian", "pilihan", "centang"
     pub kind: String,
     pub label: String,
@@ -250,6 +252,14 @@ pub struct Thing {
     pub search: bool,
     /// it can be ticked, and is
     pub on: bool,
+    /// what stands in it, or which one is chosen; never a password
+    pub value: String,
+    /// what there is to choose from
+    pub options: Vec<String>,
+    /// the form that it is a part of, or 0
+    pub form: usize,
+    /// the page does not go on without it
+    pub needed: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -262,8 +272,23 @@ pub struct Page {
 }
 
 /// Reads the page as a person would see it. Runs in a world of its own: the page's own scripts see nothing of it.
-const LOOK: &str = r#"(() => {
-  const things = [], els = [], out = [];
+const LOOK: &str = r#"((prev) => {
+  const things = [], out = [];
+  // A number stays with its thing for as long as the page does, also where the page draws it anew, and when the same page
+  // is loaded once more: what was read a step ago still holds.
+  const at = location.origin + location.pathname, same = prev.at === at;
+  const hs = (globalThis.hs ??= { els: [], of: new WeakMap(), signs: same ? prev.signs : {}, next: same ? prev.next : 0 });
+  const number = (e, t) => {
+    let n = hs.of.get(e);
+    if (!n) {
+      const sign = [t.kind, t.label.slice(0, 50), e.name, e.id].join('|'), l = (hs.signs[sign] ??= []);
+      n = l.find((i) => !hs.els[i - 1]?.isConnected);
+      if (!n) l.push((n = ++hs.next));
+      hs.of.set(e, n);
+    }
+    hs.els[n - 1] = e;
+    return n;
+  };
   const flat = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
   const cut = (s, n) => (s.length > n ? s.slice(0, n) + '…' : s);
   const gone = (e) => { const s = getComputedStyle(e); return s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse'; };
@@ -285,16 +310,21 @@ const LOOK: &str = r#"(() => {
     const f = e.form ?? e.closest('form'), t = { kind: k, label: cut(name(e), k === 'tautan' ? 160 : 90) };
     if (k === 'tautan') t.href = e.href;
     if (k === 'isian') { t.what = [e.type, e.name, e.id, e.autocomplete].join(' ').toLowerCase(); t.search = looksUp(e); }
-    if (k === 'centang') t.on = e.checked ?? e.getAttribute('aria-checked') === 'true';
+    if (k === 'isian') t.value = /password/.test(t.what) ? '' : cut(flat(e.value ?? e.innerText), 200);
+    if (k === 'pilihan') { t.value = flat(e.selectedOptions[0]?.text); t.options = [...e.options].slice(0, 300).map((o) => flat(o.text)); }
+    if (k === 'centang') { t.on = e.checked ?? e.getAttribute('aria-checked') === 'true'; t.what = e.type || e.getAttribute('role') || ''; }
+    t.form = f ? [...document.forms].indexOf(f) + 1 : 0;
+    t.needed = !!e.required || e.getAttribute('aria-required') === 'true';
     if (k === 'tombol' && f && (e.type === 'submit' || e.type === 'image')) {
       t.sends = (e.formMethod || f.method || 'get').toLowerCase();
       const i = [...f.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),textarea')];
       t.search = i.length === 1 && looksUp(i[0]);
     }
-    things.push(t); els.push(e);
-    let s = `[${things.length}] ${k}${t.label ? ` "${t.label}"` : ''}`;
-    if (k === 'isian') { const v = /password/.test(t.what) ? '' : flat(e.value ?? e.innerText); if (v) s += ` berisi "${cut(v, 60)}"`; }
-    if (k === 'pilihan') s += ` = "${flat(e.selectedOptions[0]?.text)}" (${cut([...e.options].slice(0, 30).map((o) => flat(o.text)).join(' | '), 400)})`;
+    things.push(t);
+    t.n = number(e, t);
+    let s = `[${t.n}] ${k}${t.label ? ` "${t.label}"` : ''}`;
+    if (k === 'isian' && t.value) s += ` berisi "${cut(t.value, 60)}"`;
+    if (k === 'pilihan') s += ` = "${t.value}" (${cut(t.options.slice(0, 30).join(' | '), 400)})`;
     if (k === 'centang') s += t.on ? ' ☑' : ' ☐';
     return s;
   };
@@ -322,15 +352,14 @@ const LOOK: &str = r#"(() => {
   if (top) { out.push('== Jendela di atas halaman =='); walk(top); end(); out.push('== Halaman di belakangnya =='); }
   if (document.body) for (const c of document.body.childNodes) if (c !== top) walk(c);
   end();
-  globalThis.hsThings = els;
   // the same line over and over: once
   const text = out.filter((l, i) => l !== out[i - 1]).join('\n');
-  return JSON.stringify({ title: flat(document.title), url: location.href, text, things });
-})()"#;
+  return JSON.stringify({ title: flat(document.title), url: location.href, text, things, numbers: { at, signs: hs.signs, next: hs.next } });
+})"#;
 
 /// brings one of them into view, and says where it is; new windows open in this one
 const PLACE: &str = r#"((n) => {
-  const e = globalThis.hsThings?.[n - 1];
+  const e = globalThis.hs?.els[n - 1];
   if (!e?.isConnected) return '';
   for (const a of [e, ...e.querySelectorAll?.('a[target]') ?? []]) if (a.target && a.target !== '_self') a.target = '_self';
   if (e.form?.target && e.form.target !== '_self') e.form.target = '_self';
@@ -340,7 +369,7 @@ const PLACE: &str = r#"((n) => {
 })"#;
 
 const FILL: &str = r#"((n) => {
-  const e = globalThis.hsThings?.[n - 1];
+  const e = globalThis.hs?.els[n - 1];
   if (!e?.isConnected) return false;
   e.scrollIntoView({ block: 'center', behavior: 'instant' });
   e.focus();
@@ -350,7 +379,7 @@ const FILL: &str = r#"((n) => {
 })"#;
 
 const CHOOSE: &str = r#"((n, want) => {
-  const e = globalThis.hsThings?.[n - 1];
+  const e = globalThis.hs?.els[n - 1];
   if (e?.tagName !== 'SELECT') return '';
   const low = want.toLowerCase().trim(), l = [...e.options];
   const o = l.find((o) => o.text.trim().toLowerCase() === low) ?? l.find((o) => o.text.toLowerCase().includes(low)) ?? l.find((o) => o.value.toLowerCase() === low);
@@ -372,6 +401,8 @@ struct Open {
     shown: bool,
     used: Instant,
     page: Page,
+    /// the numbers of what stood on the page last (LOOK)
+    numbers: Value,
     /// how far the page was given already, in letters
     at: usize,
     /// what the tab told meanwhile
@@ -547,8 +578,13 @@ impl Open {
     }
 
     fn look(&mut self) -> Result<(), String> {
-        let v = self.run(LOOK)?;
-        self.page = serde_json::from_str(v.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
+        let v = self.run(&format!("{LOOK}({})", self.numbers))?;
+        let mut v: Value =
+            serde_json::from_str(v.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
+        if v["numbers"].is_object() {
+            self.numbers = v["numbers"].take();
+        }
+        self.page = serde_json::from_value(v).map_err(|e| e.to_string())?;
         self.at = 0;
         // it may have gone on by itself to where nobody may
         if !self.page.url.starts_with("http") && self.page.url != "about:blank"
@@ -699,6 +735,7 @@ impl Browser {
             shown,
             used: Instant::now(),
             page: Page::default(),
+            numbers: json!({}),
             at: 0,
             told: VecDeque::new(),
         };
@@ -839,9 +876,19 @@ impl Browser {
         let o = self.open.lock().unwrap();
         let b = o.as_ref()?;
         Some((
-            b.page.things.get(n.checked_sub(1)?)?.clone(),
+            b.page.things.iter().find(|t| t.n == n)?.clone(),
             b.page.url.clone(),
         ))
+    }
+
+    /// all that can be pressed or filled in, as the page has it at this moment
+    pub fn things_now(&self, own: &str) -> Result<Vec<Thing>, String> {
+        self.with(own, |b| {
+            let at = b.at;
+            b.look()?;
+            b.at = at;
+            Ok(b.page.things.clone())
+        })
     }
 
     pub fn title(&self) -> String {
@@ -867,7 +914,7 @@ impl Browser {
                 }
             } else {
                 // something lies on top of it
-                b.run(&format!("globalThis.hsThings[{n} - 1].click(); 1"))?;
+                b.run(&format!("globalThis.hs.els[{n} - 1].click(); 1"))?;
             }
             b.settle(Duration::from_secs(15))?;
             b.one_window()?;
@@ -1018,6 +1065,102 @@ pub fn weighs(t: &Thing) -> bool {
         .is_match(&t.label)
 }
 
+/// what goes along when this is pressed: the rest of its form, without passwords and what looks something up
+pub fn along_with<'a>(t: &Thing, all: &'a [Thing]) -> Vec<&'a Thing> {
+    all.iter()
+        .filter(|x| {
+            x.form == t.form
+                && ["isian", "pilihan", "centang"].contains(&x.kind.as_str())
+                && !x.search
+                && never(x).is_none()
+        })
+        .collect()
+}
+
+/// words of the person's own that name just this: "Bandung" out of a list of towns
+fn named(what: &str, asked: &str) -> bool {
+    what.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.chars().count() > 2 || w.chars().any(|c| c.is_ascii_digit()))
+        && in_the_words(what, asked)
+}
+
+/// What is amiss in a form before it goes: what stands empty, and what is not as the person said. A small model fills in
+/// one thing, and takes the rest for done.
+pub fn amiss(form: &[&Thing], asked: &str) -> Vec<String> {
+    form.iter()
+        .filter_map(|x| {
+            let it = format!("[{}] {}", x.n, x.label);
+            match x.kind.as_str() {
+                "isian" if x.value.is_empty() => Some(format!("{it} masih kosong")),
+                "pilihan" if !named(&x.value, asked) => {
+                    x.options.iter().find(|o| named(o, asked)).map(|o| {
+                        format!(
+                            "{it} masih \"{}\", padahal pemilik menulis \"{o}\"",
+                            x.value
+                        )
+                    })
+                }
+                "centang" if x.needed && !x.on && x.what != "radio" => {
+                    Some(format!("{it} wajib dicentang"))
+                }
+                _ => None,
+            }
+        })
+        .take(6)
+        .collect()
+}
+
+/// Does this go with such a thing? If not: what is there instead. Small models take the number of something else.
+pub fn fits(act: &str, t: &Thing, text: &str, all: &[Thing]) -> Result<(), String> {
+    let low = |s: &str| s.trim().to_lowercase();
+    let words = |s: &str| -> Vec<String> {
+        low(s)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() > 1)
+            .map(str::to_string)
+            .collect()
+    };
+    let show = |x: &Thing| format!("[{}] {} \"{}\"", x.n, x.kind, x.label);
+    let is_it = text.trim().is_empty() || {
+        let l = words(&t.label);
+        l.is_empty() || words(text).iter().any(|w| l.contains(w))
+    };
+    match (act, t.kind.as_str()) {
+        ("isi", "isian" | "pilihan") | ("pilih", "pilihan") => Ok(()),
+        ("isi", "centang") => Err(format!("{} tidak diisi, tapi diklik", show(t))),
+        ("isi", _) => {
+            let l: Vec<String> = all
+                .iter()
+                .filter(|x| ["isian", "pilihan"].contains(&x.kind.as_str()) && never(x).is_none())
+                .take(12)
+                .map(show)
+                .collect();
+            Err(format!(
+                "{} bukan isian. {}",
+                show(t),
+                if l.is_empty() {
+                    "Tidak ada isian di halaman ini".into()
+                } else {
+                    format!("Yang bisa diisi: {}", l.join(", "))
+                }
+            ))
+        }
+        ("klik" | "pilih", _) if !is_it => {
+            let w = low(text);
+            let there = all.iter().find(|x| {
+                x.n != t.n
+                    && (x.options.iter().any(|o| low(o) == w)
+                        || !w.is_empty() && low(&x.label).contains(&w))
+            });
+            Err(match there {
+                Some(x) => format!("{} bukan itu. \"{text}\" ada di {}", show(t), show(x)),
+                None => format!("{} bukan \"{text}\"", show(t)),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Is it done once this is pressed? To agree to something, to sign in or to put it into the cart is only on the way there.
 pub fn settles(t: &Thing) -> bool {
     use std::sync::OnceLock;
@@ -1087,6 +1230,81 @@ mod tests {
         let mut l = vec![sandi(), thing("tombol", "Lanjutkan", "")];
         l.extend(["Nama", "Alamat", "Telepon", "Email"].map(|n| thing("isian", n, "text")));
         assert_eq!(password_of(&page(l, 900)), Some(Password::Besides));
+    }
+
+    /// the form of the trial's shop
+    fn shop(nama: &str, kota: &str) -> Vec<Thing> {
+        let field = |n: usize, kind: &str, label: &str, what: &str, value: &str| Thing {
+            n,
+            form: 2,
+            value: value.into(),
+            ..thing(kind, label, what)
+        };
+        let mut l = vec![
+            thing("tautan", "Beranda", ""),
+            Thing {
+                form: 1,
+                search: true,
+                ..thing("isian", "Cari produk", "text q")
+            },
+            field(7, "isian", "Nama", "text nama", nama),
+            field(8, "isian", "Kata sandi", "password sandi", ""),
+            field(9, "pilihan", "Kota", "", kota),
+            field(10, "centang", "Setuju syarat", "checkbox", ""),
+            field(11, "tombol", "Pesan sekarang", "", ""),
+            thing("tombol", "Hapus semua", ""),
+        ];
+        l[4].options = vec!["Jakarta".into(), "Bandung".into()];
+        for (i, n) in [(0, 3), (1, 5), (7, 13)] {
+            l[i].n = n;
+        }
+        l
+    }
+
+    #[test]
+    fn what_is_amiss_before_it_goes() {
+        let asked = "pesan 1 SSD 1TB atas nama Dedy, kota Bandung";
+        let wrong = |l: &[Thing]| amiss(&along_with(&l[6], l), asked);
+        // as it went out in the trial, with nobody's name on it
+        assert_eq!(
+            wrong(&shop("", "Jakarta")),
+            [
+                "[7] Nama masih kosong",
+                "[9] Kota masih \"Jakarta\", padahal pemilik menulis \"Bandung\""
+            ]
+        );
+        assert!(wrong(&shop("Dedy", "Bandung")).is_empty());
+        let mut l = shop("Dedy", "Bandung");
+        l[5].needed = true;
+        assert_eq!(wrong(&l), ["[10] Setuju syarat wajib dicentang"]);
+        // where nobody said which, it stays
+        assert!(amiss(&along_with(&l[6], &shop("Dedy", "Jakarta")), "pesan SSD").is_empty());
+        // a button of its own takes nothing along
+        assert!(along_with(&l[7], &l).is_empty());
+    }
+
+    #[test]
+    fn the_number_of_something_else() {
+        let l = shop("", "Jakarta");
+        let f = |act: &str, i: usize, text: &str| fits(act, &l[i], text, &l);
+        assert_eq!(f("isi", 2, "Dedy"), Ok(()));
+        assert_eq!(f("pilih", 4, "Bandung"), Ok(()));
+        assert_eq!(f("klik", 6, ""), Ok(()));
+        assert_eq!(f("klik", 6, "tombol pesan"), Ok(()));
+        // as it did in the trial: the link to the front page, which emptied the form
+        assert_eq!(
+            f("isi", 0, "SSD 1TB").unwrap_err(),
+            "[3] tautan \"Beranda\" bukan isian. Yang bisa diisi: [5] isian \"Cari produk\", [7] isian \"Nama\", [9] pilihan \"Kota\""
+        );
+        assert_eq!(
+            f("klik", 0, "SSD 1TB").unwrap_err(),
+            "[3] tautan \"Beranda\" bukan \"SSD 1TB\""
+        );
+        assert_eq!(
+            f("pilih", 7, "Bandung").unwrap_err(),
+            "[13] tombol \"Hapus semua\" bukan itu. \"Bandung\" ada di [9] pilihan \"Kota\""
+        );
+        assert!(f("isi", 5, "ya").unwrap_err().contains("diklik"));
     }
 
     #[test]
