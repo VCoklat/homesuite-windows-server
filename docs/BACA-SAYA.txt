@@ -174,6 +174,9 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya; kalau Cari sedang ditolak Google,
     lewat DuckDuckGo atau Wikipedia)
   - "buatkan gambar merry christmas" (digambar dari HTML oleh browser di PC ini; bukan foto atau lukisan AI)
+  - "siapa itu Hachimi, tunjukkan gambarnya" (gambar dari hasil pencarian, dengan alamat sumbernya)
+  - "rangkum berita hari ini", "berita tentang gempa" (dari langganan Anda di RSS; tiap berita dibaca teks penuhnya)
+  - "rangkum r/indonesia", atau alamat sebuah utas Reddit (lewat Reddit di HomeSuite, sampai ke balasannya)
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
   - "buka tokopedia.com, cari SSD 1TB, berapa yang termurah?" (lihat BROWSER UNTUK ASISTEN)
@@ -186,7 +189,7 @@ ia tidak pernah menulis sendiri; pesan atas nama Anda hanya terkirim setelah And
 sebuah chat > "Tanya asisten": jawabannya di obrolan asisten, hanya untuk Anda.
 Privasi:
   - Chat dibaca oleh model di PC ini saja, tidak pernah oleh AI online. Kode OTP dilewati.
-  - Yang ia ingat hanya yang Anda katakan sendiri. Daftarnya di halaman Asisten > Ingatan, bisa diubah dan dihapus.
+  - Yang ia ingat hanya yang Anda katakan sendiri; hal tetap tentang diri Anda dicatat otomatis ("Saya ingat: ..."). Daftarnya di halaman Asisten > Ingatan, bisa diubah dan dihapus.
   - /rahasia di sebuah obrolan: tidak ke internet, tidak diingat, tidak pernah AI online.
   - AI online (Google AI Studio, OpenRouter, atau layanan lain berformat OpenAI) hanya kalau Anda menambahkannya di
     halaman Asisten > Atur dengan kunci API sendiri, lalu mengalihkan satu obrolan dengan /online. Jawabannya bertanda awan.
@@ -197,6 +200,15 @@ tekan Pakai di modelnya. Filenya tidak disalin. File mmproj di sebelahnya membua
 System prompt: di Atur, tulis gaya dan peran yang Anda mau. Tertulis di bawah tiap jawaban: GPU atau CPU. Model yang diunduh tidak ikut backup (diunduh
 lagi di PC baru); catatan dan ingatan ikut. Folder HomeSuite baru yang mengambil data dari folder lama di PC yang sama
 membawa modelnya juga. Saat laptop memakai baterai, membaca chat ditunda sampai dicas; pertanyaan tetap dijawab.
+AI online yang membantu: di Atur > AI online, tambahkan Google AI Studio atau OpenRouter dengan kunci API sendiri, lalu
+pilih di "Yang membantu AI lokal". Sesudah itu AI di PC ini mencari di Google lewat AI online, dan bertanya kepadanya kalau
+soalnya sulit. Yang dikirim hanya kata pencarian dan pertanyaannya, bukan obrolannya. Jawabannya bertanda awan.
+  - Belajar: jawaban untuk soal sulit disimpan sebagai catatan dan dipakai lagi. Tulis  /belajar dasar fotografi  untuk satu
+    topik. Modelnya sendiri tidak dilatih ulang. AI online bisa keliru: catatannya ada di Ingatan dan bisa dihapus.
+Skill: di Atur > Skill, pasang folder, .zip, .skill, atau SKILL.md. Asisten membacanya kalau tugasnya cocok. Skrip di dalamnya
+tidak dijalankan.
+Canva, Notion, dan layanan lain: di Atur > Layanan tersambung (server MCP). Sebut namanya di obrolan, misalnya "cari desain
+undangan di Canva". Yang mengubah sesuatu di sana ditanyakan dulu. Masuknya dilakukan di browser PC ini.
 Matikan semuanya: ASISTEN_ENABLE=0 di homesuite.env.
 
 BROWSER UNTUK ASISTEN
@@ -210,7 +222,7 @@ dikenali sendiri kalau sedang jalan; atau tulis foldernya di halaman Asisten > A
     di obrolan; yang datang dari web, chat, atau email ditolak. Di sana setiap tombol ditanyakan dulu.
   - Kata sandi, kode OTP, dan nomor kartu tidak pernah ia isi. Untuk situs yang perlu masuk: di halaman yang sama tekan
     "Buka jendelanya di laptop", masuk sendiri sekali, lalu tutup jendelanya.
-  - Hanya halaman di internet; halaman di PC ini dan jaringan rumah tidak dibuka. Tidak ada yang diunduh.
+  - Tidak ada yang diunduh.
   - Browsernya menutup sendiri setelah 5 menit tidak dipakai.
 
 PERIKSA LAPTOP

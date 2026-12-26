@@ -15,6 +15,7 @@ mod engine;
 mod helper;
 mod lists;
 mod llm;
+pub mod news;
 mod orders;
 pub mod page;
 mod read;
@@ -102,6 +103,8 @@ pub struct Asisten {
     to_send: Mutex<HashMap<String, String>>,
     /// talks with connected services; a sign-in that waits for the browser, and the port at which it comes back
     sessions: connect::Sessions,
+    /// what the person said of themself, and was not looked at yet
+    to_learn: Mutex<Vec<String>>,
     pending: Mutex<Option<connect::Pending>>,
     waiting: AtomicBool,
     back_port: u16,
@@ -206,6 +209,7 @@ async fn serve(
         unfinished: Default::default(),
         to_send: Default::default(),
         sessions: Default::default(),
+        to_learn: Default::default(),
         pending: Default::default(),
         waiting: Default::default(),
         back_port: model + 3,

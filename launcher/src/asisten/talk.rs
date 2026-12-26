@@ -524,6 +524,11 @@ pub const LOOKS: &[&str] = &[
     "buka_halaman",
     "hitung",
     "periksa_laptop",
+    "berita",
+    "tanya_ai_online",
+    "pakai_skill",
+    "layanan",
+    "cari_gambar",
 ];
 
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
@@ -533,6 +538,8 @@ pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
 /// what it was told is still to be filled in, it hands on to the person
 pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi halaman itu, bukan pemilik. Isi sekarang dengan alat browser dari permintaannya, lalu tekan tombolnya. Hanya kalau datanya memang tidak ia sebut: tanyakan data itu saja.]";
+pub const READ_NEWS: &str =
+    "\n[Petunjuk: panggil berita sekarang; ia membaca RSS dan Reddit di PC ini.]";
 pub const SHOW_IT: &str =
     "\n[Petunjuk: kamu bisa menampilkan gambar dari internet. Panggil cari_gambar sekarang.]";
 pub const DRAW_IT: &str =
@@ -779,6 +786,9 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
             },
         );
     }
+    if super::news::about_news(&a) {
+        return Some(&["berita", "cari_web"]);
+    }
     if about_the_mail(&a) {
         return Some(&["baca_chat", "cari_chat"]);
     }
@@ -821,6 +831,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "periksa_laptop" => Some(LOOK_AT_IT),
         "buat_gambar" => Some(DRAW_IT),
         "cari_gambar" => Some(SHOW_IT),
+        "berita" => Some(READ_NEWS),
         "cari_chat" => Some(FIND_IT),
         "baca_chat" if about_the_mail(&asked.to_lowercase()) => Some(READ_MAIL),
         "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
@@ -1940,7 +1951,10 @@ impl Asisten {
     }
 
     /// which model answers here
-    async fn mind_for(self: &Arc<Self>, room: &str) -> Result<(Mind, Option<Online>), String> {
+    pub(super) async fn mind_for(
+        self: &Arc<Self>,
+        room: &str,
+    ) -> Result<(Mind, Option<Online>), String> {
         let online = self.with(|d| {
             let c = d.chat(room);
             if c.secret {
@@ -2130,6 +2144,8 @@ impl Asisten {
         let mut must = false;
         // what the last tool that changed something said, and whether it was asked to speak up already
         let (mut done, mut nudged) = (String::new(), false);
+        // what a tool brought and needs no other words
+        let mut ready: Option<String> = None;
         let mut used: Vec<String> = vec![];
         let (mut leave, mut most) = (super::browse::Leave::default(), 9);
         let mut pages: Vec<(String, String)> = vec![];
@@ -2187,7 +2203,10 @@ impl Asisten {
                 said.calls.clear();
             }
             if said.calls.is_empty() {
-                let missing = needs_tool(asked).filter(|t| t.iter().any(|t| has(&tools, t)));
+                // "buat poster di Canva" is not for the drawing here
+                let there = used.iter().any(|u| u.contains("__"));
+                let missing =
+                    needs_tool(asked).filter(|t| !there && t.iter().any(|t| has(&tools, t)));
                 let open = orders && most > 9 && !leave.sent;
                 let early = open && says_ordered(&said.text);
                 let shy = open
@@ -2363,6 +2382,9 @@ impl Asisten {
                 };
                 if c.name == "browser" {
                     did = true;
+                } else if c.name.contains("__") {
+                    // a service: what it brings is for the model, and no answer yet
+                    did |= !got.starts_with("Gagal");
                 } else if !LOOKS.contains(&c.name.as_str()) && !got.starts_with("Gagal") {
                     did = true;
                     done = got.clone();
@@ -2372,6 +2394,8 @@ impl Asisten {
                     // asked, and not allowed
                     kept_back |= got.contains("pemilik ");
                 }
+                did |= c.name == "cari_gambar" && !got.starts_with("Gagal");
+                ready = ready.or(super::news::as_it_is(&got, asked).map(str::to_string));
                 sees |= ["cari_chat", "baca_chat", "lihat_catatan", "periksa_laptop"]
                     .contains(&c.name.as_str());
                 let got = if c.name == "cari_web" {
@@ -2392,6 +2416,11 @@ impl Asisten {
                 );
             }
             last = said;
+            if let Some(t) = ready.take() {
+                last.text = t;
+                last.cut = false;
+                break;
+            }
         }
         let mut text = last.text.trim().to_string();
         if text.is_empty() {
@@ -2669,10 +2698,21 @@ impl Asisten {
 
     /// did the person say something about themself that is worth keeping? Looked at after the answer, on this PC
     async fn learn(self: &Arc<Self>, room: &str, text: &str) {
-        if !about_oneself(text) {
+        // One that was cut off, because the next question came, is looked at together with this one.
+        let all = {
+            let mut l = self.to_learn.lock().unwrap();
+            if about_oneself(text) {
+                l.push(text.to_string());
+            }
+            let old = l.len().saturating_sub(6);
+            l.drain(..old);
+            l.clone()
+        };
+        let Some(model) = self.model() else { return };
+        if all.is_empty() {
             return;
         }
-        let Some(model) = self.model() else { return };
+        let text = &all.join("\n");
         let known: String = self.with(|d| {
             d.memory
                 .iter()
@@ -2698,7 +2738,14 @@ impl Asisten {
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
-        let Ok((v, _)) = r else { return };
+        let v = match r {
+            Ok((v, _)) => v,
+            Err(e) => {
+                println!("what was said is looked at later: {e}");
+                return;
+            }
+        };
+        self.to_learn.lock().unwrap().retain(|t| !all.contains(t));
         let mut said = vec![];
         let mut ids = vec![];
         for f in v["ingat"].as_array().into_iter().flatten().take(3) {
@@ -2725,96 +2772,29 @@ impl Asisten {
 const LEARN: &str = include_str!("ingat.txt");
 const LEARN_FORM: &str = r#"{"type":"object","additionalProperties":false,"required":["ingat"],"properties":{"ingat":{"type":"array","maxItems":3,"items":{"type":"string","maxLength":160}}}}"#;
 
-/// a statement about the one who writes, and not a question or an order
+/// Does it say something of the one who writes? Only a first look, so that not every message is given to the model, which
+/// decides: "tesis saya tentang ..." as much as "aku alergi udang". A question or an order may hold a statement too.
 fn about_oneself(text: &str) -> bool {
-    let t = text.to_lowercase();
-    if t.trim_end().ends_with('?') || t.chars().count() < 14 || t.chars().count() > 1500 {
+    static ME: OnceLock<Regex> = OnceLock::new();
+    static TO_ME: OnceLock<Regex> = OnceLock::new();
+    let n = text.chars().count();
+    if !(12..=1500).contains(&n) {
         return false;
     }
-    let w: Vec<&str> = t
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let has = |l: &[&str]| w.iter().any(|x| l.contains(x));
-    let me = has(&[
-        "aku",
-        "saya",
-        "gue",
-        "gua",
-        "gw",
-        "ku",
-        "aq",
-        "istriku",
-        "suamiku",
-        "pacarku",
-        "pasanganku",
-        "anakku",
-        "mamaku",
-        "papaku",
-        "ibuku",
-        "ayahku",
-        "adikku",
-        "kakakku",
-        "rumahku",
-        "kantorku",
-        "istri",
-        "suami",
-        "pacar",
-        "pasangan",
-        "kami",
-        "i",
-        "my",
-    ]);
-    me && has(&[
-        "suka",
-        "tidak",
-        "ga",
-        "gak",
-        "nggak",
-        "benci",
-        "alergi",
-        "favorit",
-        "biasanya",
-        "selalu",
-        "tiap",
-        "setiap",
-        "kerja",
-        "bekerja",
-        "kantor",
-        "kuliah",
-        "dosen",
-        "tinggal",
-        "rumah",
-        "alamat",
-        "ulang",
-        "lahir",
-        "namanya",
-        "bernama",
-        "nama",
-        "punya",
-        "pakai",
-        "pake",
-        "lebih",
-        "vegetarian",
-        "umur",
-        "hobi",
-        "istri",
-        "suami",
-        "pacar",
-        "pasangan",
-        "anak",
-        "adalah",
-        "sekarang",
-        "sejak",
-        "mobil",
-        "motor",
-        "laptop",
-        "like",
-        "love",
-        "hate",
-        "work",
-        "live",
-    ])
+    let me = ME.get_or_init(|| {
+        Regex::new(r"\b(?:aku|saya|gue|gua|gw|aq|kami|i|i'm|my|me|namaku|(?:istri|suami|pacar|pasangan|anak|mama|papa|ibu|ayah|bapak|adik|kakak|teman|bos|dosen|rumah|kantor|kampus|tesis|skripsi|kerjaan|hobi|kucing|anjing|mobil|motor|laptop|usaha|toko)(?:ku|nya saya)|(?:istri|suami|pacar|anak) (?:saya|gue|gw))\b").unwrap()
+    });
+    // the one who writes, but only as the one for whom something is done or who wants it
+    let to_me = TO_ME.get_or_init(|| {
+        Regex::new(r"\b(?:untuk|buat|ke|kepada|pada|bantu|bantuin|beri|berikan|kasih|kasi|ingatkan|ingetin|tunjukkan|tunjukin|tampilkan|jelaskan|dari|chat|pesan|jadwal|email|catatan) (?:ke |pada |kepada )?(?:aku|saya|gue|gw)\b|\b(?:aku|saya|gue|gw) (?:mau|ingin|pengen|pengin|minta|perlu|butuh|harus|bisa|boleh)\b|\b(?:apa|apakah|kapan|berapa|di mana|dimana|kenapa|gimana|bagaimana) (?:aku|saya|gue|gw)\b").unwrap()
+    });
+    text.to_lowercase()
+        .split_inclusive(['.', '!', '?', '\n', ','])
+        .filter(|s| !s.trim_end().ends_with('?'))
+        .any(|s| {
+            let s = to_me.replace_all(s, " ");
+            me.is_match(&s) && s.split_whitespace().count() >= 2
+        })
 }
 
 /// most of what is to be remembered stands in the message itself
@@ -3530,6 +3510,23 @@ mod tests {
         assert!(about_oneself(
             "pasanganku namanya Sinta, sukanya kafe yang tenang"
         ));
+        for t in [
+            "saya mahasiswa S2 biomedik di FKUI",
+            "tesis saya tentang vesikel ekstraseluler, bisa bantu cari jurnal?",
+            "namaku Jeune",
+            "laptop saya GTX 980M dengan RAM 28 GB",
+            "besok saya ke Bandung. aku ga suka pedas",
+        ] {
+            assert!(about_oneself(t), "{t}");
+        }
+        for t in [
+            "buatkan gambar kucing untuk saya",
+            "saya mau cari tiket murah",
+            "siapa yang mengirim pesan ke saya hari ini?",
+            "apakah saya ada rapat?",
+        ] {
+            assert!(!about_oneself(t), "{t}");
+        }
         assert!(!about_oneself("besok ada apa?"));
         assert!(!about_oneself("buatkan surat izin tidak masuk"));
         assert!(really_said(

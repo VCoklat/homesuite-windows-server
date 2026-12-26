@@ -155,6 +155,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "baca_chat" => format!("Membaca chat {}…", s("chat")),
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "buat_gambar" => "Menggambar…".into(),
+        "berita" => "Membaca berita sampai habis. Ini bisa semenit…".into(),
         "cari_gambar" => format!("Mencari gambar \"{}\"…", s("apa")),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
@@ -228,6 +229,10 @@ impl Asisten {
                 super::skills::read(&self.skills(), &s("nama"), &s("berkas"), n as usize)
             }
             "cari_web" => self.search_web(&s("kata")).await,
+            // Reddit turns programs away; Redlib here has the replies too
+            "buka_halaman" if super::news::thread_in(&s("alamat")).is_some() => {
+                self.news(room, "reddit", &s("alamat"), "", 1, asked).await
+            }
             "buka_halaman" => {
                 let url = s("alamat");
                 tokio::task::spawn_blocking(move || open_page(&url))
@@ -241,6 +246,17 @@ impl Asisten {
                     .await
                     .map(|t| format!("{t}\n\nKamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: {}/#laptop", super::page::HERE))
                     .map_err(|e| e.to_string())
+            }
+            "berita" => {
+                self.news(
+                    room,
+                    &s("dari"),
+                    &s("subreddit"),
+                    &s("topik"),
+                    a["jumlah"].as_u64().unwrap_or(0),
+                    asked,
+                )
+                .await
             }
             "cari_gambar" => {
                 // who or what it is was asked as well: a small model takes one tool, and is done

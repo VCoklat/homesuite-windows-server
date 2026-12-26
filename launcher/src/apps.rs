@@ -625,7 +625,24 @@ fn asisten(e: &Env, asdir: &Path, server_name: &str, hport: u16) -> Option<(Spec
                 e.cfg.port("SEARCH_INTERNAL_PORT", 9414).to_string().into(),
                 engine.to_string().into(),
             ],
-            env: vec![(crate::asisten::page::DOOR.into(), door.clone())],
+            env: {
+                use crate::asisten::news;
+                let mut l = vec![(crate::asisten::page::DOOR.into(), door.clone())];
+                if rss(e, 0).is_some() {
+                    l.push((
+                        news::RSS.into(),
+                        e.cfg.port("RSS_INTERNAL_PORT", 9422).to_string(),
+                    ));
+                    l.push((news::RSS_AUTH.into(), e.cfg.str("RSS_AUTH", "")));
+                }
+                if redlib(e).is_some() {
+                    l.push((
+                        news::REDDIT.into(),
+                        e.cfg.port("REDLIB_INTERNAL_PORT", 9421).to_string(),
+                    ));
+                }
+                l
+            },
             cwd: dir,
             port,
             health: Some("/sehat".into()),
