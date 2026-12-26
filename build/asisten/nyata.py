@@ -163,6 +163,12 @@ def person(number, name):
     return m, room
 
 
+# a computer without a graphics card may take the smaller one; what is tried here is the one that most people have
+print("it chose", page("model")["use"], flush=True)
+until("the hearing", lambda: (lambda m: m["ears"]["there"] and not m["doing"])(page("model")), 1800)
+if page("model")["use"] != "gemma4-e4b":
+    page("model", {"do": "pakai", "id": "gemma4-e4b"})
+    until("the larger model", lambda: page("model")["use"] == "gemma4-e4b", 2400)
 until("the hearing", lambda: (lambda m: m["ears"]["there"] and not m["doing"])(page("model")), 1800)
 ok(page("model")["ears"]["there"], "and it hears: " + page("model")["ears"]["name"])
 try:

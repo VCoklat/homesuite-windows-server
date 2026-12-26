@@ -489,7 +489,13 @@ impl Asisten {
             if act == "klik" && weighs(&t) && settles(&t) {
                 let l = amiss(&along_with(&t, &all), asked);
                 let it = (url.clone(), n);
-                if !l.is_empty() && !leave.checked.contains(&it) {
+                // what is empty may be meant so; what is not as he wrote is held back longer
+                let most = if l.iter().any(|x| x.contains("padahal")) {
+                    3
+                } else {
+                    1
+                };
+                if !l.is_empty() && leave.checked.iter().filter(|c| **c == it).count() < most {
                     leave.checked.push(it);
                     return Err(format!("belum ditekan, karena {}. Isi dulu yang diketahui dari permintaan pemilik; yang memang tidak perlu, biarkan. Lalu tekan [{n}] sekali lagi", l.join("; ")));
                 }
@@ -641,8 +647,18 @@ fn weigh(
     } else {
         String::new()
     };
+    // it goes on like this only if he sees it and wants it all the same
+    let not_so: String = if form.is_empty() {
+        String::new()
+    } else {
+        let l = amiss(&along_with(t, all), asked).into_iter();
+        let l = l.filter_map(|x| x.split_once("] ").map(|x| x.1.to_string()));
+        l.filter(|x| x.contains("padahal"))
+            .map(|x| format!("\n\n⚠️ {}", calm(&x.replace("pemilik", "Anda"))))
+            .collect()
+    };
     Ok(Some(format!(
-        "Boleh saya tekan **{name}** di **{site}**?{form}"
+        "Boleh saya tekan **{name}** di **{site}**?{form}{not_so}"
     )))
 }
 
