@@ -425,6 +425,35 @@ fn a_name(title: &str, said: &str) -> bool {
     })
 }
 
+/// Is a place only called what it is, "Wishlist tempat"?
+fn no_name(title: &str) -> bool {
+    const ANY: &[&str] = &[
+        "wishlist",
+        "tempat",
+        "lokasi",
+        "kunjungan",
+        "kunjungi",
+        "dikunjungi",
+        "destinasi",
+        "wisata",
+        "date",
+        "kencan",
+        "jalan",
+        "makan",
+        "ngopi",
+        "ke",
+        "yang",
+        "ingin",
+        "mau",
+        "baru",
+        "untuk",
+        "buat",
+        "list",
+        "daftar",
+    ];
+    words(title).iter().all(|w| ANY.contains(&w.as_str()))
+}
+
 /// called off, in the words of a chat
 fn called_off(s: &str) -> bool {
     let t = s.to_lowercase();
@@ -667,6 +696,11 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             if item.place.is_empty() && item.link.is_empty() && !a_name(&item.title, &said) {
                 continue;
             }
+            // "Wishlist tempat" says nothing where the place itself is known
+            if !item.place.is_empty() && no_name(&item.title) {
+                let name = item.place.split(',').next().unwrap_or("").trim();
+                item.title = name.to_string();
+            }
         }
         let past = |d: &str| dates::day_of(d).is_some_and(|d| d < today);
         if what == What::New
@@ -786,6 +820,8 @@ mod tests {
             !a_name("Ngopi", "bro minggu depan ngopi yuk")
                 && !a_name("Ngopi", "Ngopi yuk. Ngopi di mana?")
         );
+        assert!(no_name("Wishlist Tempat") && no_name("Tempat ngopi"));
+        assert!(!no_name("Curug Cimahi") && !no_name("Makan di Ikkudo Ichi"));
     }
 
     #[test]

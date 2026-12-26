@@ -568,10 +568,14 @@ impl Asisten {
                     self.with(|d| std::mem::replace(&mut d.settings.model, id.clone()).is_empty());
                 self.save();
                 let speed = st.speeds.get(&id).copied().unwrap_or(0.0);
+                // it was measured before, and does not run now
+                let on = match st.device.as_str() {
+                    "" => String::new(),
+                    d => format!(" di {d}"),
+                };
                 let mut t = format!(
-                    "Saya siap. Model: **{}**, {speed:.0} token per detik di {}. Coba tanya: *besok ada apa?*",
-                    self.engine.name_of(&id),
-                    st.device
+                    "Saya siap. Model: **{}**, {speed:.0} token per detik{on}. Coba tanya: *besok ada apa?*",
+                    self.engine.name_of(&id)
                 );
                 if let Some(p) = self.engine.larger().filter(|_| first) {
                     t.push_str(&format!(

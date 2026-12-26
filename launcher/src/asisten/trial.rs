@@ -200,11 +200,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let ask = q["q"].as_str().unwrap_or("");
         let t = std::time::Instant::now();
         let mut first = ask.to_string();
-        if talk::about_the_pc(ask) {
-            first.push_str(talk::LOOK_AT_IT);
-        } else if talk::needs_the_web(ask) {
-            first.push_str(talk::LOOK_IT_UP);
-        }
+        first.push_str(talk::hint(ask, |_| true).unwrap_or(""));
         let mut msgs = vec![
             json!({"role": "system", "content": rules}),
             json!({"role": "user", "content": format!("{front}{first}")}),

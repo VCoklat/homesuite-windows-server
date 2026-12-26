@@ -19,6 +19,14 @@ use crate::util::{hidden_command, random_token};
 /// it writes at least this many tokens a second, or the next smaller one is tried
 pub const FAST: f64 = 15.0;
 
+/// what counts as fast enough here; build/asisten/nyata.py asks for less where there is no graphics card
+fn fast() -> f64 {
+    std::env::var("ASISTEN_FAST")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FAST)
+}
+
 pub struct Pack {
     pub id: &'static str,
     pub name: &'static str,
@@ -1091,7 +1099,7 @@ impl Engine {
     /// how fast a model is here, fetched and tried if that is not known
     fn speed_of(&self, p: &Pack, on: &dyn Fn(String)) -> Result<f64, String> {
         if let Some(s) = self.state().speeds.get(p.id).copied() {
-            if self.has(p.id) || s < FAST {
+            if self.has(p.id) || s < fast() {
                 return Ok(s);
             }
         }
@@ -1130,7 +1138,7 @@ impl Engine {
                     if best.map_or(true, |b| s > b.1) {
                         best = Some((p, s));
                     }
-                    if s >= FAST {
+                    if s >= fast() {
                         break;
                     }
                     on(format!(
@@ -1152,7 +1160,7 @@ impl Engine {
         let Some((known, speed)) = best else {
             return Err(why);
         };
-        if speed >= FAST {
+        if speed >= fast() {
             let ram = ram_speed() * 0.65;
             for p in &l[..begin] {
                 let would = guess(known, speed, p, room, ram);
@@ -1161,11 +1169,11 @@ impl Engine {
                     p.id
                 );
                 let tried = self.state().speeds.get(p.id).copied();
-                if tried.unwrap_or(would) < FAST {
+                if tried.unwrap_or(would) < fast() {
                     continue;
                 }
                 match self.speed_of(p, on) {
-                    Ok(s) if s >= FAST => return Ok(p.id.into()),
+                    Ok(s) if s >= fast() => return Ok(p.id.into()),
                     Ok(s) => {
                         // too slow after all: its place on the disk is given back
                         println!("{}: only {s:.1}", p.id);

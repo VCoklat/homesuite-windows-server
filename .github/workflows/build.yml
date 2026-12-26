@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ["v*"]
     # what only the assistant's trial uses (asisten-uji.yml) changes nothing in a build
-    paths-ignore: ["build/asisten/**", ".github/workflows/asisten-uji.yml"]
+    paths-ignore: ["build/asisten/**", ".github/workflows/asisten-uji.yml", ".github/workflows/asisten-nyata.yml"]
   pull_request:
   # every Monday 03:23 UTC (10:23 WIB): the same versions from UPSTREAM.env with the newest yt-dlp,
   # ffmpeg and MinGit, released as vX.Y.Z-weekly.YYYYMMDD if every test passes

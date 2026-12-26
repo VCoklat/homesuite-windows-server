@@ -70,7 +70,15 @@ fn is_voice(c: &Value) -> bool {
 
 /// The talk so far, out of a chat's events (the newest first): the oldest first, and never the same one twice in a row,
 /// which some models do not take.
-pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> String) -> Vec<Turn> {
+///
+/// `knows`: may what is asked now know the person's notes? If not, neither may it see the lists of them.
+pub fn turns(
+    events: &[Value],
+    bot: &str,
+    owner: &str,
+    knows: bool,
+    name: &dyn Fn(&str) -> String,
+) -> Vec<Turn> {
     let mut edits: HashMap<&str, &Value> = HashMap::new();
     // what was heard in a voice message stands in the assistant's note under it
     let mut heard: HashMap<&str, &str> = HashMap::new();
@@ -104,6 +112,18 @@ pub fn turns(events: &[Value], bot: &str, owner: &str, name: &dyn Fn(&str) -> St
                 heard.insert(id, w);
             }
             settled.extend(own["did"].as_str());
+            if let Some(t) = own["notes"].as_str() {
+                if knows {
+                    l.push(Turn {
+                        mine: true,
+                        text: t.into(),
+                        files: vec![],
+                    });
+                } else {
+                    settled.extend(own["asked"].as_str());
+                }
+                continue;
+            }
             let text = match &own["text"] {
                 Value::String(t) => t.clone(),
                 Value::Bool(false) => continue,
@@ -451,6 +471,10 @@ pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memang
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
 pub const LOOK_AT_IT: &str =
     "\n[Petunjuk: kalau ini tentang laptop pemilik sendiri, panggil periksa_laptop dulu.]";
+pub const OPEN_IT: &str =
+    "\n[Petunjuk: baca dulu halaman itu dengan buka_halaman, jangan menebak isinya.]";
+pub const USE_IT: &str =
+    "\n[Petunjuk: kerjakan ini dengan alat browser, mulai dengan aksi buka, lalu lanjut sampai selesai.]";
 pub const LOOK_IT_UP: &str =
     "\n[Petunjuk: jawabannya bisa berubah, jadi panggil cari_web dulu, jangan jawab dari ingatan.]";
 
@@ -485,11 +509,24 @@ pub fn says_sent(text: &str, asked: &str) -> bool {
             .is_match(text)
 }
 
-/// the tool without which this cannot be done
-pub fn needs_tool(asked: &str) -> Option<&'static str> {
+/// the web page that a person names, "tokopedia.com" or a whole address
+fn names_a_page(text: &str) -> bool {
+    static PAGE: OnceLock<Regex> = OnceLock::new();
+    PAGE.get_or_init(|| {
+        Regex::new(r"(?i)https?://[^\s/]+\.[a-z]{2,}|(?:^|[\s(])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|net|org|id|io|ai|dev|app|me|info|xyz|shop|store|tv|gov|edu|co|sg|my|us|uk|jp|news|site|online|blog|cloud)(?:[/\s,?!.)]|$)").unwrap()
+    })
+    .is_match(text)
+}
+
+/// the tools of which it takes one, or this cannot be done; the fitting one first
+pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
     static SEND: OnceLock<Regex> = OnceLock::new();
     static ONLY: OnceLock<Regex> = OnceLock::new();
+    static NOTE: OnceLock<Regex> = OnceLock::new();
+    static BROWSER: OnceLock<Regex> = OnceLock::new();
+    static USE: OnceLock<Regex> = OnceLock::new();
+    static OPEN: OnceLock<Regex> = OnceLock::new();
     let a = asked.to_lowercase();
     if DOC
         .get_or_init(|| {
@@ -497,7 +534,7 @@ pub fn needs_tool(asked: &str) -> Option<&'static str> {
         })
         .is_match(&a)
     {
-        return Some("buat_dokumen");
+        return Some(&["buat_dokumen"]);
     }
     let sends = SEND
         .get_or_init(|| {
@@ -509,19 +546,65 @@ pub fn needs_tool(asked: &str) -> Option<&'static str> {
                 Regex::new(r"\b(?:tulis|buat|bikin|susun|draf|draft|rangkai|file|dokumen|foto|gambar)\w*\b").unwrap()
             })
             .is_match(&a);
-    sends.then_some("kirim_chat")
+    if sends {
+        return Some(&["kirim_chat"]);
+    }
+    // a page is to be opened, and not only to be noted down
+    let browser = BROWSER
+        .get_or_init(|| {
+            Regex::new(r"\b(?:pakai|pake|lewat|di|buka|bukain|bukakan)\s+(?:browser|chrome|brave|edge|firefox)\w*\b").unwrap()
+        })
+        .is_match(&a);
+    if !browser && !names_a_page(&a)
+        || NOTE
+            .get_or_init(|| {
+                Regex::new(r"\b(?:catat|catet|simpan|simpen|masukin|masukkan|tambahin|tambahkan|ingat|ingatkan|ingetin)\w*\b").unwrap()
+            })
+            .is_match(&a)
+    {
+        return None;
+    }
+    let uses = USE
+        .get_or_init(|| {
+            Regex::new(r"\b(?:pesan|pesankan|pesenin|beli|belikan|beliin|checkout|isi|isikan|isiin|klik|pencet|daftar|daftarkan|daftarin|login|masuk|pilih|pilihkan|pilihin|bayar|bayarin|booking)\b").unwrap()
+        })
+        .is_match(&a);
+    if browser || uses {
+        return Some(&["browser"]);
+    }
+    (a.contains('?')
+        || OPEN
+            .get_or_init(|| {
+                Regex::new(r"\b(?:buka|bukain|bukakan|cek|cekin|lihat|liat|lihatin|liatin|baca|bacain|bacakan|rangkum|rangkumin|ringkas|kunjungi|coba|isinya|beneran|penipuan|menurut|jelaskan|jelasin)\b").unwrap()
+            })
+            .is_match(&a))
+    .then_some(&["buka_halaman", "browser"])
 }
 
-/// What a model is told that answers without having done what was asked, if that is so. `missing`: the tool that it takes
+/// what is put behind a question for a small model: the tool that it takes, which it forgets otherwise
+pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if about_the_pc(asked) && offered("periksa_laptop") {
+        return Some(LOOK_AT_IT);
+    }
+    match needs_tool(asked) {
+        Some(["browser"]) if offered("browser") => Some(USE_IT),
+        Some(["buka_halaman", ..]) if offered("buka_halaman") => Some(OPEN_IT),
+        Some(_) => None,
+        None => (needs_the_web(asked) && offered("cari_web")).then_some(LOOK_IT_UP),
+    }
+}
+
+/// What a model is told that answers without having done what was asked, if that is so. `missing`: the tools of which it
+/// takes one
 pub fn nudge(
     asked: &str,
-    missing: Option<&str>,
+    missing: Option<&[&str]>,
     said: &str,
     used: &[String],
     did: bool,
 ) -> Option<String> {
-    if let Some(t) = missing.filter(|t| !used.iter().any(|u| u == t)) {
-        return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {t}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]"));
+    if let Some(t) = missing.filter(|t| !used.iter().any(|u| t.contains(&u.as_str()))) {
+        return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]", t.join(" atau ")));
     }
     (!did && (claims(said) || says_sent(said, asked))).then(|| NOT_DONE.into())
 }
@@ -1106,9 +1189,10 @@ impl Asisten {
                     return false;
                 }
                 let t = self.listed(kind, days, &head);
-                self.say(room, &t, quiet).await;
+                let own = json!({"text": false, "notes": t.replace("**", ""), "asked": event});
+                self.say(room, &t, own).await;
             }
-            Order::Note(text) => return self.note_down(room, &text).await,
+            Order::Note(text) => return self.note_down(room, &text, event).await,
             Order::Done(what) | Order::Cancel(what) if self.meant(&what).is_none() => return false,
             Order::Done(what) => {
                 let id = self.meant(&what).map_or(String::new(), |i| i.id);
@@ -1203,7 +1287,7 @@ impl Asisten {
     }
 
     /// "catat ...": read like a message in a chat, by the same rules and checks. False: nothing was in it, or no model
-    async fn note_down(self: &Arc<Self>, room: &str, text: &str) -> bool {
+    async fn note_down(self: &Arc<Self>, room: &str, text: &str, event: &str) -> bool {
         let Some(model) = self.model() else {
             return false;
         };
@@ -1281,7 +1365,7 @@ impl Asisten {
         self.say(
             room,
             &format!("Dicatat · {}", lines.join("\n\n")),
-            json!({"text": false, "items": ids}),
+            json!({"text": false, "did": event, "items": ids}),
         )
         .await;
         true
@@ -1499,15 +1583,13 @@ impl Asisten {
         };
         let room_for = ctx - ctx / 8 - tokens(&json!(tools));
         let mut msgs = vec![json!({"role": "system", "content": self.rules(knows, secret)})];
-        msgs.extend(self.said(room, room_for, mind.local).await?);
+        msgs.extend(self.said(room, room_for, mind.local, knows).await?);
         if msgs.len() < 2 {
             return Err("pesannya kosong".into());
         }
         let offered = |n: &str| tools.iter().any(|t| t["function"]["name"] == n);
-        if mind.local && about_the_pc(asked) && offered("periksa_laptop") {
-            add(msgs.last_mut(), LOOK_AT_IT);
-        } else if mind.local && needs_the_web(asked) && offered("cari_web") {
-            add(msgs.last_mut(), LOOK_IT_UP);
+        if let Some(t) = hint(asked, offered).filter(|_| mind.local) {
+            add(msgs.last_mut(), t);
         }
         // was anything written down, changed or made? And was it told already that it was not?
         let (mut did, mut told) = (false, !mind.local || !offered("catat"));
@@ -1560,7 +1642,7 @@ impl Asisten {
                 said.calls.clear();
             }
             if said.calls.is_empty() {
-                let missing = needs_tool(asked).filter(|t| offered(t));
+                let missing = needs_tool(asked).filter(|t| t.iter().any(|t| offered(t)));
                 if let Some(n) = nudge(asked, missing, &said.text, &used, did).filter(|_| !told) {
                     told = true;
                     msgs.push(json!({"role": "assistant", "content": said.text}));
@@ -1736,6 +1818,7 @@ impl Asisten {
         room: &str,
         most: usize,
         local: bool,
+        knows: bool,
     ) -> Result<Vec<Value>, String> {
         let bot = self.bot();
         let owner = self.owner();
@@ -1756,7 +1839,7 @@ impl Asisten {
                 .await
                 .map_err(|e| e.to_string())?;
             let l = v["chunk"].as_array().cloned().unwrap_or_default();
-            let n: usize = turns(&events, &bot, &owner, &|u| u.into())
+            let n: usize = turns(&events, &bot, &owner, knows, &|u| u.into())
                 .iter()
                 .map(|t| t.text.len())
                 .sum();
@@ -1774,7 +1857,7 @@ impl Asisten {
             .get(room)
             .map(|r| r.people.clone().into_iter().collect())
             .unwrap_or_default();
-        let l = turns(&events, &bot, &owner, &|u| {
+        let l = turns(&events, &bot, &owner, knows, &|u| {
             names
                 .get(u)
                 .filter(|n| !n.is_empty())
@@ -2114,11 +2197,31 @@ mod tests {
             note("$1", "besok ada rapat apa saja"),
             voice("$1"),
         ];
-        let t = turns(&l, bot, me, &|u| u.into());
+        let t = turns(&l, bot, me, true, &|u| u.into());
         assert_eq!(t.len(), 1);
         // the order is not part of it, and what was not heard yet still has its sound
         assert!(t[0].text.contains("] besok ada rapat apa saja\n["), "{t:?}");
         assert!(t[0].text.ends_with("] [pesan suara]") && t[0].files.len() == 1);
+    }
+
+    #[test]
+    fn a_list_is_part_of_the_talk_for_one_that_may_know_it() {
+        let (bot, me) = ("@asisten:x", "@dedy:x");
+        let mut list = say("$2", bot, "**Jadwal besok**\n- Rapat");
+        list["content"][OWN] =
+            json!({"text": false, "notes": "Jadwal besok\n- Rapat", "asked": "$1"});
+        let l = [
+            say("$3", me, "yang itu di mana?"),
+            list,
+            say("$1", me, "besok ada apa?"),
+        ];
+        let t = turns(&l, bot, me, true, &|u| u.into());
+        assert!(
+            t.len() == 3 && t[1].mine && t[1].text.ends_with("- Rapat"),
+            "{t:?}"
+        );
+        let t = turns(&l, bot, me, false, &|u| u.into());
+        assert!(t.len() == 1 && !t[0].text.contains("besok"), "{t:?}");
     }
 
     #[test]
@@ -2145,7 +2248,7 @@ mod tests {
             fresh,
             say("$a", me, "yang lama"),
         ];
-        let t = turns(&l, bot, me, &|u| u.into());
+        let t = turns(&l, bot, me, true, &|u| u.into());
         let short: Vec<(bool, String)> = t
             .iter()
             .map(|t| (t.mine, t.text.split("] ").collect::<Vec<_>>().join("|")))
@@ -2364,13 +2467,38 @@ mod tests {
             ("Ko Max kirim apa ke aku kemarin?", None),
             ("apa isi pdf ini?", None),
             ("buatkan pantun", None),
+            (
+                "buka https://tokouji.id terus pesan 1 SSD 1TB atas nama Dedy, kota Bandung",
+                Some("browser"),
+            ),
+            (
+                "cari jadwal kereta ke Bandung pakai browser",
+                Some("browser"),
+            ),
+            (
+                "coba buka https://promo-kilat.id, itu promo beneran apa nggak?",
+                Some("buka_halaman"),
+            ),
+            ("detik.com isinya apa aja hari ini?", Some("buka_halaman")),
+            ("rangkum https://arxiv.org/abs/2401.1", Some("buka_halaman")),
+            ("simpan https://maps.app.goo.gl/x ke wishlist", None),
+            ("tolong cek email dari dedy.van@ui.ac.id", None),
+            ("kirim https://ui.ac.id ke Rina", Some("kirim_chat")),
+            ("buka daftar lomba", None),
         ] {
-            assert_eq!(needs_tool(q), t, "{q}");
+            assert_eq!(needs_tool(q).map(|t| t[0]), t, "{q}");
         }
+        assert_eq!(
+            hint("buka https://x.id terus isi formnya", |_| true),
+            Some(USE_IT)
+        );
+        assert_eq!(hint("coba lihat https://x.id", |_| true), Some(OPEN_IT));
+        assert_eq!(hint("harga emas hari ini?", |_| true), Some(LOOK_IT_UP));
+        assert_eq!(hint("harga emas hari ini?", |t| t != "cari_web"), None);
         let used = ["cari_chat".to_string(), "buat_dokumen".to_string()];
         assert!(nudge(
             "bikin pdf",
-            Some("buat_dokumen"),
+            Some(&["buat_dokumen"]),
             "Ini isinya: ...",
             &[],
             false
@@ -2378,7 +2506,7 @@ mod tests {
         .is_some());
         assert!(nudge(
             "bikin pdf",
-            Some("buat_dokumen"),
+            Some(&["buat_dokumen"]),
             "File sudah dikirim.",
             &used,
             true
