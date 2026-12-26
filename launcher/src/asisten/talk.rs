@@ -9,6 +9,7 @@ use hyper::Method;
 use regex_lite::Regex;
 use serde_json::{json, Value};
 
+use super::browser::Password;
 use super::dates::{self, At};
 use super::engine::Phase;
 use super::lists::{Change, Item, Kind, Online, Source};
@@ -469,6 +470,8 @@ pub const LOOKS: &[&str] = &[
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
 pub const ONLY_SAID: &str = "[Pesan sistem, bukan dari pemilik: kamu baru menulis apa yang akan dilakukan, tapi belum melakukannya. Jangan bertanya dulu: panggil alatnya sekarang. Kalau memang tidak perlu alat, tulis jawabannya langsung.]";
 pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu belum ada tombol kirim, pesan, atau daftar yang ditekan, jadi itu belum terjadi. Lanjutkan dengan alat browser sampai tombolnya ditekan, atau katakan dengan jujur bahwa belum selesai dan kenapa.]";
+/// a password that stands among other things on a page is no reason to stop
+pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
 /// for a model that falls silent once a tool has answered
 pub const SAY_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu kosong. Tulis sekarang jawabannya untuk pemilik, dari hasil alat di atas. Kalau tidak ada hasilnya, katakan begitu.]";
 pub const LOOK_AT_IT: &str =
@@ -671,14 +674,122 @@ pub fn says_ordered(text: &str) -> bool {
             .is_match(text)
 }
 
+/// "Halamannya minta login, jadi tidak bisa saya lanjutkan."
+pub fn blames_a_sign_in(text: &str) -> bool {
+    static WHY: OnceLock<Regex> = OnceLock::new();
+    WHY.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:login|log ?in|sign ?in|kata sandi|sandinya|password)\b|\b(?:minta|meminta|diminta|harus|perlu|mesti|wajib|butuh|belum)\s+(?:anda\s+|kamu\s+|untuk\s+)?(?:masuk|akun)\b").unwrap()
+    })
+    .is_match(text)
+}
+
+/// Names and numbers in an answer that stand neither in what was read (`read`, small letters) nor in the question. A small
+/// model knows them from long ago and says them all the same: "Presiden Indonesia saat ini adalah Joko Widodo."
+pub fn unread(said: &str, asked: &str, read: &str) -> Vec<String> {
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    static NUMBER: OnceLock<Regex> = OnceLock::new();
+    static CLOCK: OnceLock<Regex> = OnceLock::new();
+    // written large, and no name
+    const PLAIN: &[&str] = &[
+        "anda",
+        "indonesia",
+        "wikipedia",
+        "google",
+        "internet",
+        "januari",
+        "februari",
+        "maret",
+        "april",
+        "mei",
+        "juni",
+        "juli",
+        "agustus",
+        "september",
+        "oktober",
+        "november",
+        "desember",
+        "senin",
+        "selasa",
+        "rabu",
+        "kamis",
+        "jumat",
+        "sabtu",
+        "minggu",
+        "maaf",
+        "sumber",
+    ];
+    let said = LINK
+        .get_or_init(|| Regex::new(r"\]\([^)]*\)|https?://\S+").unwrap())
+        .replace_all(said, " ");
+    let known = format!("{} {read}", asked.to_lowercase());
+    let mut out: Vec<String> = vec![];
+    for part in said.split([
+        '.', '!', '?', ':', ';', '\n', '(', ')', '[', ']', '"', ',', '*', '•', '|',
+    ]) {
+        let mut run: Vec<&str> = vec![];
+        let words: Vec<&str> = part.split_whitespace().collect();
+        for i in 0..=words.len() {
+            let w = words
+                .get(i)
+                .map_or("", |w| w.trim_matches(|c: char| !c.is_alphanumeric()));
+            let name = w.chars().count() > 2
+                && w.chars().next().is_some_and(char::is_uppercase)
+                && w.chars().skip(1).any(char::is_lowercase)
+                && w.chars()
+                    .all(|c| c.is_alphabetic() || c == '\'' || c == '-');
+            if name {
+                run.push(w);
+                continue;
+            }
+            // the first word of a sentence is written large anyway
+            if let Some(last) = run.last().filter(|_| run.len() > 1 || i > run.len()) {
+                let low = last.to_lowercase();
+                if !PLAIN.contains(&low.as_str()) && !known.contains(&low) {
+                    out.push(run.join(" "));
+                }
+            }
+            run.clear();
+        }
+    }
+    let number = NUMBER.get_or_init(|| Regex::new(r"\d[\d.,]*\d").unwrap());
+    let clock = CLOCK.get_or_init(|| Regex::new(r"^\d{1,2}\.\d\d$").unwrap());
+    let bare = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let there: Vec<String> = number.find_iter(&known).map(|m| bare(m.as_str())).collect();
+    for m in number.find_iter(&said) {
+        let n = bare(m.as_str());
+        let year =
+            n.len() == 4 && m.as_str().len() == 4 && (n.starts_with("19") || n.starts_with("20"));
+        // rounded, or with its cents
+        let same = |t: &String| t.contains(&n) || t.len() > 3 && n.contains(t.as_str());
+        if n.len() > 3 && !year && !clock.is_match(m.as_str()) && !there.iter().any(same) {
+            out.push(m.as_str().into());
+        }
+    }
+    let mut once: Vec<String> = vec![];
+    for x in out {
+        if !once.contains(&x) {
+            once.push(x);
+        }
+    }
+    once.truncate(3);
+    once
+}
+
+/// did it look something up on the web?
+fn looked_up(used: &[String]) -> bool {
+    used.iter()
+        .any(|u| ["cari_web", "buka_halaman"].contains(&u.as_str()))
+}
+
 /// What a model is told that answers without having done what was asked, if that is so. `missing`: the tools of which it
-/// takes one
+/// takes one; `read`: what the tools brought, in small letters
 pub fn nudge(
     asked: &str,
     missing: Option<&[&str]>,
     said: &str,
     used: &[String],
     did: bool,
+    read: &str,
 ) -> Option<String> {
     if let Some(t) = missing.filter(|t| !used.iter().any(|u| t.contains(&u.as_str()))) {
         return Some(format!("[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat {}, jadi itu belum terjadi. Panggil alat itu sekarang, atau alat lain dulu kalau bahannya belum ada.]", t.join(" atau ")));
@@ -687,7 +798,16 @@ pub fn nudge(
         return Some(NOT_DONE.into());
     }
     let browser = used.iter().any(|u| u == "browser");
-    ((used.is_empty() || browser) && announces(said, browser)).then(|| ONLY_SAID.into())
+    if (used.is_empty() || browser) && announces(said, browser) {
+        return Some(ONLY_SAID.into());
+    }
+    if needs_the_web(asked) && looked_up(used) {
+        let l = unread(said, asked, read);
+        if !l.is_empty() {
+            return Some(format!("[Pesan sistem, bukan dari pemilik: {} tidak ada di hasil yang kamu baca, jadi itu dari ingatanmu yang sudah lama. Buka salah satu hasilnya dengan buka_halaman, lalu jawab dari isinya. Kalau di situ juga tidak ada, katakan belum ketemu.]", l.join(", ")));
+        }
+    }
+    None
 }
 
 /// what a tool says to the model, for a person: without the marks and the days in numbers
@@ -1143,6 +1263,7 @@ impl Asisten {
                 self.say(room, &t, quiet).await;
             }
             Order::New => {
+                self.unfinished.lock().unwrap().remove(room);
                 self.say(
                     room,
                     "Obrolan baru. Yang sebelumnya tidak saya lihat lagi.",
@@ -1645,6 +1766,10 @@ impl Asisten {
         draft: &mut Draft<'_>,
     ) -> Result<(String, String), String> {
         let _talk = self.engine.talking();
+        // "ya", after it stopped halfway through a page: what was asked for before goes on
+        let before = self.unfinished.lock().unwrap().remove(room);
+        let before = before.filter(|_| super::browse::yes(asked));
+        let asked = before.as_deref().unwrap_or(asked);
         let (mut mind, online) = self.mind_for(room).await?;
         let secret = self.with(|d| d.chat(room).secret);
         let knows = !group && online.as_ref().map_or(true, |o| o.knows);
@@ -1695,6 +1820,12 @@ impl Asisten {
             .join("\n");
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
+        // all that it was told, and that the tools bring, in small letters; not what it said itself
+        let mut read: String = msgs
+            .iter()
+            .filter(|m| m["role"] != "assistant")
+            .map(|m| words_of(m).to_lowercase() + "\n")
+            .collect();
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
@@ -1725,19 +1856,36 @@ impl Asisten {
                 }
             };
             settle(&mut said, &tools);
+            if tells() {
+                let l: Vec<String> = said
+                    .calls
+                    .iter()
+                    .map(|c| format!("{}{}", c.name, c.args))
+                    .collect();
+                println!("step {round}: {:?} {}", said.text, l.join(" | "));
+            }
             if round + 1 >= most {
                 // enough: what it says now is the answer
                 said.calls.clear();
             }
             if said.calls.is_empty() {
                 let missing = needs_tool(asked).filter(|t| t.iter().any(|t| offered(t)));
-                let early = orders && most > 9 && !leave.sent && says_ordered(&said.text);
-                let n = nudge(asked, missing, &said.text, &used, did)
-                    .or_else(|| early.then(|| NOT_ORDERED.into()));
+                let open = orders && most > 9 && !leave.sent;
+                let early = open && says_ordered(&said.text);
+                let shy = open
+                    && !leave.refused
+                    && blames_a_sign_in(&said.text)
+                    && self.browser.password() == Some(Password::Besides);
+                let n = nudge(asked, missing, &said.text, &used, did, &read)
+                    .or_else(|| early.then(|| NOT_ORDERED.into()))
+                    .or_else(|| shy.then(|| NO_SIGN_IN.into()));
                 // the way through a page is long, and small models stop to tell of each step
                 if let Some(n) = n.filter(|_| told < if most > 9 { 4 } else { 2 }) {
                     told += 1;
                     must = missing.is_some() || wants_doing(asked) || n == ONLY_SAID;
+                    if tells() {
+                        println!("   told: {n}");
+                    }
                     msgs.push(json!({"role": "assistant", "content": said.text}));
                     msgs.push(json!({"role": "user", "content": n}));
                     continue;
@@ -1805,6 +1953,11 @@ impl Asisten {
                     return Err("stopped".into());
                 }
                 sources(&c.name, &got, &mut pages, &mut hits);
+                read.push_str(&got.to_lowercase());
+                read.push('\n');
+                if tells() {
+                    println!("   {} brought {:?}", c.name, docs::cut(&got, 1500));
+                }
                 msgs.push(
                     json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
                 );
@@ -1826,8 +1979,20 @@ impl Asisten {
         if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
         }
-        if orders && most > 9 && !leave.sent && says_ordered(&text) {
-            text.push_str("\n\n⚠️ Di halaman itu belum ada tombol kirim atau pesan yang ditekan, jadi belum ada yang terkirim.");
+        if orders && most > 9 && !leave.sent {
+            if says_ordered(&text) {
+                text.push_str("\n\n⚠️ Di halaman itu belum ada tombol kirim atau pesan yang ditekan, jadi belum ada yang terkirim.");
+            }
+            if !leave.refused {
+                let mut l = self.unfinished.lock().unwrap();
+                l.insert(room.into(), asked.into());
+            }
+        }
+        if mind.local && needs_the_web(asked) && looked_up(&used) {
+            let l = unread(&text, asked, &read);
+            if !l.is_empty() {
+                text.push_str(&format!("\n\n⚠️ {} tidak ada di halaman yang saya baca, jadi mungkin sudah tidak berlaku.", l.join(", ")));
+            }
         }
         let from = if pages.is_empty() { hits } else { pages };
         let from: Vec<String> = from
@@ -2207,6 +2372,12 @@ fn really_said(fact: &str, text: &str) -> bool {
         })
         .count();
     hits * 5 >= f.len() * 2
+}
+
+/// ASISTEN_CERITA, for the trial: each step on the way to an answer stands in the log
+fn tells() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ASISTEN_CERITA").is_some())
 }
 
 struct Typing(Arc<AtomicBool>);
@@ -2611,7 +2782,8 @@ mod tests {
             Some(&["buat_dokumen"]),
             "Ini isinya: ...",
             &[],
-            false
+            false,
+            ""
         )
         .is_some());
         assert!(nudge(
@@ -2619,7 +2791,8 @@ mod tests {
             Some(&["buat_dokumen"]),
             "File sudah dikirim.",
             &used,
-            true
+            true,
+            ""
         )
         .is_none());
     }
@@ -2653,7 +2826,7 @@ mod tests {
         assert!(announces("Klik tombol Pesan sekarang.", true));
         let n = |said: &str, used: &[&str]| {
             let used: Vec<String> = used.iter().map(|u| u.to_string()).collect();
-            nudge("cek dong", None, said, &used, false)
+            nudge("cek dong", None, said, &used, false, "")
         };
         assert_eq!(n("Memeriksa laptop sekarang.", &[]).unwrap(), ONLY_SAID);
         assert!(n("Cek kabelnya dulu.", &["cari_web"]).is_none());
@@ -2669,6 +2842,60 @@ mod tests {
             "Harganya Rp1.150.000, stoknya ada.",
         ] {
             assert!(!says_ordered(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn what_it_only_knows_from_long_ago() {
+        let read = "1. Presiden Indonesia - Wikipedia\n   https://id.wikipedia.org/wiki/Presiden_Indonesia\n   Presiden adalah kepala negara. Petahana jabatan tersebut adalah Prabowo Subianto sejak 2024.\n2. Antam 1 gram Rp2.514.000, buyback Rp2.371.000; kurs 16.250,35".to_lowercase();
+        let q = "siapa presiden Indonesia sekarang?";
+        for (said, want) in [
+            ("Presiden Indonesia saat ini adalah Joko Widodo.\n\nSumber: [Presiden Indonesia - Wikipedia](https://id.wikipedia.org/wiki/Presiden_Indonesia)", vec!["Joko Widodo"]),
+            ("Presidennya masih Jokowi, sejak 2014.", vec!["Jokowi"]),
+            ("Joko Widodo adalah presiden Indonesia.", vec!["Joko Widodo"]),
+            ("**Prabowo Subianto**, sejak Oktober 2024.", vec![]),
+            ("Presiden Indonesia saat ini H. Prabowo Subianto. Mau Anda baca profilnya?", vec![]),
+            ("Maaf, saya belum menemukannya di Wikipedia.", vec![]),
+        ] {
+            assert_eq!(unread(said, q, &read), want, "{said}");
+        }
+        let q = "harga emas antam hari ini berapa?";
+        for (said, want) in [
+            ("Rp2.514.000 per gram, buyback Rp2,371,000.", vec![]),
+            ("Rp1.150.000 per gram.", vec!["1.150.000"]),
+            ("Kursnya Rp16.250, dicek jam 10.30 pada 2026.", vec![]),
+            ("Rp2,5 juta per gram.", vec![]),
+        ] {
+            assert_eq!(unread(said, q, &read), want, "{said}");
+        }
+        let used = ["cari_web".to_string()];
+        let n =
+            |asked: &str, said: &str| nudge(asked, needs_tool(asked), said, &used, false, &read);
+        let who = "siapa presiden Indonesia sekarang?";
+        assert!(n(who, "Presiden Indonesia saat ini adalah Joko Widodo.")
+            .unwrap()
+            .contains("Joko Widodo tidak ada di hasil"));
+        assert!(n(who, "Prabowo Subianto.").is_none());
+        // what may well be known by heart
+        assert!(n("apa bedanya RAM dan VRAM?", "VRAM dipakai Nvidia Geforce.").is_none());
+    }
+
+    #[test]
+    fn a_password_in_the_way() {
+        for t in [
+            "Karena halaman tersebut meminta login, saya tidak bisa melanjutkan pemesanan.",
+            "Halamannya minta masuk dulu, jadi belum dipesan.",
+            "Ada isian kata sandi yang tidak bisa saya isi.",
+            "Anda perlu masuk sendiri di situ.",
+        ] {
+            assert!(blames_a_sign_in(t), "{t}");
+        }
+        for t in [
+            "Stok SSD 1TB habis.",
+            "Boleh saya isi alamatnya?",
+            "Barangnya sudah masuk keranjang.",
+        ] {
+            assert!(!blames_a_sign_in(t), "{t}");
         }
     }
 

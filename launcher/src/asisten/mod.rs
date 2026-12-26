@@ -89,6 +89,8 @@ pub struct Asisten {
     browser: Arc<browser::Browser>,
     /// questions that wait for a yes, by chat
     asks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
+    /// what was to be done on a page and is not done yet, by chat: "ya" goes on with it
+    unfinished: Mutex<HashMap<String, String>>,
     rooms: Mutex<HashMap<String, Room>>,
     /// answers that are being written: how to stop them; and whose turn it is in a chat
     answers: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -186,6 +188,7 @@ async fn serve(
         )),
         browser: Arc::new(browser::Browser::new(dir.join("browser"))),
         asks: Default::default(),
+        unfinished: Default::default(),
         rooms: Default::default(),
         answers: Default::default(),
         turns: Default::default(),

@@ -849,6 +849,12 @@ impl Browser {
         o.as_ref().map_or(String::new(), |b| b.page.title.clone())
     }
 
+    /// what the password on the page is for, if there is one
+    pub fn password(&self) -> Option<Password> {
+        let o = self.open.lock().unwrap();
+        password_of(&o.as_ref()?.page)
+    }
+
     pub fn press(&self, own: &str, n: usize) -> Result<String, String> {
         self.with(own, |b| {
             let v = b.run(&format!("{PLACE}({n})"))?;
@@ -917,6 +923,46 @@ impl Browser {
 }
 
 // ------------------------------------------------------------------------------------ what needs a yes
+/// A page that asks for a password
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Password {
+    /// it lets only those in who sign in: here it ends without the person
+    ToGetIn,
+    /// one thing among others, such as an account that can be made along with an order: the rest goes on without it
+    Besides,
+}
+
+pub fn password_of(p: &Page) -> Option<Password> {
+    use std::sync::OnceLock;
+    static IN: OnceLock<Regex> = OnceLock::new();
+    let secret = |t: &Thing| t.kind == "isian" && t.what.starts_with("password");
+    if !p.things.iter().any(secret) {
+        return None;
+    }
+    // a name or an address goes with it, and little else stands there
+    let more = p
+        .things
+        .iter()
+        .filter(|t| ["isian", "pilihan"].contains(&t.kind.as_str()) && !t.search && !secret(t))
+        .count();
+    let gets_in = p.things.iter().any(|t| {
+        t.kind == "tombol"
+            && IN
+                .get_or_init(|| {
+                    Regex::new(
+                        r"(?i)\b(?:masuk|login|log ?in|sign ?in|lanjut|lanjutkan|continue|next)\b",
+                    )
+                    .unwrap()
+                })
+                .is_match(&t.label)
+    });
+    Some(if gets_in && more <= 2 && p.text.chars().count() < 3000 {
+        Password::ToGetIn
+    } else {
+        Password::Besides
+    })
+}
+
 /// why this may not be done at all, by whomever
 pub fn never(t: &Thing) -> Option<&'static str> {
     if t.kind != "isian" {
@@ -932,7 +978,7 @@ pub fn never(t: &Thing) -> Option<&'static str> {
         "otp",
         "pin-code",
     ]) {
-        return Some("kata sandi dan kode hanya diisi oleh pemilik sendiri. Ia bisa membuka jendela browsernya di laptop dari halaman Asisten > Atur > Browser");
+        return Some("kata sandi dan kode hanya diisi oleh pemilik sendiri. Lewati isian itu dan lanjutkan yang lain. Hanya kalau halamannya menolak tanpa itu: pemilik bisa membuka jendela browsernya di laptop dari halaman Asisten > Atur > Browser, lalu mengisinya di situ");
     }
     if has(&[
         "cc-",
@@ -972,6 +1018,21 @@ pub fn weighs(t: &Thing) -> bool {
         .is_match(&t.label)
 }
 
+/// Is it done once this is pressed? To agree to something, to sign in or to put it into the cart is only on the way there.
+pub fn settles(t: &Thing) -> bool {
+    use std::sync::OnceLock;
+    static ON_THE_WAY: OnceLock<Regex> = OnceLock::new();
+    static DONE: OnceLock<Regex> = OnceLock::new();
+    let on_the_way = ON_THE_WAY.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:setuju|agree|accept|terima|izinkan|allow|masuk|login|log ?in|sign ?in|keranjang|cart)\b").unwrap()
+    });
+    // "Setuju dan bayar"
+    let done = DONE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:pesan|beli|bayar|kirim|submit|order|checkout|check out|buy|pay|purchase|booking|reservasi|transfer)\b").unwrap()
+    });
+    t.kind != "centang" && (done.is_match(&t.label) || !on_the_way.is_match(&t.label))
+}
+
 /// Are these the person's own words? A page could ask for what it is not to know.
 pub fn in_the_words(text: &str, asked: &str) -> bool {
     let low = asked.to_lowercase();
@@ -980,4 +1041,72 @@ pub fn in_the_words(text: &str, asked: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() > 2 || w.chars().any(|c| c.is_ascii_digit()))
         .all(|w| known.contains(&w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thing(kind: &str, label: &str, what: &str) -> Thing {
+        Thing {
+            kind: kind.into(),
+            label: label.into(),
+            what: what.into(),
+            ..Thing::default()
+        }
+    }
+
+    #[test]
+    fn what_a_password_is_for() {
+        let page = |things: Vec<Thing>, letters: usize| Page {
+            text: "x".repeat(letters),
+            things,
+            ..Page::default()
+        };
+        let sandi = || thing("isian", "Kata sandi", "password sandi");
+        let nama = || thing("isian", "Nama", "text nama");
+        let masuk = || thing("tombol", "Masuk", "");
+        assert_eq!(password_of(&page(vec![nama(), masuk()], 90)), None);
+        assert_eq!(
+            password_of(&page(vec![nama(), sandi(), masuk()], 400)),
+            Some(Password::ToGetIn)
+        );
+        // the shop of the trial: it can be ordered from without one
+        let kota = thing("pilihan", "Kota", "");
+        let pesan = thing("tombol", "Pesan sekarang", "");
+        assert_eq!(
+            password_of(&page(vec![nama(), sandi(), kota, pesan], 400)),
+            Some(Password::Besides)
+        );
+        // a sign-in in the corner of a page that shows everything anyway
+        assert_eq!(
+            password_of(&page(vec![nama(), sandi(), masuk()], 4000)),
+            Some(Password::Besides)
+        );
+        // an account that is made with an order
+        let mut l = vec![sandi(), thing("tombol", "Lanjutkan", "")];
+        l.extend(["Nama", "Alamat", "Telepon", "Email"].map(|n| thing("isian", n, "text")));
+        assert_eq!(password_of(&page(l, 900)), Some(Password::Besides));
+    }
+
+    #[test]
+    fn what_is_only_on_the_way() {
+        for (kind, label) in [
+            ("centang", "Setuju syarat"),
+            ("tombol", "Terima semua"),
+            ("tombol", "Masuk"),
+            ("tombol", "Tambah ke keranjang"),
+        ] {
+            assert!(!settles(&thing(kind, label, "")), "{label}");
+        }
+        for label in [
+            "Pesan sekarang",
+            "Setuju dan bayar",
+            "Kirim",
+            "Daftar",
+            "Hapus akun",
+        ] {
+            assert!(settles(&thing("tombol", label, "")), "{label}");
+        }
+    }
 }

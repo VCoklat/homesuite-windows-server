@@ -681,7 +681,10 @@ impl Asisten {
                     format!(" ({})", h.when)
                 },
                 h.url,
-                h.about.chars().take(500).collect::<String>()
+                h.about
+                    .chars()
+                    .take(super::search::ABOUT)
+                    .collect::<String>()
             ));
         }
         Ok(out)

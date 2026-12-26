@@ -9,6 +9,10 @@ on:
     branches: [main]
     paths: [.github/workflows/asisten-nyata.yml, build/asisten/nyata.py]
   workflow_dispatch:
+    inputs:
+      kali:
+        description: "How many times the hardest ones (a question to the web, an order in a shop) are tried"
+        default: "1"
 
 permissions:
   contents: read
@@ -21,6 +25,9 @@ env:
   ASISTEN_QUIET: "5"
   ASISTEN_BROWSER_LOCAL: "1"
   ASISTEN_FAST: "6"
+  # each step on the way to an answer stands in the log below
+  ASISTEN_CERITA: "1"
+  NYATA_KALI: ${{ inputs.kali }}
 
 jobs:
   bahan:
@@ -82,7 +89,7 @@ jobs:
           python -u build/asisten/nyata.py C:\hs\HomeSuite-Server bahan/poster.jpg bahan/suara.wav
           $code = $LASTEXITCODE
           Write-Host "::group::log"
-          Get-Content C:\hs\HomeSuite-Server\data\logs\homesuite.log | Select-String "asisten" | Select-Object -Last 150
+          Get-Content C:\hs\HomeSuite-Server\data\logs\homesuite.log | Select-String "asisten" | Select-Object -Last 600
           Write-Host "::endgroup::"
           ./build/hs.ps1 stop C:\hs\HomeSuite-Server
           exit $code
@@ -101,6 +108,6 @@ jobs:
           code=0
           python3 -u build/asisten/nyata.py "$d" bahan/poster.jpg bahan/suara.wav || code=$?
           echo "::group::log"
-          grep asisten "$d/data/logs/homesuite.log" | tail -150
+          grep asisten "$d/data/logs/homesuite.log" | tail -600
           echo "::endgroup::"
           exit $code

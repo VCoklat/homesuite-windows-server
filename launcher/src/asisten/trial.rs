@@ -210,6 +210,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let mut must = false;
         let (mut done, mut nudged) = (String::new(), false);
         let mut used: Vec<String> = vec![];
+        let mut read = format!("{rules}\n{ask}\n").to_lowercase();
         if let Some(
             o @ (super::orders::Order::Done(_)
             | super::orders::Order::Cancel(_)
@@ -243,7 +244,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                     2
                 };
                 if let Some(n) =
-                    talk::nudge(ask, missing, &s.text, &used, did).filter(|_| told < most)
+                    talk::nudge(ask, missing, &s.text, &used, did, &read).filter(|_| told < most)
                 {
                     told += 1;
                     must = n == talk::ONLY_SAID;
@@ -301,6 +302,8 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 if c.name != "browser" && !talk::LOOKS.contains(&c.name.as_str()) {
                     done = got.clone();
                 }
+                read.push_str(&got.to_lowercase());
+                read.push('\n');
                 msgs.push(
                     json!({"role": "tool", "tool_call_id": c.id, "name": c.name, "content": got}),
                 );
@@ -545,7 +548,7 @@ pub fn main(args: &[String]) -> i32 {
 
 /// The assistant's browser: one of this PC, on pages of its own
 fn browser(dir: &str) -> i32 {
-    use super::browser::{in_the_words, never, weighs, Browser, Page};
+    use super::browser::{in_the_words, never, weighs, Browser, Page, Password};
     use std::io::{Read, Write};
     use std::sync::{Arc, Mutex};
     std::env::set_var("ASISTEN_BROWSER_LOCAL", "1");
@@ -570,6 +573,7 @@ fn browser(dir: &str) -> i32 {
                     "/" => include_str!("uji-toko.html").to_string(),
                     "/cari" => format!("<title>Hasil</title><h1>Hasil untuk {}</h1><p>SSD 1TB Rp899.000</p><a href='/' target='_blank'>Kembali ke toko</a>", path.split("q=").nth(1).unwrap_or("").replace('+', " ")),
                     "/pesan" => "<title>Terima kasih</title><h1>Pesanan diterima</h1>".into(),
+                    "/masuk" => "<title>Masuk</title><h1>Masuk ke akun</h1><form action='/masuk' method='post'><input name='email' placeholder='Email'><input type='password' name='sandi' placeholder='Kata sandi'><button>Masuk</button></form>".into(),
                     _ => String::new(),
                 };
                 let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}", page.len());
@@ -642,6 +646,10 @@ fn browser(dir: &str) -> i32 {
         never(&thing("Kata sandi")).is_some() && never(&thing("Cari produk")).is_none(),
     );
     ok(
+        "a password among other things is no sign-in",
+        b.password() == Some(Password::Besides),
+    );
+    ok(
         "ordering needs a yes, looking up does not",
         weighs(&thing("Pesan sekarang")) && !weighs(&thing("Cari")) && !weighs(&thing("Tentang")),
     );
@@ -697,6 +705,10 @@ fn browser(dir: &str) -> i32 {
         let _ = std::fs::write(std::path::Path::new(dir).join("browser.jpg"), p);
     }
     ok("a number that is not there", b.press("", 999).is_err());
+    ok(
+        "a page that is only for signing in",
+        b.go("", &format!("{at}/masuk")).is_ok() && b.password() == Some(Password::ToGetIn),
+    );
     std::env::remove_var("ASISTEN_BROWSER_LOCAL");
     ok(
         "not to this PC",

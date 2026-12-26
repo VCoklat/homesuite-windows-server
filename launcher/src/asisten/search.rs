@@ -13,6 +13,8 @@ use crate::email::text::decode;
 const BROWSER: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 /// Wikipedia wants to know who asks
 const OURSELVES: &str = "HomeSuite (https://github.com/VCoklat/homesuite-windows-server)";
+/// so much of what is said about a page is given on, in letters
+pub const ABOUT: usize = 700;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Hit {
@@ -127,14 +129,101 @@ fn duck_hits(html: &str) -> Vec<Hit> {
         .collect()
 }
 
-fn wiki(lang: &str, word: &str) -> Result<Vec<Hit>, String> {
-    let url = format!("https://{lang}.wikipedia.org/w/api.php?action=query&format=json&utf8=1&generator=search&gsrsearch={}&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exlimit=4&exchars=700", enc(word));
-    let t = get(&url, OURSELVES, false, 15)?;
-    let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
-    Ok(wiki_hits(lang, &v))
+/// The sentences of a text. "Ir. H. Joko" is not the end of one.
+fn sentences(text: &str) -> Vec<String> {
+    const TITLES: &[&str] = &[
+        "prof", "purn", "jend", "letjen", "mayjen", "brigjen", "komjen", "irjen", "almh",
+    ];
+    let mut out = vec![];
+    for line in text.lines() {
+        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut from = 0;
+        for (i, _) in line.match_indices(['.', '!', '?']) {
+            let next = line[i + 1..]
+                .strip_prefix(' ')
+                .and_then(|r| r.chars().next());
+            let before = line[from..i]
+                .rsplit(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or("");
+            let title = before.chars().count() <= 3
+                && before.chars().next().is_some_and(char::is_uppercase)
+                || TITLES.contains(&before.to_lowercase().as_str());
+            if !title && next.is_some_and(|c| c.is_uppercase() || c.is_ascii_digit() || c == '"') {
+                out.push(line[from..=i].trim().to_string());
+                from = i + 1;
+            }
+        }
+        out.push(line[from..].trim().to_string());
+    }
+    out.retain(|s| !s.is_empty());
+    out
 }
 
-fn wiki_hits(lang: &str, v: &Value) -> Vec<Hit> {
+/// What a long beginning says about the question, in at most so many letters: its first sentence, and then those that
+/// tell how it is now, or that have the words that were looked for. Who holds an office often stands far behind.
+fn gist(text: &str, word: &str, most: usize) -> String {
+    static NOW: OnceLock<Regex> = OnceLock::new();
+    let now = NOW.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:petahana|saat ini|sekarang|kini|sedang menjabat|menjabat sejak|dijabat oleh|incumbent|currently|current|sejak (?:\d{1,2} \w+ )?20\d\d|since (?:\d{1,2} \w+ |\w+ (?:\d{1,2}, )?)?20\d\d)\b").unwrap()
+    });
+    let l = sentences(text);
+    let whole = l.join(" ");
+    if whole.chars().count() <= most {
+        return whole;
+    }
+    let low = word.to_lowercase();
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 3 && !["siapa", "sekarang", "berapa"].contains(w))
+        .collect();
+    let worth = |s: &str| {
+        let low = s.to_lowercase();
+        3 * usize::from(now.is_match(s)) + words.iter().filter(|w| low.contains(**w)).count()
+    };
+    let short = |s: &str, n: usize| -> String {
+        if s.chars().count() <= n {
+            return s.into();
+        }
+        s.chars().take(n.saturating_sub(1)).collect::<String>() + "…"
+    };
+    let mut take = vec![(0, short(&l[0], most * 2 / 5))];
+    let mut left = most.saturating_sub(take[0].1.chars().count());
+    let mut order: Vec<usize> = (1..l.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(worth(&l[*i])));
+    for i in order {
+        // " … " stands where something was left out
+        let n = l[i].chars().count() + 3;
+        if n <= left {
+            left -= n;
+            take.push((i, l[i].clone()));
+        } else if worth(&l[i]) >= 3 && left > 80 {
+            take.push((i, short(&l[i], left - 3)));
+            left = 0;
+        }
+    }
+    take.sort_by_key(|t| t.0);
+    let mut out = String::new();
+    let mut last = 0;
+    for (i, t) in take {
+        if !out.is_empty() {
+            out.push_str(if i == last + 1 { " " } else { " … " });
+        }
+        out.push_str(&t);
+        last = i;
+    }
+    out
+}
+
+fn wiki(lang: &str, word: &str) -> Result<Vec<Hit>, String> {
+    // the whole beginning of each: cut short, "Presiden Indonesia" does not come to who it is
+    let url = format!("https://{lang}.wikipedia.org/w/api.php?action=query&format=json&utf8=1&generator=search&gsrsearch={}&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&exlimit=4", enc(word));
+    let t = get(&url, OURSELVES, false, 15)?;
+    let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+    Ok(wiki_hits(lang, &v, word))
+}
+
+fn wiki_hits(lang: &str, v: &Value, word: &str) -> Vec<Hit> {
     let mut l: Vec<&Value> = v["query"]["pages"]
         .as_object()
         .into_iter()
@@ -151,7 +240,7 @@ fn wiki_hits(lang: &str, v: &Value) -> Vec<Hit> {
                     "https://{lang}.wikipedia.org/wiki/{}",
                     title.split(' ').map(enc).collect::<Vec<_>>().join("_")
                 ),
-                about: plain(p["extract"].as_str().unwrap_or("")),
+                about: gist(p["extract"].as_str().unwrap_or(""), word, ABOUT),
             }
         })
         .filter(|h| !h.about.is_empty())
@@ -195,12 +284,33 @@ fn ask(port: u16, word: &str, all: bool) -> Vec<Tried> {
     out
 }
 
+/// Is it about who holds an office? Search engines bring lists of all who ever did; an encyclopedia says who it is.
+fn an_office(word: &str) -> bool {
+    static OFFICE: OnceLock<Regex> = OnceLock::new();
+    OFFICE
+        .get_or_init(|| {
+            Regex::new(r"(?i)\b(?:presiden|wapres|menteri|menko|menkeu|menkes|gubernur|wagub|wali ?kota|bupati|kapolri|panglima|ketua|rektor|ceo|dirut|direktur|president|minister|governor|mayor|chairman)\b").unwrap()
+        })
+        .is_match(word)
+}
+
+/// what the encyclopedia says goes in front, and stands there once
+fn in_front(mut first: Vec<Hit>, mut rest: Vec<Hit>) -> Vec<Hit> {
+    rest.retain(|h| !first.iter().any(|f| f.url.eq_ignore_ascii_case(&h.url)));
+    first.truncate(2);
+    first.append(&mut rest);
+    first
+}
+
 pub fn find(port: u16, word: &str) -> Result<Vec<Hit>, String> {
     let mut l = ask(port, word, false);
     match l.pop() {
         Some((name, Ok(h))) if !h.is_empty() => {
             if !l.is_empty() {
                 println!("searched at {name}: {}", why(&l));
+            }
+            if !name.starts_with("Wikipedia") && an_office(word) {
+                return Ok(in_front(wiki("id", word).unwrap_or_default(), h));
             }
             Ok(h)
         }
@@ -234,7 +344,7 @@ pub fn trial(port: u16, word: &str) -> i32 {
                         "   {} | {} | {}",
                         h.title,
                         h.url,
-                        h.about.chars().take(160).collect::<String>()
+                        h.about.chars().take(ABOUT).collect::<String>()
                     );
                 }
             }
@@ -280,10 +390,83 @@ mod tests {
             "3": {"index": 1, "title": "Presiden Indonesia", "extract": "Presiden Republik Indonesia adalah kepala negara."},
             "9": {"index": 3, "title": "Kosong", "extract": ""}
         }}});
-        let l = wiki_hits("id", &v);
+        let l = wiki_hits("id", &v, "presiden indonesia");
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].title, "Presiden Indonesia - Wikipedia");
         assert_eq!(l[0].url, "https://id.wikipedia.org/wiki/Presiden_Indonesia");
-        assert!(wiki_hits("id", &json!({"batchcomplete": ""})).is_empty());
+        assert!(wiki_hits("id", &json!({"batchcomplete": ""}), "x").is_empty());
+    }
+
+    #[test]
+    fn who_it_is_now_stands_far_behind() {
+        // as long as the real beginning, in words of its own
+        let filler = "Tugas dan wewenangnya diatur dalam undang-undang dasar serta berbagai peraturan di bawahnya, dan sejarahnya panjang. ";
+        let page = format!(
+            "Presiden Republik Contoh adalah kepala negara dan kepala pemerintahan.\n{}Pemilihannya langsung.\nJabatan ini pernah dipegang oleh beberapa orang. Petahana jabatan itu adalah Letjen (Purn.) H. Budi Santoso, sejak 20 Oktober 2024. {filler}",
+            filler.repeat(12)
+        );
+        let g = gist(&page, "presiden Contoh sekarang", ABOUT);
+        assert!(g.starts_with("Presiden Republik Contoh adalah"), "{g}");
+        assert!(g.contains("H. Budi Santoso, sejak 20 Oktober 2024."), "{g}");
+        assert!(g.contains(" … ") && g.chars().count() <= ABOUT, "{g}");
+        assert_eq!(gist("Pendek saja.", "x", ABOUT), "Pendek saja.");
+        assert_eq!(gist("", "x", ABOUT), "");
+        // one sentence that is too long by itself
+        let long = format!(
+            "Kota ini {}besar. Wali kotanya saat ini adalah Rina {}.",
+            "sangat ".repeat(200),
+            "dan ".repeat(200)
+        );
+        let g = gist(&long, "wali kota", 300);
+        assert!(
+            g.contains("Wali kotanya saat ini adalah Rina") && g.chars().count() <= 300,
+            "{g}"
+        );
+    }
+
+    #[test]
+    fn sentences_and_titles() {
+        assert_eq!(
+            sentences("Ia Ir. H. Joko, S.T. dari Solo. Lahir 1961. \"Ya\" katanya!\nBaris lain"),
+            [
+                "Ia Ir. H. Joko, S.T. dari Solo.",
+                "Lahir 1961.",
+                "\"Ya\" katanya!",
+                "Baris lain"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_encyclopedia_for_offices() {
+        for w in [
+            "presiden Indonesia sekarang",
+            "siapa CEO Gojek",
+            "wali kota Bandung",
+            "Menteri Kesehatan",
+        ] {
+            assert!(an_office(w), "{w}");
+        }
+        for w in ["harga emas", "cuaca Bandung", "resep rendang"] {
+            assert!(!an_office(w), "{w}");
+        }
+        let h = |t: &str, u: &str| Hit {
+            title: t.into(),
+            url: u.into(),
+            ..Hit::default()
+        };
+        let l = in_front(
+            vec![
+                h("a", "https://id.wikipedia.org/wiki/A_B"),
+                h("b", "b"),
+                h("c", "c"),
+            ],
+            vec![h("d", "https://id.wikipedia.org/wiki/a_b"), h("e", "e")],
+        );
+        assert_eq!(
+            l.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(),
+            ["a", "b", "e"]
+        );
+        assert_eq!(in_front(vec![], vec![h("e", "e")]).len(), 1);
     }
 }
