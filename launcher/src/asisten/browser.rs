@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -412,6 +413,8 @@ struct Open {
 pub struct Browser {
     profile: PathBuf,
     open: Mutex<Option<Open>>,
+    /// the person is being asked about the page that is open: it stays open meanwhile
+    pub held: AtomicBool,
 }
 
 impl Drop for Open {
@@ -654,6 +657,7 @@ impl Browser {
             // the browser has a folder of its own to start from
             profile: std::path::absolute(&profile).unwrap_or(profile),
             open: Mutex::new(None),
+            held: AtomicBool::new(false),
         }
     }
 
@@ -783,6 +787,9 @@ impl Browser {
 
     /// closes it once nobody uses it any more; a window that the person looks at stays
     pub fn tidy(&self) {
+        if self.held.load(Ordering::SeqCst) {
+            return;
+        }
         // in use right now: not idle
         let Ok(mut o) = self.open.try_lock() else {
             return;

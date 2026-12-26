@@ -1856,6 +1856,14 @@ impl Asisten {
             return Err("pesannya kosong".into());
         }
         let offered = |n: &str| tools.iter().any(|t| t["function"]["name"] == n);
+        // the person's own words, for what may be typed into a page without a question: not the time that stands in
+        // front of them, and not what is put behind them here
+        let words: String = msgs
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(|m| without_times(&words_of(m)))
+            .collect::<Vec<_>>()
+            .join("\n");
         if let Some(t) = hint(asked, offered).filter(|_| mind.local) {
             add(msgs.last_mut(), t);
         }
@@ -1873,13 +1881,6 @@ impl Asisten {
         let (mut done, mut nudged) = (String::new(), false);
         let mut used: Vec<String> = vec![];
         let (mut leave, mut most) = (super::browse::Leave::default(), 9);
-        // the person's own words, for what may be typed into a page without a question
-        let words: String = msgs
-            .iter()
-            .filter(|m| m["role"] == "user")
-            .map(words_of)
-            .collect::<Vec<_>>()
-            .join("\n");
         let mut pages: Vec<(String, String)> = vec![];
         let mut hits: Vec<(String, String)> = vec![];
         let told_it = msgs.iter().filter(|m| m["role"] != "assistant");
