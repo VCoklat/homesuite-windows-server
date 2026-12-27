@@ -787,8 +787,22 @@ def split_program(path, size=8 << 20):
     from concurrent.futures import ThreadPoolExecutor
     data = open(path, "rb").read()
     parts = [data[i:i + size] for i in range(0, len(data), size)]
+    kept = os.environ.get("HOMESUITE_BUILD_CACHE")  # a minute and a half, for the same bytes each time
+
+    def pack(p):
+        f = kept and os.path.join(kept, hashlib.sha256(p).hexdigest() + ".q11w23.br")
+        if f and os.path.exists(f):
+            q = open(f, "rb").read()
+            if brotli.decompress(q) == p:
+                return q
+        q = brotli.compress(p, quality=11, lgwin=23)
+        if f:
+            os.makedirs(kept, exist_ok=True)
+            with open(f, "wb") as o:
+                o.write(q)
+        return q
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:  # brotli lets go of Python's lock while it works
-        packed = list(pool.map(lambda p: brotli.compress(p, quality=11, lgwin=23), parts))
+        packed = list(pool.map(pack, parts))
     for i, p in enumerate(packed):
         with open(f"{path}.{i}.br", "wb") as o:
             o.write(p)

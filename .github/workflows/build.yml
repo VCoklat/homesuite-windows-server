@@ -146,8 +146,63 @@ jobs:
           name: web
           path: web-dist
 
+      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
+      # and build line stay the same
+      - name: Cached tuwunel.exe
+        id: tuwunel-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: tuwunel-bin/tuwunel.exe
+          # bump the last part when the build line below changes
+          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
+
+      - name: Cached redlib.exe
+        id: redlib-cache
+        uses: actions/cache@v4
+        with:
+          path: redlib-src/target/release/redlib.exe
+          key: redlib-exe-${{ hashFiles('build/tubehaus/patch_redlib.py') }}-${{ steps.v.outputs.redlib }}-1
+
+      # The Go programs too, each by everything that goes into it: its version, HomeSuite's part, and how it is built (the
+      # last number: bump it when a build line below changes)
+      - name: Cached mautrix-whatsapp.exe
+        id: whatsapp-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/mautrix-whatsapp.exe
+          key: whatsapp-exe-${{ steps.v.outputs.whatsapp }}-${{ hashFiles('build/whatsapp/**') }}-1
+
+      - name: Cached mautrix-instagram.exe
+        id: meta-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/mautrix-instagram.exe
+          key: instagram-exe-${{ steps.v.outputs.meta }}-1
+
+      - name: Cached yarr.exe
+        id: yarr-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/yarr.exe
+          key: yarr-exe-${{ steps.v.outputs.yarr }}-${{ hashFiles('build/tubehaus/patch_yarr.py', 'build/tubehaus/yarr/**') }}-1
+
+      # the chat page is inside the program
+      - name: Cached gomuks.exe
+        id: gomuks-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/gomuks.exe
+          key: gomuks-exe-${{ steps.v.outputs.gomuks }}-${{ hashFiles('build/gomuks/**', 'web/gomuks/**', 'web-dist/gomuks-src/web/dist/**') }}-1
+
+      - name: Cached PDF program, packed
+        uses: actions/cache@v4
+        with:
+          path: build-cache
+          key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
+
       # Chat server: Tuwunel and mautrix-whatsapp have no Windows release, so they are built here
       - uses: actions/checkout@v5
+        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.tuwunel_repo }}
           ref: ${{ steps.v.outputs.tuwunel }}
@@ -155,6 +210,7 @@ jobs:
           fetch-depth: 1
 
       - uses: actions/checkout@v5
+        if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.meta-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.whatsapp_repo }}
           ref: ${{ steps.v.outputs.whatsapp }}
@@ -162,6 +218,7 @@ jobs:
           fetch-depth: 1
 
       - uses: actions/checkout@v5
+        if: steps.meta-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.meta_repo }}
           ref: ${{ steps.v.outputs.meta }}
@@ -177,6 +234,7 @@ jobs:
 
       # Redlib (Reddit) has no Windows release either; yarr (RSS) is built with its "Auto full text" patch
       - uses: actions/checkout@v5
+        if: steps.redlib-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.redlib_repo }}
           ref: ${{ steps.v.outputs.redlib }}
@@ -184,6 +242,7 @@ jobs:
           fetch-depth: 1
 
       - uses: actions/checkout@v5
+        if: steps.yarr-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.yarr_repo }}
           ref: ${{ steps.v.outputs.yarr }}
@@ -194,9 +253,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            redlib-src
-            launcher
+          workspaces: launcher
           cache-on-failure: true
 
       # the launcher and web server (Rust): replaces the Python launcher and Caddy
@@ -217,16 +274,6 @@ jobs:
         run: |
           cargo test --locked -- email sites pack calls line pictures web backup moving games asisten
           if ($LASTEXITCODE -ne 0) { exit 1 }
-
-      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
-      # and build line stay the same
-      - name: Cached tuwunel.exe
-        id: tuwunel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: tuwunel-bin/tuwunel.exe
-          # bump the last part when the build line below changes
-          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
 
       # jemalloc and io_uring are Linux-only, so only the portable features
       - name: Build tuwunel.exe (Matrix homeserver)
@@ -252,13 +299,6 @@ jobs:
           path: tuwunel-bin/tuwunel.exe
           key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
-      - name: Cached redlib.exe
-        id: redlib-cache
-        uses: actions/cache@v4
-        with:
-          path: redlib-src/target/release/redlib.exe
-          key: redlib-exe-${{ hashFiles('build/tubehaus/patch_redlib.py') }}-${{ steps.v.outputs.redlib }}-1
-
       - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
         if: steps.redlib-cache.outputs.cache-hit != 'true'
         working-directory: redlib-src
@@ -275,12 +315,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: actions/setup-go@v6
+        if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.meta-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
           go-version-file: whatsapp-src/go.mod
           cache-dependency-path: whatsapp-src/go.sum
 
       # goolm: Matrix crypto in pure Go (no libolm); SQLite and WebP need cgo (MinGW is on the runner)
       - name: Build mautrix-whatsapp.exe (WhatsApp bridge, with HomeSuite's calls)
+        if: steps.whatsapp-cache.outputs.cache-hit != 'true'
         working-directory: whatsapp-src
         shell: pwsh
         run: |
@@ -292,33 +334,35 @@ jobs:
           go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Test(Call|Incoming|Inbound|WithoutUDP|Gallery|Group$)"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $tag = "${{ steps.v.outputs.whatsapp }}"
-          go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o mautrix-whatsapp.exe ./cmd/mautrix-whatsapp
+          go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o ../go-bin/mautrix-whatsapp.exe ./cmd/mautrix-whatsapp
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          ./mautrix-whatsapp.exe --version
+          ../go-bin/mautrix-whatsapp.exe --version
 
       # Instagram: the same kind of bridge, built the same way
       - name: Build the other chat bridges
+        if: steps.meta-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $env:CGO_ENABLED = "1"
           $env:GOTOOLCHAIN = "auto"
-          New-Item -ItemType Directory -Force bridges | Out-Null
           $tags = @{ meta = "${{ steps.v.outputs.meta }}" }
           foreach ($b in @(,@("meta", "mautrix-instagram"))) {
             Push-Location "bridges-src/$($b[0])"
             $tag = $tags[$b[0]]
-            go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o "../../bridges/$($b[1]).exe" "./cmd/$($b[1])"
+            go build -tags goolm -ldflags "-s -w -extldflags=-static -X main.Tag=$tag" -o "../../go-bin/$($b[1]).exe" "./cmd/$($b[1])"
             if ($LASTEXITCODE -ne 0) { exit 1 }
             Pop-Location
-            & "bridges/$($b[1]).exe" --version
+            & "go-bin/$($b[1]).exe" --version
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
 
       - uses: actions/setup-node@v5
+        if: steps.yarr-cache.outputs.cache-hit != 'true'
         with:
           node-version: "24.13.1"
 
       - name: Build yarr.exe (RSS reader)
+        if: steps.yarr-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           python build/tubehaus/patch_yarr.py yarr-src
@@ -331,11 +375,12 @@ jobs:
           # its page: bundled by esbuild, which yarr carries as a Go package
           go generate ./src/assets
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr.exe ./cmd/yarr
+          go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o ../go-bin/yarr.exe ./cmd/yarr
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
 
       - uses: actions/checkout@v5
+        if: steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
           repository: ${{ steps.v.outputs.gomuks_repo }}
           ref: ${{ steps.v.outputs.gomuks }}
@@ -344,6 +389,7 @@ jobs:
 
       # gomuks: the chat page, served by a small program that does the Matrix work
       - name: Build gomuks.exe (chat web client)
+        if: steps.gomuks-cache.outputs.cache-hit != 'true'
         working-directory: gomuks-src
         shell: pwsh
         run: |
@@ -354,7 +400,7 @@ jobs:
           # the page was built once in the web job
           Remove-Item -Recurse -Force web/dist -ErrorAction SilentlyContinue
           Copy-Item -Recurse ../web-dist/gomuks-src/web/dist web/dist
-          go build -tags sqlite_fts5 -ldflags "-s -w -extldflags=-static" -o gomuks.exe ./cmd/gomuks
+          go build -tags sqlite_fts5 -ldflags "-s -w -extldflags=-static" -o ../go-bin/gomuks.exe ./cmd/gomuks
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: oven-sh/setup-bun@v2
@@ -384,6 +430,7 @@ jobs:
         shell: pwsh
         env:
           HOMESUITE_VERSION: ${{ needs.web.outputs.version }}
+          HOMESUITE_BUILD_CACHE: build-cache
         run: |
           # Microsoft's C++ runtime, for llama.cpp on a Windows that lacks it
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
@@ -393,11 +440,11 @@ jobs:
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
-            --whatsapp-exe whatsapp-src/mautrix-whatsapp.exe `
-            --bridge-exe bridges/mautrix-instagram.exe `
+            --whatsapp-exe go-bin/mautrix-whatsapp.exe `
+            --bridge-exe go-bin/mautrix-instagram.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
-            --yarr-exe yarr-src/yarr.exe `
-            --gomuks-exe gomuks-src/gomuks.exe `
+            --yarr-exe go-bin/yarr.exe `
+            --gomuks-exe go-bin/gomuks.exe `
             --launcher-exe launcher/target/release/HomeSuite-Server.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-Content dist/HomeSuite-Server/VERSIONS.txt
@@ -434,34 +481,33 @@ jobs:
           }
           if (-not $ok) { exit 1 }
 
-      # every app at once (nothing waits to be opened), then shut down
-      - name: Start everything and wait until each app answers
+      # every app at once (nothing waits to be opened), then shut down: in a folder whose name has spaces. It gets its own
+      # name back afterwards, so what follows also runs in a folder that was moved.
+      - name: Start everything from a folder whose name has spaces, and wait until each app answers
         shell: pwsh
         run: |
-          dist/HomeSuite-Server/HomeSuite-Server.exe --no-browser --exit-after-healthy
+          function Move-Folder($from, $to) {
+            # a virus scanner may still hold a file of it
+            for ($i = 0; $i -lt 30; $i++) {
+              try { Move-Item -LiteralPath $from -Destination $to -ErrorAction Stop; return } catch { $why = $_; Start-Sleep 2 }
+            }
+            Write-Host "::error::the folder could not be renamed: $why"; exit 1
+          }
+          $d = "dist/HomeSuite Server (2)"
+          Move-Folder dist/HomeSuite-Server $d
+          & "$d/HomeSuite-Server.exe" --no-browser --exit-after-healthy
           $code = $LASTEXITCODE
-          Get-Content dist/HomeSuite-Server/data/logs/homesuite.log -Tail 80
+          Get-Content "$d/data/logs/homesuite.log" -Tail 80
           if ($code -ne 0) { exit 1 }
           # every app must be gone once it has shut down
           Start-Sleep 3
-          $root = (Resolve-Path dist/HomeSuite-Server).Path
+          $root = (Resolve-Path $d).Path
           $left = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) }
           if ($left) {
             $left | ForEach-Object { Write-Host "left: $($_.Id) $($_.Path) started $($_.StartTime)" }
             Write-Host "::error::still running after --exit-after-healthy: $($left.Name -join ', ')"; exit 1
           }
-
-      - name: Start it from a folder whose name has spaces
-        shell: pwsh
-        run: |
-          $d = Join-Path $env:RUNNER_TEMP "HomeSuite Server (2)"
-          Copy-Item -Recurse dist/HomeSuite-Server $d
-          Remove-Item -Recurse -Force "$d/data" -ErrorAction SilentlyContinue
-          & "$d/HomeSuite-Server.exe" --no-browser --exit-after-healthy
-          $code = $LASTEXITCODE
-          if ($code -ne 0) { Get-Content "$d/data/logs/homesuite.log" -Tail 80 }
-          Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue
-          if ($code -ne 0) { exit 1 }
+          Move-Folder $d dist/HomeSuite-Server
 
       - name: Start it and use every app
         shell: pwsh
@@ -652,7 +698,8 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: HomeSuite-Server-win64
-          path: dist/HomeSuite-Server/
+          path: dist/HomeSuite-Server-win64.zip
+          compression-level: 0
           retention-days: 30
 
       # a release for each new RELEASE_VERSION on main (or a pushed v* tag) and for each weekly rebuild;

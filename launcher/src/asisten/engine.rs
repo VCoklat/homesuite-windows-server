@@ -474,19 +474,44 @@ impl Engine {
     /// where a model has a folder to itself
     fn eyes_of(&self, main: &Path) -> Option<PathBuf> {
         let folder = main.parent()?;
-        let begin = |n: &str| {
-            let l: Vec<&str> = n.split(['-', '.', '_']).take(2).collect();
-            l.join("-").to_lowercase()
+        let parts = |n: &str| -> Vec<String> {
+            n.to_lowercase()
+                .split(['-', '.', '_', ' '])
+                .map(str::to_string)
+                .collect()
         };
-        let begin = begin(&main.file_name()?.to_string_lossy());
+        let mine = parts(&main.file_name()?.to_string_lossy());
         let all: Vec<PathBuf> = ggufs(folder, 0)
             .into_iter()
             .filter(|p| name_of(p).to_lowercase().contains("mmproj"))
             .collect();
-        let fits = |p: &&PathBuf| name_of(p).to_lowercase().replace('_', "-").contains(&begin);
+        // "7b", "4b": those of another size do not fit, however alike the rest is
+        let size = |w: &&String| {
+            w.strip_suffix('b')
+                .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        };
+        let like = |p: &PathBuf| {
+            let its: Vec<String> = parts(&name_of(p));
+            if let (Some(a), Some(b)) = (its.iter().find(size), mine.iter().find(size)) {
+                if a != b {
+                    return 0;
+                }
+            }
+            (0..its.len())
+                .map(|i| {
+                    its[i..]
+                        .iter()
+                        .zip(&mine)
+                        .take_while(|(a, b)| a == b)
+                        .count()
+                })
+                .max()
+                .unwrap_or(0)
+        };
         let alone = || folder != self.dir && models_in(folder, 0).len() == 1;
         all.iter()
-            .find(fits)
+            .filter(|p| like(p) >= 2)
+            .max_by_key(|p| like(p))
             .or_else(|| all.first().filter(|_| alone()))
             .cloned()
     }
@@ -652,8 +677,14 @@ impl Engine {
                 .iter()
                 .find(|p| p.id == model)
                 .map_or(0, |p| p.card);
+            // a model of the person's own: its file, and room for the talk
+            let takes = if takes > 0 {
+                takes
+            } else {
+                fs::metadata(self.dir.join(main)).map_or(0, |m| m.len() >> 20) as u32 + 500
+            };
             // its eyes only look now and then: they do not take the card's memory from what is read for every word
-            if card && takes > 0 && takes + size > self.room() {
+            if card && takes + size > self.room() {
                 c.arg("--no-mmproj-offload");
             }
             c.arg("--mmproj").arg(e);
@@ -1351,6 +1382,22 @@ mod tests {
             eyes("Dua-Q4.gguf").as_deref(),
             Some("mmproj-dua-q4-F16.gguf")
         );
+        // versions with a point, and other sizes beside them
+        put("Qwen3.5-4B-UD-Q4_K_XL.gguf");
+        put("Qwen3.5-9B-Q4_K_M.gguf");
+        put("Qwen3.5-2B-Q4_K_M.gguf");
+        put("mmproj-Qwen3.5-9B-F16.gguf");
+        put("mmproj-Qwen3.5-4B-F16.gguf");
+        let of = |f: &str| eyes(f);
+        assert_eq!(
+            of("Qwen3.5-4B-UD-Q4_K_XL.gguf").as_deref(),
+            Some("mmproj-Qwen3.5-4B-F16.gguf")
+        );
+        assert_eq!(
+            of("Qwen3.5-9B-Q4_K_M.gguf").as_deref(),
+            Some("mmproj-Qwen3.5-9B-F16.gguf")
+        );
+        assert_eq!(of("Qwen3.5-2B-Q4_K_M.gguf"), None);
         assert_eq!(eyes("Tiga-Q4.gguf"), None);
         let _ = fs::remove_dir_all(&d);
     }

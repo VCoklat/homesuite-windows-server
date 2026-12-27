@@ -1,6 +1,6 @@
 [package]
 name = "homesuite-server"
-version = "0.12.1"
+version = "0.12.2"
 edition = "2021"
 description = "HomeSuite Server for Windows: starts every app, serves them (https, local certificates), backs up and updates"
 license = "MIT"
@@ -50,8 +50,9 @@ libc = "0.2"
 
 [profile.release]
 opt-level = 3
-lto = true
-codegen-units = 1
+# thin: built in half the time, for a program a few MB larger
+lto = "thin"
+codegen-units = 16
 strip = true
 # a mistake in one place ends that one task, with a word in the log, and not all of HomeSuite
 panic = "unwind"

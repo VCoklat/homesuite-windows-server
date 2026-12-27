@@ -511,7 +511,7 @@ fn engine(root: &str, dir: &str) -> i32 {
 
 pub fn main(args: &[String]) -> i32 {
     if args.first().is_some_and(|a| a == "pdf") {
-        return super::papers::main();
+        return args.get(1).map_or(2, |p| super::papers::main(p));
     }
     if let [what, root, dir] = args {
         if what == "mesin" {

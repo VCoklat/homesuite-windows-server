@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use http_body_util::BodyExt;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Response, StatusCode};
 use sha2::{Digest, Sha256};
@@ -225,10 +226,15 @@ fn same_origin(req: &Req) -> bool {
 
 /// gomuks knows who is signed in to the chat page
 async fn signed_in(req: &Req, ctx: &Ctx, gomuks: u16) -> bool {
-    matches!(
-        subrequest(req, ctx, gomuks, "/_gomuks/codeblock/github.css").await,
-        Some(r) if r.status() == StatusCode::OK
-    )
+    let Some(r) = subrequest(req, ctx, gomuks, "/_gomuks/codeblock/github.css").await else {
+        return false;
+    };
+    let ok = r.status() == StatusCode::OK;
+    // read to its end, so that the connection serves the next question, too
+    let _ = http_body_util::Limited::new(r.into_body(), 1 << 20)
+        .collect()
+        .await;
+    ok
 }
 
 pub fn chat(

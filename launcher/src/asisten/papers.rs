@@ -1,7 +1,7 @@
 //! The person's own documents: folders on this PC that they named. Their text is kept beside the assistant's notes, cut
 //! into pieces that know their page, and searched here: nothing of it leaves this PC unless an online model is allowed to
 //! know the person.
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -57,6 +57,8 @@ pub struct Found {
     /// 0: a file without pages
     pub page: usize,
     pub text: String,
+    /// where in its page the text begins
+    at: usize,
     score: f64,
 }
 
@@ -202,37 +204,62 @@ impl Papers {
         files.truncate(MOST_FILES);
         self.left.store(files.len(), Ordering::Relaxed);
         let had = self.all.lock().unwrap().clone();
-        let mut now: Vec<Arc<Paper>> = vec![];
-        for (path, time, size) in &files {
-            let same = |p: &Paper| p.path == *path && p.time == *time && p.size == *size;
-            let p = had.iter().find(|p| same(p)).cloned().or_else(|| {
-                let b = std::fs::read(self.kept(path)).ok()?;
-                let p: Paper = serde_json::from_slice(&b).ok()?;
-                same(&p).then(|| Arc::new(p))
-            });
-            let p = p.unwrap_or_else(|| {
-                let mut p = Paper {
-                    path: path.clone(),
-                    time: *time,
-                    size: *size,
-                    ..Paper::default()
-                };
-                match read(Path::new(path)) {
-                    Ok(l) => p.pages = l,
-                    Err(e) => p.why = e,
+        // what was read before; the rest is read now, two at a time
+        let now: Vec<OnceLock<Arc<Paper>>> = files
+            .iter()
+            .map(|(path, time, size)| {
+                let same = |p: &Paper| p.path == *path && p.time == *time && p.size == *size;
+                let p = had.iter().find(|p| same(p)).cloned().or_else(|| {
+                    let b = std::fs::read(self.kept(path)).ok()?;
+                    let p: Paper = serde_json::from_slice(&b).ok()?;
+                    same(&p).then(|| Arc::new(p))
+                });
+                match p {
+                    Some(p) => {
+                        self.left.fetch_sub(1, Ordering::Relaxed);
+                        p.into()
+                    }
+                    None => OnceLock::new(),
                 }
-                if let Ok(b) = serde_json::to_vec(&p) {
-                    let _ = std::fs::write(self.kept(path), b);
-                }
-                Arc::new(p)
-            });
-            now.push(p);
-            self.left.fetch_sub(1, Ordering::Relaxed);
-            // what is read already can be searched meanwhile
-            if now.len() % 20 == 0 && now.len() > had.len() {
-                *self.all.lock().unwrap() = now.clone();
+            })
+            .collect();
+        let there = || -> Vec<Arc<Paper>> { now.iter().filter_map(|p| p.get().cloned()).collect() };
+        let next = AtomicUsize::new(0);
+        let work = || loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some((path, time, size)) = files.get(i) else {
+                break;
+            };
+            if now[i].get().is_some() {
+                continue;
             }
-        }
+            let mut p = Paper {
+                path: path.clone(),
+                time: *time,
+                size: *size,
+                ..Paper::default()
+            };
+            match read(Path::new(path)) {
+                Ok(l) => p.pages = l,
+                Err(e) => p.why = e,
+            }
+            if let Ok(b) = serde_json::to_vec(&p) {
+                let _ = std::fs::write(self.kept(path), b);
+            }
+            let _ = now[i].set(Arc::new(p));
+            // what is read already can be searched meanwhile
+            if self.left.fetch_sub(1, Ordering::Relaxed) % 20 == 0 {
+                let l = there();
+                if l.len() > had.len() {
+                    *self.all.lock().unwrap() = l;
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(work);
+            work();
+        });
+        let now = there();
         // a drive that is not plugged in now takes nothing away for good: its files are read again from what is kept
         let keep: std::collections::HashSet<PathBuf> =
             now.iter().map(|p| self.kept(&p.path)).collect();
@@ -310,6 +337,7 @@ impl Papers {
             paper: &'a Paper,
             page: usize,
             piece: &'a str,
+            at: usize,
             long: f64,
             count: Vec<f64>,
         }
@@ -321,7 +349,7 @@ impl Papers {
         let sense = self.sense.lock().unwrap().clone();
         let about = sense.and_then(|m| m.of(asked));
         let mine = tongue(asked).unwrap_or(Tongue::Indonesian);
-        let mut far: Vec<(f32, usize, usize, &str)> = vec![];
+        let mut far: Vec<(f32, usize, usize, &str, usize)> = vec![];
         let (mut pieces, mut letters) = (0f64, 0f64);
         for (of, p) in all.iter().enumerate() {
             let numbers = about.as_ref().and_then(|_| p.sense.get());
@@ -334,6 +362,8 @@ impl Papers {
             };
             for (i, page) in p.pages.iter().enumerate() {
                 for piece in cut(page) {
+                    // a piece is a part of the page itself
+                    let at = piece.trim_start().as_ptr() as usize - page.as_ptr() as usize;
                     pieces += 1.0;
                     letters += piece.len() as f64;
                     let mut count = vec![0f64; want.len()];
@@ -358,7 +388,7 @@ impl Papers {
                     if let (Some(q), Some(l)) = (&about, numbers) {
                         let v = l.get(nth * DIM..(nth + 1) * DIM);
                         if let Some(v) = v.filter(|_| tongue(piece).is_some_and(|t| t != mine)) {
-                            far.push((near(q, v), of, i, piece));
+                            far.push((near(q, v), of, i, piece, at));
                         }
                     }
                     nth += 1;
@@ -370,6 +400,7 @@ impl Papers {
                             paper: p,
                             page: if p.pages.len() > 1 { i + 1 } else { 0 },
                             piece,
+                            at,
                             long: piece.len() as f64,
                             count,
                         });
@@ -398,6 +429,7 @@ impl Papers {
                     name: h.paper.name().to_string(),
                     page: h.page,
                     text: h.piece.trim().to_string(),
+                    at: h.at,
                     score: score * (0.5 + share),
                 }
             })
@@ -414,7 +446,7 @@ impl Papers {
                 f.score = if own { 1.5 } else { 1.0 } / (3.0 + i as f64);
             }
             far.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (i, (_, of, page, piece)) in far.iter().take(50).enumerate() {
+            for (i, (_, of, page, piece, at)) in far.iter().take(50).enumerate() {
                 let p = &all[*of];
                 let page = if p.pages.len() > 1 { page + 1 } else { 0 };
                 let more = 1.0 / (3.0 + i as f64);
@@ -429,12 +461,45 @@ impl Papers {
                         name: p.name().to_string(),
                         page,
                         text: text.to_string(),
+                        at: *at,
                         score: more,
                     }),
                 }
             }
             out.sort_by(|a, b| b.score.total_cmp(&a.score));
         }
+        // What stands at the seam of two pieces is given once: the lower one goes without it. The rest of it stays, since
+        // it goes on where the other one ends.
+        let mut given: Vec<(String, usize, usize, usize)> = vec![];
+        out.retain_mut(|f| {
+            let (mut from, mut to) = (f.at, f.at + f.text.len());
+            for (path, page, a, b) in &given {
+                if *path != f.path || *page != f.page || *a >= to || *b <= from {
+                    continue;
+                }
+                // only whole sentences go: one that is cut in two by the other piece's edge is whole here
+                if *a <= from {
+                    let b = (*b).min(to);
+                    let shared = &f.text[from - f.at..b - f.at];
+                    from += if shared.trim_end().ends_with(['.', '!', '?']) || b == to {
+                        shared.len()
+                    } else {
+                        shared.rfind(". ").map_or(0, |i| i + 2)
+                    };
+                } else {
+                    let rest = &f.text[*a - f.at..to - f.at];
+                    to = rest.find(". ").map_or(to, |i| a + i + 1);
+                }
+            }
+            if (from, to) != (f.at, f.at + f.text.len()) {
+                f.text = f.text[from - f.at..to - f.at].trim().to_string();
+                if f.text.len() < SEAM / 2 {
+                    return false;
+                }
+            }
+            given.push((f.path.clone(), f.page, from, to));
+            true
+        });
         let mut of: std::collections::HashMap<String, usize> = Default::default();
         out.retain(|f| {
             let n = of.entry(f.path.clone()).or_default();
@@ -485,11 +550,11 @@ fn walk(at: &Path, deep: usize, out: &mut Vec<(String, u64, u64)>) {
 }
 
 fn read(path: &Path) -> Result<Vec<String>, String> {
-    let b = std::fs::read(path).map_err(|e| e.to_string())?;
     let name = path.to_string_lossy();
     let mut l = if name.to_lowercase().ends_with(".pdf") {
-        pages_apart(&b)?
+        pages_apart(path)?
     } else {
+        let b = std::fs::read(path).map_err(|e| e.to_string())?;
         vec![docs::read(&name, &b, MOST_TEXT)?]
     };
     let mut room = MOST_TEXT;
@@ -505,14 +570,15 @@ fn read(path: &Path) -> Result<Vec<String>, String> {
 
 /// Some PDFs make the reader fall over, and in a finished program that takes the whole of it along: so another one of
 /// the same reads, and falls alone.
-fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
+fn pages_apart(path: &Path) -> Result<Vec<String>, String> {
     if cfg!(test) {
-        return pages(b);
+        return pages(&std::fs::read(path).map_err(|e| e.to_string())?);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
     c.args(["--asisten-uji", "pdf"])
-        .stdin(Stdio::piped())
+        .arg(path)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
@@ -522,12 +588,7 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
         c.creation_flags(0x0800_0000 | 0x0000_4000);
     }
     let mut c = c.spawn().map_err(|e| e.to_string())?;
-    let mut to = c.stdin.take().ok_or("no way in")?;
     let mut from = c.stdout.take().ok_or("no way out")?;
-    let b = b.to_vec();
-    let put = std::thread::spawn(move || {
-        let _ = to.write_all(&b);
-    });
     let got = std::thread::spawn(move || {
         let mut s = vec![];
         let _ = from.read_to_end(&mut s);
@@ -545,7 +606,6 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
             }
         }
     };
-    let _ = put.join();
     let s = got.join().unwrap_or_default();
     ok.then(|| serde_json::from_slice(&s).ok())
         .flatten()
@@ -579,11 +639,10 @@ fn tidy(p: &str) -> String {
 }
 
 /// --asisten-uji pdf: a PDF comes in, its pages go out
-pub fn main() -> i32 {
-    let mut b = vec![];
-    if std::io::stdin().read_to_end(&mut b).is_err() {
+pub fn main(path: &str) -> i32 {
+    let Ok(b) = std::fs::read(path) else {
         return 1;
-    }
+    };
     // deep trees of objects need room
     let t = std::thread::Builder::new()
         .stack_size(64 << 20)
@@ -597,7 +656,11 @@ pub fn main() -> i32 {
     }
 }
 
-/// pieces of a page, each to the end of a sentence or a line where there is one
+/// Words that look as if they had a prefix or an ending, and are whole: "terapi" is not of "menerapkan"
+const WHOLE: &[&str] = &[
+    "terapi", "tangan", "seragam", "kepala", "materi", "bakteri", "kejang", "beruang",
+];
+
 /// What an Indonesian word may come from: "penelitian" -> "teliti" among others. Only guesses: two words belong together
 /// when they share one, so a wrong guess does no harm by itself
 fn roots(w: &str) -> Vec<String> {
@@ -620,6 +683,9 @@ fn roots(w: &str) -> Vec<String> {
             }
         }
     }
+    if let Some(x) = ends.iter().find(|x| WHOLE.contains(&x.as_str())) {
+        return vec![w.into(), x.clone()];
+    }
     for x in ends {
         let mut add = |r: String| {
             if r.len() >= 4 && !l.contains(&r) {
@@ -634,6 +700,10 @@ fn roots(w: &str) -> Vec<String> {
             for p in ["ber", "ter", "per", "di", "ke", "se"] {
                 if let Some(r) = x.strip_prefix(p) {
                     add(r.into());
+                    // "ber" + "ragam" is "beragam": one r is lost
+                    if p.ends_with('r') && r.starts_with(['a', 'i', 'u', 'e', 'o']) {
+                        add(format!("r{r}"));
+                    }
                 }
             }
             for p in ["me", "pe"] {
@@ -668,7 +738,8 @@ fn roots(w: &str) -> Vec<String> {
     l
 }
 
-/// The pieces of a page. The end of one is the beginning of the next, so that what stands at the seam is whole in one of them
+/// Pieces of a page, each to the end of a sentence or a line where there is one. The end of one is the beginning of the
+/// next, so that what stands at the seam is whole in one of them.
 fn cut(page: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut rest = page;
@@ -725,6 +796,11 @@ fn terms(s: &str) -> Vec<String> {
         "gimana",
         "mengapa",
         "kenapa",
+        "sekarang",
+        "jangan",
+        "selama",
+        "segera",
+        "antara",
         "dalam",
         "pada",
         "untuk",
@@ -1133,6 +1209,20 @@ mod tests {
             assert!(same(a, b), "{a} {b}");
         }
         for (a, b) in [
+            ("terawat", "merawat"),
+            ("beragam", "keragaman"),
+            ("berenang", "renang"),
+            ("terasa", "merasakan"),
+            ("terapinya", "terapi"),
+        ] {
+            assert!(same(a, b), "{a} {b}");
+        }
+        assert!(terms("jangan sekarang, selama ini").is_empty());
+        for (a, b) in [
+            ("terapi", "menerapkan"),
+            ("tangan", "setang"),
+            ("seragam", "keragaman"),
+            ("kepala", "pala"),
             ("makan", "makna"),
             ("beras", "keras"),
             ("sekolah", "kolam"),
@@ -1142,6 +1232,32 @@ mod tests {
         ] {
             assert!(!same(a, b), "{a} {b}");
         }
+    }
+
+    /// wherever a sentence stands, it is given once, and nothing that only repeats it
+    #[test]
+    fn seams_are_given_once() {
+        let d = std::env::temp_dir().join(format!("hs-sambungan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for n in 0..60 {
+            let isi = d.join(format!("isi{n}"));
+            std::fs::create_dir_all(&isi).unwrap();
+            let fill = |n: usize| "Kalimat lain — tentang é. ".repeat(n);
+            let page = format!(
+                "{}Ukuran eksosom adalah 30 sampai 150 nm. {}Eksosom juga ada di darah.",
+                fill(n),
+                fill(90)
+            );
+            std::fs::write(isi.join("a.txt"), &page).unwrap();
+            let p = Papers::new(d.join(format!("simpan{n}")));
+            p.look(&[isi.to_string_lossy().into_owned()]);
+            let l = p.search("ukuran eksosom", None, 8, 8);
+            let n_of = |w: &str| l.iter().filter(|f| f.text.contains(w)).count();
+            let one = "Ukuran eksosom adalah 30 sampai 150 nm.";
+            assert_eq!((n_of(one), n_of("di darah")), (1, 1), "{n}: {l:?}");
+            assert!(l.iter().all(|f| page.contains(&f.text)));
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

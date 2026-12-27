@@ -5,11 +5,12 @@
 //! Only for devices that are away (HOMESUITE_LIGHT_PICTURES=auto, see line.rs): at home the line is faster than ffmpeg.
 //! A page tells once whether its browser shows AVIF and how wide its screen is (SCRIPT, a cookie that all HomeSuite
 //! apps on this address see). What was made is kept in data/pictures, the pictures looked at longest ago go first.
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -28,6 +29,8 @@ use crate::web::{full, text, Ctx, Handler, Req, Resp};
 const MIN: usize = 24 << 10;
 /// larger ones too: nothing that a page shows
 const MAX: usize = 40 << 20;
+/// a page made ahead is not looked at again for so long
+const AHEAD: Duration = Duration::from_secs(600);
 const COOKIE: &str = "hs-pic";
 /// the page's part: the cookie is set once a tiny AVIF picture could be shown
 const SCRIPT: &str = "<script>(function(){try{var t=matchMedia('(pointer:coarse)').matches,w=Math.round(Math[t?'min':'max'](screen.width,screen.height)*(devicePixelRatio||1)),i=new Image;i.onload=function(){document.cookie='hs-pic='+w+';path=/;max-age=31536000;samesite=lax'};i.src='data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAASAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAabWRhdAoFGAA2QCAyCR8AAABAAACwAg=='}catch(e){}})()</script>";
@@ -68,6 +71,8 @@ pub struct Pictures {
     /// two at a time: a phone asks for the next pages all at once
     turns: Semaphore,
     made: AtomicU32,
+    /// the manga pages that were made ahead lately (address, width): each is the next one of three others
+    ahead: Mutex<HashMap<(String, u32), Instant>>,
 }
 
 impl Pictures {
@@ -88,6 +93,7 @@ impl Pictures {
             max_bytes: cfg.num("HOMESUITE_LIGHT_PICTURES_MB", 500) << 20,
             turns: Semaphore::new(2),
             made: AtomicU32::new(0),
+            ahead: Default::default(),
         });
         let m = me.clone();
         std::thread::spawn(move || m.tidy());
@@ -154,9 +160,22 @@ impl Pictures {
         for k in 1..=3 {
             let me = self.clone();
             let uri = format!("http://127.0.0.1:{port}{before}{}{after}", n + k);
+            {
+                let mut l = self.ahead.lock().unwrap();
+                if l.len() > 200 {
+                    l.retain(|_, t| t.elapsed() < AHEAD);
+                }
+                let at = (uri.clone(), width);
+                if l.get(&at).is_some_and(|t| t.elapsed() < AHEAD) {
+                    continue;
+                }
+                l.insert(at, Instant::now());
+            }
             let cookie = cookie.clone();
             tokio::spawn(async move {
                 let Some(raw) = crate::web::fetch(&uri, cookie, MAX).await else {
+                    // not there yet, or not for this one: asked again the next time
+                    me.ahead.lock().unwrap().remove(&(uri, width));
                     return;
                 };
                 if raw.len() >= MIN {
@@ -749,6 +768,7 @@ mod tests {
             max_bytes: 1 << 30,
             turns: Semaphore::new(2),
             made: AtomicU32::new(0),
+            ahead: Default::default(),
         };
         // (width, height) in an AVIF file: its "ispe" box
         let size = |b: &[u8]| {
