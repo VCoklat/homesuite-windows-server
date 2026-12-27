@@ -1,5 +1,5 @@
 diff --git a/launcher/src/asisten/papers.rs b/launcher/src/asisten/papers.rs
-index c6a7e25..e3b024d 100644
+index c6a7e25..629ae0f 100644
 --- a/launcher/src/asisten/papers.rs
 +++ b/launcher/src/asisten/papers.rs
 @@ -204,6 +204,11 @@ impl Papers {
@@ -146,6 +146,18 @@ index c6a7e25..e3b024d 100644
      }
      if !rest.trim().is_empty() {
          out.push(rest);
+@@ -552,9 +657,9 @@ fn alike(a: &str, b: &str) -> bool {
+     }
+     let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+     short.len() >= 5
+-        && long.len() - short.len() <= 3
+-        && long.starts_with(&short[..short.len() - 1].trim_end_matches(|c: char| !c.is_ascii()))
+         && short.is_ascii()
++        && long.len() - short.len() <= 3
++        && long.starts_with(&short[..short.len() - 1])
+ }
+ 
+ /// Is it about the person's own documents?
 @@ -745,6 +850,90 @@ impl Asisten {
  mod tests {
      use super::*;
