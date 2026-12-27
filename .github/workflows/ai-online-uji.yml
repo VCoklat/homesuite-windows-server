@@ -1,0 +1,34 @@
+# Does the assistant get along with Gemini and Gemma at Google? Asks them a few questions that hold nothing private, with
+# the key that the owner has put into this repository's secrets as KUNCI_AI (Settings > Secrets and variables > Actions).
+# Started by hand only; the key is never printed. Take the secret away again afterwards.
+name: ai-online-uji
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Models, with commas between them"
+        default: "gemini-helium, gemma-4-31b-it"
+
+permissions:
+  contents: read
+
+jobs:
+  uji:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          key: ai-online
+      - working-directory: launcher
+        run: cargo build --release --locked
+      - name: Questions
+        env:
+          KUNCI_AI: ${{ secrets.KUNCI_AI }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          [ -n "$KUNCI_AI" ] || { echo "::error::Secret KUNCI_AI belum diisi"; exit 1; }
+          launcher/target/release/HomeSuite-Server --asisten-uji daring "$MODEL"

@@ -10,6 +10,7 @@ import (
 	"github.com/pion/webrtc/v4"
 	sample "github.com/pion/webrtc/v4/pkg/media"
 	"github.com/pion/webrtc/v4/pkg/media/samplebuilder"
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -57,14 +58,18 @@ type place struct {
 	turn  int
 	last  time.Time
 	stamp uint32
-	open  bool // a whole frame has come
+	since time.Time // of the first frame, until a whole one has come
+	told  bool      // the log knows that none came
+	open  bool      // a whole frame has come
 	asked time.Time
 	again func()
 }
 
 // gallery gives the people whose cameras are on the places of the page.
 type gallery struct {
+	log    zerolog.Logger
 	mu     sync.Mutex
+	failed bool // a frame could not be given to the page, and the log knows
 	places [slots]place
 	tracks []*webrtc.TrackLocalStaticSample
 	// changed is told when somebody has a place, lost it or turned the phone
@@ -100,7 +105,8 @@ func (g *gallery) show(pic Picture) {
 			return
 		}
 		at = free
-		g.places[at] = place{who: pic.Who, turn: pic.Turn, stamp: pic.Stamp}
+		g.places[at] = place{who: pic.Who, turn: pic.Turn, stamp: pic.Stamp, since: now}
+		g.log.Info().Int("place", at).Int("bytes", len(pic.Unit)).Msg("The first picture of somebody's camera came")
 		changed = true
 	}
 	p := &g.places[at]
@@ -108,8 +114,14 @@ func (g *gallery) show(pic Picture) {
 	p.turn, p.last, p.again = pic.Turn, now, pic.Again
 	if !p.open {
 		p.open = whole(pic.Unit)
-		if !p.open {
+		if p.open {
+			g.log.Info().Int("place", at).Dur("after", now.Sub(p.since)).Msg("The picture can be shown")
+		} else {
 			p.ask(now)
+			if !p.told && now.Sub(p.since) > 5*time.Second {
+				p.told = true
+				g.log.Warn().Int("place", at).Msg("Pictures come, but none that can be shown without the ones before it")
+			}
 		}
 	}
 	var track *webrtc.TrackLocalStaticSample
@@ -127,7 +139,15 @@ func (g *gallery) show(pic Picture) {
 		tell()
 	}
 	if track != nil {
-		_ = track.WriteSample(sample.Sample{Data: pic.Unit, Duration: lasts})
+		if err := track.WriteSample(sample.Sample{Data: pic.Unit, Duration: lasts}); err != nil {
+			g.mu.Lock()
+			first := !g.failed
+			g.failed = true
+			g.mu.Unlock()
+			if first {
+				g.log.Warn().Err(err).Msg("A picture could not be given to the page")
+			}
+		}
 	}
 }
 

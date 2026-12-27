@@ -36,6 +36,37 @@ SERVER_FIXES = [
      'proc = subprocess.Popen(([rt, "--preload", os.path.join(SABR_DIR, "deno-shim.mjs"), os.path.join(SABR_DIR, "sabr.mjs")] if "bun" in os.path.basename(rt).lower() else [rt, "run", "--allow-all", "--quiet", "--no-lock", *small, os.path.join(SABR_DIR, "sabr.mjs")]), env=e,', 1),
 ]
 
+# No more than so many pictures a second (HT_MAX_FPS, 30; 0 = as many as there are): old phones and graphics cards keep
+# up, and it is less data. YouTube has many videos in HD with 60 only: those play in 480p. A video that has nothing
+# slower stays as it is.
+SERVER_FIXES += [
+    ('MAX_HEIGHT = env_int("HT_MAX_HEIGHT", 0) ', 'MAX_FPS = env_int("HT_MAX_FPS", 30)\n    MAX_HEIGHT = env_int("HT_MAX_HEIGHT", 0) ', 1),
+    ("    global SUB_LANG, WHISPER_LANG,", "    global MAX_FPS, SUB_LANG, WHISPER_LANG,", 1),
+    ('"max_height": base.MAX_HEIGHT or None,', '"max_height": base.MAX_HEIGHT or None, "max_fps": base.MAX_FPS or None,', 1),
+    ("def hls_master(vid, h=0):\n", '''def _calm(fs):
+    """HomeSuite: these video formats without the ones that have more pictures a second than HT_MAX_FPS"""
+    from ..core import base
+    rate = lambda f: int(f.get("fps") or 0)
+    is_video = lambda f: (f.get("type") or "").startswith("video/")
+    if not base.MAX_FPS:
+        return fs
+    rates = [rate(f) for f in fs if is_video(f)]
+    most = max(base.MAX_FPS, min(rates)) if rates else 0
+    return [f for f in fs if not is_video(f) or rate(f) <= most]
+
+
+def hls_master(vid, h=0):
+''', 1),
+    ('    if not video or not audios:\n        raise ValueError("no H.264/AAC streams")\n    audio = audios[0]\n',
+     '    if not video or not audios:\n        raise ValueError("no H.264/AAC streams")\n    video = _calm(video)\n    audio = audios[0]\n', 1),
+    ('    d = _video_json(vid)\n    _fill_ranges(d)\n    fs = [',
+     '    d = _video_json(vid)\n    d = dict(d, adaptiveFormats=_calm(d.get("adaptiveFormats") or []))\n    _fill_ranges(d)\n    fs = [', 1),
+    # a stream that is a little slow is not cut and begun anew so soon: each time the player waits (Shaka's error 1003)
+    ("GV_SLOW_S, GV_SLOW_BPS, GV_SLOW_LEFT = 3.0,", "GV_SLOW_S, GV_SLOW_BPS, GV_SLOW_LEFT = 5.0,", 1),
+    ("GV_SLOW_X, GV_SLOW_MAX = 3.0,", "GV_SLOW_X, GV_SLOW_MAX = 1.5,", 1),
+]
+
+
 def apply(server, fixes):
     files = {}
     for root, _, names in os.walk(os.path.dirname(os.path.abspath(server))):

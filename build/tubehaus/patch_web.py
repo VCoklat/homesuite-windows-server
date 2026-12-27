@@ -3,7 +3,7 @@
 
 TubeHaus always plays the best quality there is. On a phone that is mostly data and battery for detail
 the small screen does not show, so phones start with TubeHaus' own "Data saver" on: 480p or less, and
-less fetched ahead. Settings > Playback turns it off, and a quality picked in the player still holds for
+less fetched ahead; so do tablets. Settings > Playback turns it off, and a quality picked in the player still holds for
 that video. With the data saver on, the smallest of the formats the device plays equally well is taken
 (VP9 or AV1 where its chip decodes them) instead of the largest.
 
@@ -96,13 +96,29 @@ function lineSpeed() {
 }
 """
 
+# what is blurred is drawn anew with every step of scrolling; phones, tablets and old laptops stutter
+LITE = """
+/* HomeSuite: without blur (hs-lite, see util.js) */
+.hs-lite *, .hs-lite *::before, .hs-lite *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.hs-lite #mast, .hs-lite .chips, .hs-lite #bnav, .hs-lite #mbar { background: var(--bg) !important; }
+.hs-lite #ambient, .hs-lite .mf-bg, .hs-lite .pl-hero::before, .hs-lite .m-head::before { filter: none !important; background-image: none !important; }
+.hs-lite #ambient { display: none !important; }
+"""
+
 FIXES = {
     "y/util.js": [
         ("const DEFAULTS = {\n",
-         "// HomeSuite: a phone starts with the data saver on\n"
-         "const PHONE = navigator.userAgentData?.mobile || /Android.*Mobile|iPhone|iPod/.test(navigator.userAgent);\n"
+         "// HomeSuite: a phone or a tablet starts with the data saver on; a television does not\n"
+         "const TV = /TubeHausTV|HomeTubeTV|Android TV|GoogleTV|Google TV|AFT[A-Z]|BRAVIA|SMART-TV|SmartTV|HbbTV|Tizen|Web0S|webOS|TV Bro|Puffin.*TV|CrKey|AndroidTV/i.test(navigator.userAgent);\n"
+         "const TOUCH = !!globalThis.matchMedia?.(\"(pointer: coarse)\").matches;\n"
+         "const PHONE = !TV && (navigator.userAgentData?.mobile || IPAD || /Android|Tablet|Silk|Kindle|iPhone|iPod/i.test(navigator.userAgent) || TOUCH);\n"
+         "// few cores or little memory: nothing blurred, and no format that only its processor could unpack\n"
+         "export const WEAK = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;\n"
+         "if (PHONE || TV || WEAK) document.documentElement.classList.add(\"hs-lite\");\n"
          "const DEFAULTS = {\n"),
         ("  dataSaver: false,\n", "  dataSaver: PHONE,\n"),
+        ("export let SERVER_MAX_H = Infinity;", "export let SERVER_MAX_FPS = 30;\nexport let SERVER_MAX_H = Infinity;"),
+        ("    SERVER_MAX_H = +h.max_height || Infinity;", "    SERVER_MAX_H = +h.max_height || Infinity;\n    SERVER_MAX_FPS = +h.max_fps || Infinity;"),
         # any change kept the whole list of settings, so "off" there says nothing: once, phones used before start
         # with it on too, unless a quality was chosen
         ("// nothing set in this browser yet: the server's defaults",
@@ -131,6 +147,29 @@ FIXES = {
          "  if (!pool.length && !before.length) {\n    if (chip === \"all\" && settings.recLanguages"),
     ],
     "y/player.js": [
+        # no more pictures a second than the server allows (HT_MAX_FPS), on every way to a track. Videos come so from the
+        # server; this is for live ones, whose list is YouTube's own. Where there is nothing slower, the slowest.
+        ("SERVER_MAX_H, PUBLIC,", "SERVER_MAX_H, SERVER_MAX_FPS, WEAK, PUBLIC,"),
+        ("  tracks() {\n", "  calm(all) {\n"
+         "    const fps = (t) => Math.round(t.frameRate || 0);\n"
+         "    const most = Math.max(SERVER_MAX_FPS, Math.min(...all.map(fps)));\n"
+         "    return all.filter((t) => fps(t) <= most);\n"
+         "  }\n"
+         "  tracks() {\n"),
+        ("    return all.filter((t) => !a || audioKey(t) === audioKey(a));", "    return this.calm(all.filter((t) => !a || audioKey(t) === audioKey(a)));"),
+        ("    const ts = this.sp.getVariantTracks().filter((t) => audioKey(t) === key);\n    if (!ts.length) return;",
+         "    const ts = this.calm(this.sp.getVariantTracks().filter((t) => audioKey(t) === key));\n    if (!ts.length) return;"),
+        ("tall ? { maxHeight: Infinity, maxWidth: cap } : { maxHeight: cap, maxWidth: Infinity } } });",
+         "{ maxFrameRate: SERVER_MAX_FPS, ...(tall ? { maxHeight: Infinity, maxWidth: cap } : { maxHeight: cap, maxWidth: Infinity }) } } });"),
+        # a slow device: only what may be played is asked about, and not for long
+        ("    await Promise.all(this.tracks().filter((t) => t.videoCodec && t.height).map(async (t) => {",
+         "    const slow = new Promise((r) => setTimeout(r, 1500)), cap = this.capHeight();\n"
+         "    const some = this.tracks().filter((t) => t.videoCodec && t.height && Q(t) <= cap);\n"
+         "    await Promise.race([slow, Promise.all((some.length ? some : this.tracks()).map(async (t) => {"),
+        ("(r.powerEfficient ? 1 : 0));\n      } catch { }\n    }));",
+         "(r.powerEfficient ? 1 : WEAK && /av01/.test(t.videoCodec) ? -3 : 0));\n      } catch { }\n    }))]);"),
+        # a server far away may take longer than ten seconds to begin
+        ("timeout: 30000, stallTimeout: 10000, connectionTimeout: 10000 }", "timeout: 30000, stallTimeout: 20000, connectionTimeout: 20000 }"),
         # from the address that browsers keep (launcher/src/sites.rs)
         ("    s.src = \"/y/lib/shaka-player.compiled.js?v=4.16.51\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
         # from TubeHaus after 3.1.1 (cffde0f): it starts with the sound that is picked right after; another codec then
@@ -152,6 +191,7 @@ FIXES = {
         ("import { installDashCapabilities } from \"./dash-capabilities.js\";\n", "import { installDashCapabilities } from \"./dash-capabilities.js\";\n" + METER),
         ("    this.lockH = null;\n    // a reload (onError)", "    this.lockH = this.wishH = null;\n    this.byHand = false;\n    // a reload (onError)"),
         ("      this.sp.configure(\"abr.restrictions.maxHeight\", this.live ? Infinity : this.capHeight());",
+         "      this.sp.configure(\"abr.restrictions.maxFrameRate\", SERVER_MAX_FPS);\n"
          "      this.sp.configure(\"abr.restrictions.maxHeight\", this.live ? Infinity : Math.min(this.capHeight(), this.lineCap()));\n"
          "      this.lineAhead();"),
         ("    this.setQuality(h);\n  }\n  dropWatch() {", "    this.wishH = h;\n    this.setQuality(this.carried(h));\n  }\n" + LINE + "  dropWatch() {"),
@@ -181,6 +221,17 @@ def main(web):
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(text.replace("\n", "\r\n") if crlf else text)
         print(f"{rel}: patched")
+    # last in the sheet, so that it holds against all before
+    p = os.path.join(web, "y", "app.css")
+    with open(p, encoding="utf-8", newline="") as f:
+        text = f.read()
+    for word in ("--glass:", "#mbar", ".mf-bg", ".pl-hero::before", ".m-head::before"):
+        if word not in text:
+            sys.exit(f"y/app.css: no {word}; upstream changed, update build/tubehaus/patch_web.py")
+    if LITE not in text:
+        with open(p, "a", encoding="utf-8", newline="") as f:
+            f.write(LITE)
+    print("y/app.css: patched")
 
 
 if __name__ == "__main__":

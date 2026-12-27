@@ -96,6 +96,8 @@ const CAMERA = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ide
 const h264 = () => (window.RTCRtpReceiver?.getCapabilities?.("video")?.codecs ?? []).filter(codec =>
 	/h264/i.test(codec.mimeType) && /packetization-mode=1/.test(codec.sdpFmtpLine ?? "")
 	&& /profile-level-id=42/i.test(codec.sdpFmtpLine ?? ""))
+	// what the PC sends stands first
+	.sort((a, b) => Number(/42e01f/i.test(b.sdpFmtpLine ?? "")) - Number(/42e01f/i.test(a.sdpFmtpLine ?? "")))
 
 /** a sound made here: there is nothing to download, and it can be ended at any moment */
 class Tone {

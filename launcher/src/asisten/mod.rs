@@ -853,15 +853,19 @@ impl Asisten {
                 id.clone()
             })
             .collect();
-        for id in ids {
+        // some at a time: one after the other, a person with hundreds of chats waits long after every start
+        use futures_util::StreamExt;
+        let ask = |id: String| async move {
             let path = format!("/_matrix/client/v3/rooms/{}/joined_members", enc(&id));
-            let Ok(v) = self
+            let r = self
                 .mx
                 .call(As::Person(owner), Method::GET, &path, None)
-                .await
-            else {
-                continue;
-            };
+                .await;
+            (id, r)
+        };
+        let mut l = futures_util::stream::iter(ids.into_iter().map(ask)).buffer_unordered(6);
+        while let Some((id, r)) = l.next().await {
+            let Ok(v) = r else { continue };
             if let Some(r) = self.rooms.lock().unwrap().get_mut(&id) {
                 for (u, p) in v["joined"].as_object().into_iter().flatten() {
                     let n = p["display_name"].as_str().unwrap_or("");

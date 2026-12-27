@@ -2,33 +2,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 use super::{Battery, Job};
 
-/// what `reg query` says, as (key, name, kind, value); a key alone has no name
-pub fn values(t: &str) -> Vec<(String, String, String, String)> {
-    let mut out = vec![];
-    let mut key = String::new();
-    for l in t.lines() {
-        let l = l.trim_end();
-        if l.starts_with("HKEY_") {
-            key = l.to_string();
-            out.push((key.clone(), String::new(), String::new(), String::new()));
-        } else if let Some(r) = l.strip_prefix("    ") {
-            // "    Name    REG_SZ    value": a name may have spaces in it
-            let Some(i) = r.find("    REG_") else {
-                continue;
-            };
-            let (name, rest) = (&r[..i], r[i + 4..].trim_start());
-            let (kind, v) = rest.split_once("    ").unwrap_or((rest, ""));
-            out.push((
-                key.clone(),
-                name.into(),
-                kind.trim().into(),
-                v.trim().into(),
-            ));
-        }
-    }
-    out
-}
-
 /// one of those notes: the name is written with every letter moved by 13, the numbers stand at fixed places
 pub fn noted(name: &str, hex: &str) -> Option<(String, u64, u32)> {
     let name: String = name
@@ -108,21 +81,6 @@ pub fn health(x: &str) -> Option<Battery> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_registry() {
-        let v = values("\r\nHKEY_CURRENT_USER\\Software\\Run\r\n    OneDrive    REG_SZ    \"C:\\OneDrive.exe\" /background\r\n    My App Two    REG_EXPAND_SZ    %ProgramFiles%\\x.exe\r\n    (Default)    REG_SZ    (value not set)\r\n\r\nHKEY_CURRENT_USER\\Software\\Run\\Sub\r\n");
-        assert_eq!(v.len(), 5);
-        assert_eq!(
-            (v[1].1.as_str(), v[1].3.as_str()),
-            ("OneDrive", "\"C:\\OneDrive.exe\" /background")
-        );
-        assert_eq!(
-            (v[2].1.as_str(), v[2].2.as_str()),
-            ("My App Two", "REG_EXPAND_SZ")
-        );
-        assert!(v[4].0.ends_with("\\Sub") && v[4].1.is_empty());
-    }
 
     #[test]
     fn what_explorer_noted() {

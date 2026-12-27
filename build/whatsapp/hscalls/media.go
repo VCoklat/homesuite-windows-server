@@ -65,6 +65,14 @@ func newStudio(log zerolog.Logger, port int) (*studio, error) {
 	if err != nil {
 		return nil, errors.Join(err, udp.Close(), tcp.Close())
 	}
+	// browsers on some phones only have the plain baseline
+	err = codecs.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
+		MimeType: h264.MimeType, ClockRate: h264.ClockRate, SDPFmtpLine: strings.Replace(h264.SDPFmtpLine, "42e01f", "42001f", 1),
+		RTCPFeedback: []webrtc.RTCPFeedback{{Type: "ccm", Parameter: "fir"}, {Type: "nack"}, {Type: "nack", Parameter: "pli"}},
+	}, PayloadType: 104}, webrtc.RTPCodecTypeVideo)
+	if err != nil {
+		return nil, errors.Join(err, udp.Close(), tcp.Close())
+	}
 	helpers := &interceptor.Registry{}
 	if err = errors.Join(webrtc.ConfigureNack(codecs, helpers), webrtc.ConfigureRTCPReports(helpers)); err != nil {
 		return nil, errors.Join(err, udp.Close(), tcp.Close())
@@ -113,7 +121,7 @@ func (s *studio) newMedia(onLink func(up bool)) (*media, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &media{studio: s, in: in, out: out, gallery: &gallery{}, onLink: onLink}, nil
+	return &media{studio: s, in: in, out: out, gallery: &gallery{log: s.log}, onLink: onLink}, nil
 }
 
 // connect takes the page's offer and answers it.

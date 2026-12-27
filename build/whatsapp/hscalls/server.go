@@ -31,6 +31,8 @@ const (
 	patience = 60 * time.Second
 	// a call without the page's sound for so long is no call
 	silent = 25 * time.Second
+	// a call that was taken, and in which nothing at all comes from WhatsApp for so long, is no call either
+	mute = 40 * time.Second
 	// the page may ask for a call that comes in so long before it is here
 	early = 4 * time.Second
 )
@@ -276,6 +278,20 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	leave := call.enter(say)
 	defer leave()
 	to := s.doorsFor(r)
+	// offers are answered one after the other, beside the rest: hanging up does not wait for them
+	offers := make(chan string, 8)
+	defer close(offers)
+	go func() {
+		for offer := range offers {
+			sdp, err := call.media.connect(ctx, offer, to)
+			if err != nil {
+				s.log.Warn().Err(err).Str("call", call.id).Msg("The page's sound cannot be connected")
+				put(say, toThePage{Type: "error", Reason: "sound"})
+				continue
+			}
+			put(say, toThePage{Type: "answer", SDP: sdp})
+		}
+	}()
 	for {
 		var msg fromPage
 		if err = wsjson.Read(ctx, conn, &msg); err != nil {
@@ -283,13 +299,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		}
 		switch msg.Type {
 		case "offer":
-			sdp, err := call.media.connect(ctx, msg.SDP, to)
-			if err != nil {
-				s.log.Warn().Err(err).Str("call", call.id).Msg("The page's sound cannot be connected")
-				put(say, toThePage{Type: "error", Reason: "sound"})
-				continue
+			select {
+			case offers <- msg.SDP:
+			default:
+				s.log.Warn().Str("call", call.id).Msg("The page offers its sound too often")
 			}
-			put(say, toThePage{Type: "answer", SDP: sdp})
 		case "accept":
 			call.accept(msg.On)
 		case "decline":
@@ -558,6 +572,9 @@ func (c *session) become(state State) {
 		return
 	}
 	c.state = state
+	if state == Connecting && c.call != nil && !c.call.Group() {
+		time.AfterFunc(mute, c.unheard)
+	}
 	if state == Active {
 		c.since = time.Now()
 		// a call that began with a picture has one already; one that was turned on meanwhile is told of now
@@ -570,6 +587,17 @@ func (c *session) become(state State) {
 		c.listen()
 	}
 	c.tell()
+}
+
+// unheard: nothing came from WhatsApp since the call was taken. It would say "Menyambungkan…" for ever.
+func (c *session) unheard() {
+	c.mu.Lock()
+	still := c.state == Connecting
+	c.mu.Unlock()
+	if still {
+		c.server.log.Warn().Str("call", c.id).Msg("No sound came from WhatsApp since the call was taken")
+		c.end("relay", func(call Call) error { return call.HangUp() })
+	}
 }
 
 // sweep takes the pictures away of those who stopped without a word.

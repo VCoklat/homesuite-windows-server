@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_MORE_DATA};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_MORE_DATA, ERROR_SUCCESS};
+use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Services::*;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use super::parse::{health, noted, tasks, values};
+use super::parse::{health, noted, tasks};
 use super::{Battery, Facts, Job, Proc, Service, Start, Starter};
 use crate::util::hidden_command;
 
@@ -329,21 +330,140 @@ pub fn set_service(id: &str, to: Start, run: bool) -> Result<(), String> {
 }
 
 // --------------------------------------------------------------------------------------------- registry
-/// what `reg query` says, as (key, name, kind, value)
-fn reg(key: &str, all: bool) -> Vec<(String, String, String, String)> {
-    let mut a = vec!["query", key];
-    if all {
-        a.push("/s");
+/// a key that is open, and closed when it is done with
+struct Key(HKEY);
+impl Drop for Key {
+    fn drop(&mut self) {
+        unsafe {
+            RegCloseKey(self.0);
+        }
     }
-    values(&said("reg.exe", &a))
+}
+
+/// "HKLM\\Software\\...": the root, and what stands behind it
+fn root(key: &str) -> Option<(HKEY, &str)> {
+    let (r, rest) = key.split_once('\\').unwrap_or((key, ""));
+    let r = match r {
+        "HKLM" | "HKEY_LOCAL_MACHINE" => HKEY_LOCAL_MACHINE,
+        "HKCU" | "HKEY_CURRENT_USER" => HKEY_CURRENT_USER,
+        "HKU" | "HKEY_USERS" => HKEY_USERS,
+        _ => return None,
+    };
+    Some((r, rest))
+}
+
+fn open(key: &str) -> Option<Key> {
+    let (r, rest) = root(key)?;
+    let mut h: HKEY = null_mut();
+    let rest = wide(rest);
+    let ok = unsafe { RegOpenKeyExW(r, rest.as_ptr(), 0, KEY_READ | KEY_WOW64_64KEY, &mut h) };
+    (ok == ERROR_SUCCESS).then_some(Key(h))
+}
+
+/// the names of the keys in this one
+fn inside(k: &Key) -> Vec<String> {
+    let mut l = vec![];
+    for i in 0.. {
+        let (mut b, mut n) = ([0u16; 256], 256u32);
+        let r = unsafe {
+            RegEnumKeyExW(
+                k.0,
+                i,
+                b.as_mut_ptr(),
+                &mut n,
+                std::ptr::null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if r != ERROR_SUCCESS {
+            break;
+        }
+        l.push(String::from_utf16_lossy(&b[..n as usize]));
+    }
+    l
+}
+
+/// What stands in a key, and with `all` in those below it, as (key, name, kind, value); a key alone
+/// has no name. Read from Windows itself: a
+/// program started for each question took longer than the answer.
+fn reg(key: &str, all: bool) -> Vec<(String, String, String, String)> {
+    let mut out = vec![];
+    let Some(k) = open(key) else { return out };
+    let mut data = vec![0u8; 64 << 10];
+    let mut i = 0;
+    loop {
+        let (mut name, mut n) = (vec![0u16; 16384], 16384u32);
+        let (mut kind, mut size) = (0u32, data.len() as u32);
+        let r = unsafe {
+            RegEnumValueW(
+                k.0,
+                i,
+                name.as_mut_ptr(),
+                &mut n,
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut size,
+            )
+        };
+        if r == ERROR_MORE_DATA && data.len() < 16 << 20 {
+            data.resize(data.len() * 4, 0);
+            continue;
+        }
+        i += 1;
+        if r == ERROR_MORE_DATA {
+            continue;
+        }
+        if r != ERROR_SUCCESS {
+            break;
+        }
+        let b = &data[..size as usize];
+        let (kind, v) = value(kind, b);
+        let name = String::from_utf16_lossy(&name[..n as usize]);
+        out.push((key.to_string(), name, kind.to_string(), v));
+    }
+    // the keys in it stand there too, without a name of a value
+    for n in inside(&k) {
+        let below = format!("{key}\\{n}");
+        out.push((below.clone(), String::new(), String::new(), String::new()));
+        if all {
+            out.extend(reg(&below, true));
+        }
+    }
+    out
+}
+
+/// a value as it is written for people: text as it is, bytes in hexadecimal
+fn value(kind: u32, b: &[u8]) -> (&'static str, String) {
+    let words = || {
+        let w: Vec<u16> = b
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let end = w.iter().position(|c| *c == 0).unwrap_or(w.len());
+        String::from_utf16_lossy(&w[..end]).trim().to_string()
+    };
+    match kind {
+        REG_SZ => ("REG_SZ", words()),
+        REG_EXPAND_SZ => ("REG_EXPAND_SZ", words()),
+        REG_DWORD if b.len() == 4 => {
+            let n = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            ("REG_DWORD", format!("{n:#x}"))
+        }
+        REG_BINARY => ("REG_BINARY", b.iter().map(|x| format!("{x:02X}")).collect()),
+        _ => ("", String::new()),
+    }
 }
 
 /// the people who are signed in, as their keys in the registry
 fn people() -> Vec<String> {
-    said("reg.exe", &["query", "HKU"])
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| l.starts_with("HKEY_USERS\\S-1-5-21-") && !l.ends_with("_Classes"))
+    let Some(k) = open("HKU") else { return vec![] };
+    inside(&k)
+        .into_iter()
+        .filter(|n| n.starts_with("S-1-5-21-") && !n.ends_with("_Classes"))
+        .map(|n| format!("HKEY_USERS\\{n}"))
         .collect()
 }
 

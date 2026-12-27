@@ -248,11 +248,13 @@ pub fn chat(e: &Env) -> Option<Chat> {
 
     let hs_cfg = cdir.join("tuwunel.toml");
     let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
+    // the largest file that a chat takes; the server itself refuses to start with less than 10
+    let file_mb = cfg.num("CHAT_MAX_UPLOAD_MB", 100).clamp(10, 2000);
     let _ = fs::write(
         &hs_cfg,
         format!(
             "# made by HomeSuite-Server.exe at every start; put changes in tuwunel-extra.toml next to it\n[global]\nserver_name = {}\n\
-             database_path = {}\nappservice_dir = {}\n\n[global.http.listen]\naddress = [\"127.0.0.1\"]\nport = {hport}\n\n\
+             database_path = {}\nappservice_dir = {}\n\n[global.http]\nmax_request_size = \"{file_mb} MiB\"\n\n[global.http.listen]\naddress = [\"127.0.0.1\"]\nport = {hport}\n\n\
              [global.federation]\nenable = false\n\n[global.registration]\nenable = {registration}\ntoken = {}\ndisplayname_suffix = \"\"\n\n\
              [global.encryption]\nallow = false\n\n[global.presence]\nallow_local = false\nallow_incoming = false\nallow_outgoing = false\n\n\
              [global.media.url_preview]\ndomain_explicit_allowlist = []\n\n[global.cache]\ncapacity_modifier = 0.25\n\n\
@@ -493,8 +495,11 @@ fn bridge(
     let mut env = e.base_env("chat");
     env.push(("RUST_LOG_STYLE".into(), "never".into()));
     if let (true, Some(p)) = (b.key == "WHATSAPP", calls_port(e.cfg)) {
-        env.push(("HOMESUITE_CALLS".into(), format!("127.0.0.1:{p}").into()));
-        env.push(("HOMESUITE_CALLS_SOUND".into(), (p + 1).to_string().into()));
+        env.push(("HOMESUITE_CALLS".into(), format!("127.0.0.1:{p}")));
+        env.push(("HOMESUITE_CALLS_SOUND".into(), (p + 1).to_string()));
+        if e.cfg.get("HOMESUITE_CALLS_DEBUG") == Some("1") {
+            env.push(("HOMESUITE_CALLS_DEBUG".into(), "1".into()));
+        }
     }
     Some(Spec {
         name: b.dir.into(),
@@ -808,6 +813,7 @@ const COMPOSE_MAP: &[(&str, &str)] = &[
     ("TUBEHAUS_OIDC_ONLY", "HT_OIDC_ONLY"),
     ("TUBEHAUS_MAX_VIEWERS", "HT_MAX_VIEWERS"),
     ("TUBEHAUS_MAX_HEIGHT", "HT_MAX_HEIGHT"),
+    ("TUBEHAUS_MAX_FPS", "HT_MAX_FPS"),
     ("TUBEHAUS_RATE_PER_MIN", "HT_RATE_PER_MIN"),
     ("TUBEHAUS_NAME", "HT_NAME"),
     ("TUBEHAUS_LINKS", "HT_LINKS"),

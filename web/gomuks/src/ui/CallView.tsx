@@ -29,6 +29,7 @@ const REASONS: Record<string, string> = {
 	"not-connected": "WhatsApp sedang tidak tersambung. Coba lagi sebentar lagi.",
 	"no-person": "Chat ini tidak bisa ditelepon",
 	offer_failed: "WhatsApp menolak panggilannya",
+	relay: "Suara WhatsApp tidak tersambung. Coba telepon lagi, atau angkat di HP.",
 	sound: "Suaranya tidak bisa tersambung ke PC",
 	lost: "Sambungan ke PC terputus",
 	unavailable: "PC tidak bisa dihubungi",

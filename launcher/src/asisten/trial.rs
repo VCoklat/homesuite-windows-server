@@ -521,6 +521,11 @@ pub fn main(args: &[String]) -> i32 {
             return super::search::trial(root.parse().unwrap_or(0), dir);
         }
     }
+    if let [what, models] = args {
+        if what == "daring" {
+            return online(models);
+        }
+    }
     if let [what, dir] = args {
         if what == "browser" {
             return browser(dir);
@@ -546,6 +551,106 @@ pub fn main(args: &[String]) -> i32 {
         return questions(&mind, file);
     }
     reading(&mind, file, args.iter().any(|a| a == "--semua"))
+}
+
+/// The online models themselves, as the assistant uses them: what they answer, how long it takes, and whether they search
+/// and call tools. The key stands in KUNCI_AI and is never printed.
+fn online(models: &str) -> i32 {
+    use super::helper;
+    let key = std::env::var("KUNCI_AI").unwrap_or_default();
+    if key.is_empty() {
+        eprintln!("KUNCI_AI kosong");
+        return 2;
+    }
+    let url = std::env::var("ALAMAT_AI")
+        .unwrap_or("https://generativelanguage.googleapis.com/v1beta/openai".into());
+    let today = crate::util::date_of(super::At::now().day);
+    let safe = |t: &str| t.replace(&key, "***");
+    let skills = super::skills::all(std::path::Path::new("-"), &[]);
+    let mut bad = 0;
+    for model in super::aids::models_of(models) {
+        let mind = Mind {
+            url: url.clone(),
+            key: key.clone(),
+            model: model.clone(),
+            local: false,
+        };
+        println!("\n######## {model}");
+        let mut before: Option<(String, String)> = None;
+        for (q, web, must, on) in [
+            (
+                "jelaskan singkat apa itu vesikel ekstraseluler",
+                false,
+                false,
+                false,
+            ),
+            (
+                "terus bedanya eksosom dan mikrovesikel apa?",
+                false,
+                false,
+                true,
+            ),
+            (
+                "uji statistik apa yang cocok untuk tiga kelompok dengan n=4?",
+                false,
+                false,
+                false,
+            ),
+            ("siapa presiden Indonesia sekarang?", true, true, false),
+            ("berapa kurs dolar ke rupiah hari ini?", true, true, false),
+        ] {
+            let t = std::time::Instant::now();
+            let guide = super::skills::guide(&skills, q).unwrap_or_default();
+            let b = before.as_ref().filter(|_| on);
+            match helper::answer(&mind, b, q, &today, (web, must), "", &guide) {
+                Ok((text, from)) => {
+                    let odd = text.contains("<thought>") || text.contains("</think>");
+                    bad += i32::from(odd);
+                    println!(
+                        "\n{} {q} ({:.0} dtk, {} sumber)\n{}",
+                        if odd { "BAD" } else { "ok " },
+                        t.elapsed().as_secs_f64(),
+                        from.len(),
+                        safe(&text)
+                    );
+                    before = Some((q.into(), text));
+                }
+                Err(e) => {
+                    // without a search in this plan the assistant looks for itself
+                    bad += i32::from(!must);
+                    println!(
+                        "\n{} {q}: {}",
+                        if must { "TANPA PENCARIAN" } else { "BAD" },
+                        safe(&e)
+                    );
+                }
+            }
+        }
+        let tools: Value = serde_json::from_str(super::tools::TOOLS).unwrap_or_default();
+        let ask = json!({"messages": [{"role": "system", "content": "Kamu asisten pribadi. Pakai alat kalau perlu."},
+            {"role": "user", "content": "catat rapat proposal 2 Maret 2027 jam 10 di Ruang Melati"}], "tools": tools});
+        match llm::ask(&mind, ask, &AtomicBool::new(false), &mut |_| {}) {
+            Ok(s) => {
+                let good = s
+                    .calls
+                    .iter()
+                    .any(|c| c.name == "catat" && c.args["tanggal"] == "2027-03-02");
+                bad += i32::from(!good);
+                println!(
+                    "\n{} memanggil alat: {:?} {}",
+                    if good { "ok " } else { "BAD" },
+                    s.calls,
+                    safe(&s.text)
+                );
+            }
+            Err(e) => {
+                bad += 1;
+                println!("\nBAD memanggil alat: {}", safe(&e));
+            }
+        }
+    }
+    println!("\n{bad} yang salah");
+    i32::from(bad > 0)
 }
 
 /// The assistant's browser: one of this PC, on pages of its own

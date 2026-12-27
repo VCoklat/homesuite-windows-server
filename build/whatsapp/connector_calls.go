@@ -5,6 +5,7 @@ package connector
 import (
 	"cmp"
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -40,9 +41,15 @@ func (wa *WhatsAppClient) attachCalls() {
 			log.Error().Any("panic", err).Msg("Calls are off for this login")
 		}
 	}()
+	level := zerolog.InfoLevel
+	if os.Getenv("HOMESUITE_CALLS_DEBUG") == "1" {
+		level = zerolog.DebugLevel
+	} else {
+		level = max(log.GetLevel(), level)
+	}
 	phone := meowcaller.NewClient(wa.Client,
 		meowcaller.WithPublicRelayIPv4(),
-		meowcaller.WithLogger(log.Level(max(log.GetLevel(), zerolog.InfoLevel))),
+		meowcaller.WithLogger(log.Level(level)),
 	)
 	if err := phone.VerifyCallAdapter(); err != nil {
 		log.Err(err).Msg("Calls are off for this login: the call library does not fit this version of the bridge")
@@ -108,6 +115,19 @@ func (l *callLine) Dial(ctx context.Context, room string, wish hscalls.Wish) (hs
 }
 
 // named is what the person who calls knows somebody as.
+// one: the same name for somebody, whether WhatsApp calls them by their number or by their hidden address
+func (l *callLine) one(jid types.JID) string {
+	jid = jid.ToNonAD()
+	if jid.Server == types.DefaultUserServer {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if hidden, err := l.client.Store.LIDs.GetLIDForPN(ctx, jid); err == nil && !hidden.IsEmpty() {
+			return hidden.ToNonAD().String()
+		}
+	}
+	return jid.String()
+}
+
 func (l *callLine) named(ctx context.Context, jids ...types.JID) hscalls.Person {
 	var person hscalls.Person
 	pushed := ""
@@ -232,7 +252,7 @@ func (c *waCall) Pictures(show func(hscalls.Picture), gone func(string), wanted 
 	c.OnParticipantVideoFrame(func(frame meowcaller.ParticipantVideoFrame) {
 		who := c.Peer()
 		if c.IsGroup() && !frame.Sender.IsEmpty() {
-			who = frame.Sender.ToNonAD().String()
+			who = c.line.one(frame.Sender)
 		}
 		show(hscalls.Picture{
 			Who: who, Unit: frame.AccessUnit, Stamp: frame.Timestamp, Turn: frame.Orientation & 3, Again: frame.RequestKeyframe,
@@ -265,6 +285,7 @@ func (c *waCall) OnPeople(fn func([]hscalls.Person)) {
 				continue
 			}
 			person := c.line.named(ctx, there.JID, there.PN)
+			person.ID = c.line.one(there.JID)
 			person.Here = there.State == "connected"
 			for _, device := range there.Devices {
 				person.Muted = person.Muted || device.Media.Microphone == "muted"

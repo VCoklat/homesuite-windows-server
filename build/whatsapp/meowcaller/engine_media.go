@@ -1371,7 +1371,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	})
 
 	buf := make([]byte, relayMessageBufferSize)
-	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
+	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoShut, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
 	for {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -1639,6 +1639,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				var open bool
 				cameraRevision, open = call.directCameraScope()
 				if !open {
+					if videoShut++; videoShut == 1 {
+						log.Warn().Uint32("ssrc", vh.Ssrc).Msg("pictures of the other side come while its camera counts as off: they are left out")
+					}
 					if state := videoReceiveStates[media.receiver]; state != nil {
 						videoFeedback.retire(state.feedback)
 					}
