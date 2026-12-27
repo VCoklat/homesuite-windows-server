@@ -11,6 +11,7 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"github.com/rs/zerolog"
@@ -57,6 +58,13 @@ func newStudio(log zerolog.Logger, port int) (*studio, error) {
 	if err != nil {
 		return nil, errors.Join(err, udp.Close(), tcp.Close())
 	}
+	err = codecs.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
+		MimeType: h264.MimeType, ClockRate: h264.ClockRate, SDPFmtpLine: h264.SDPFmtpLine,
+		RTCPFeedback: []webrtc.RTCPFeedback{{Type: "ccm", Parameter: "fir"}, {Type: "nack"}, {Type: "nack", Parameter: "pli"}},
+	}, PayloadType: 102}, webrtc.RTPCodecTypeVideo)
+	if err != nil {
+		return nil, errors.Join(err, udp.Close(), tcp.Close())
+	}
 	helpers := &interceptor.Registry{}
 	if err = errors.Join(webrtc.ConfigureNack(codecs, helpers), webrtc.ConfigureRTCPReports(helpers)); err != nil {
 		return nil, errors.Join(err, udp.Close(), tcp.Close())
@@ -84,9 +92,14 @@ type media struct {
 	studio *studio
 	in     *inbound
 	out    *outbound
+	// the others' pictures, and what becomes of the page's own
+	gallery *gallery
+	show    func(unit []byte, lasts time.Duration)
 
 	mu     sync.Mutex
 	pc     *webrtc.PeerConnection
+	eye    webrtc.SSRC // the page's camera
+	asked  time.Time
 	closed bool
 	onLink func(up bool)
 }
@@ -100,7 +113,7 @@ func (s *studio) newMedia(onLink func(up bool)) (*media, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &media{studio: s, in: in, out: out, onLink: onLink}, nil
+	return &media{studio: s, in: in, out: out, gallery: &gallery{}, onLink: onLink}, nil
 }
 
 // connect takes the page's offer and answers it.
@@ -127,7 +140,25 @@ func (m *media) connect(ctx context.Context, offer string, to doors) (string, er
 			}
 		}
 	}()
+	// as many pictures as the page has room for: a page from before there were any asks for none
+	var pictures []*webrtc.TrackLocalStaticSample
+	for i := range min(strings.Count(offer, "m=video "), slots) {
+		picture, err := webrtc.NewTrackLocalStaticSample(h264, fmt.Sprintf("gambar%d", i+1), fmt.Sprintf("orang%d", i+1))
+		if err != nil {
+			return "", errors.Join(err, pc.Close())
+		}
+		sender, err := pc.AddTrack(picture)
+		if err != nil {
+			return "", errors.Join(err, pc.Close())
+		}
+		pictures = append(pictures, picture)
+		go m.gallery.answers(sender, i)
+	}
 	pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		if track.Kind() == webrtc.RTPCodecTypeVideo {
+			m.watch(pc, track)
+			return
+		}
 		if track.Kind() != webrtc.RTPCodecTypeAudio {
 			return
 		}
@@ -152,6 +183,7 @@ func (m *media) connect(ctx context.Context, offer string, to doors) (string, er
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
 			m.out.to(func(packet *rtp.Packet) { _ = track.WriteRTP(packet) })
+			m.gallery.to(pictures)
 			m.onLink(true)
 		case webrtc.PeerConnectionStateDisconnected, webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			m.onLink(false)
@@ -165,6 +197,7 @@ func (m *media) connect(ctx context.Context, offer string, to doors) (string, er
 	}
 	before := m.pc
 	m.pc = pc
+	m.eye = 0
 	m.mu.Unlock()
 	if before != nil {
 		m.out.to(nil)
@@ -190,6 +223,44 @@ func (m *media) connect(ctx context.Context, offer string, to doors) (string, er
 	return toPage(pc.LocalDescription().SDP, to), nil
 }
 
+// watch passes the page's camera on.
+func (m *media) watch(pc *webrtc.PeerConnection, track *webrtc.TrackRemote) {
+	m.mu.Lock()
+	m.eye = track.SSRC()
+	m.mu.Unlock()
+	build := newCamera()
+	for {
+		packet, _, err := track.ReadRTP()
+		if err != nil {
+			return
+		}
+		if !m.isNow(pc) || len(packet.Payload) == 0 {
+			continue
+		}
+		frames, lost := build.push(packet)
+		if lost {
+			m.whole()
+		}
+		for _, frame := range frames {
+			m.show(frame.Data, frame.Duration)
+		}
+	}
+}
+
+// whole asks the page for a frame that needs no earlier ones.
+func (m *media) whole() {
+	m.mu.Lock()
+	pc, eye := m.pc, m.eye
+	soon := time.Since(m.asked) < 500*time.Millisecond
+	if !soon {
+		m.asked = time.Now()
+	}
+	m.mu.Unlock()
+	if pc != nil && eye != 0 && !soon {
+		_ = pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: uint32(eye)}})
+	}
+}
+
 func (m *media) isNow(pc *webrtc.PeerConnection) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -203,6 +274,7 @@ func (m *media) close() {
 	m.closed = true
 	m.mu.Unlock()
 	m.out.to(nil)
+	m.gallery.to(nil)
 	if pc != nil {
 		_ = pc.Close()
 	}

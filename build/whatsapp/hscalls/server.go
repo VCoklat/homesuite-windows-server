@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/purpshell/meowcaller"
 	"github.com/rs/zerolog"
 )
 
@@ -87,12 +89,14 @@ func start(log zerolog.Logger, address, sound string) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /hs-call/check", s.check)
 	mux.HandleFunc("GET /hs-call/ws", s.page)
+	mux.HandleFunc("GET /hs-call/people", s.people)
 	if user := os.Getenv("HOMESUITE_CALLS_ECHO"); user != "" {
 		// a line to nobody, for the build's tests
 		line := EchoLine{User: user}
 		s.Add(line)
-		mux.HandleFunc("GET /hs-call/ring-me", func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc("GET /hs-call/ring-me", func(w http.ResponseWriter, r *http.Request) {
 			call := NewEchoCall(newID())
+			call.video = r.URL.Query().Has("video")
 			s.Ring(line, call)
 			answer(w, http.StatusOK, map[string]any{"id": call.ID(), "at": time.Now().UnixMilli()})
 		})
@@ -137,15 +141,33 @@ func answer(w http.ResponseWriter, status int, body any) {
 // check: can this chat be called?
 func (s *Server) check(w http.ResponseWriter, r *http.Request) {
 	line := s.line(r.URL.Query().Get("user"))
-	err := ErrNotConnected
+	group, err := false, ErrNotConnected
 	if line != nil {
-		err = line.Check(r.Context(), r.URL.Query().Get("room"))
+		group, err = line.Check(r.Context(), r.URL.Query().Get("room"))
 	}
 	if err != nil {
 		answer(w, http.StatusOK, map[string]any{"can": false, "reason": err.Error()})
 		return
 	}
-	answer(w, http.StatusOK, map[string]any{"can": true})
+	answer(w, http.StatusOK, map[string]any{"can": true, "group": group})
+}
+
+// people: who can be called, or asked to join?
+func (s *Server) people(w http.ResponseWriter, r *http.Request) {
+	line := s.line(r.URL.Query().Get("user"))
+	if line == nil {
+		answer(w, http.StatusConflict, map[string]string{"reason": ErrNotConnected.Error()})
+		return
+	}
+	people, err := line.People(r.Context(), r.URL.Query().Get("room"))
+	if err != nil {
+		answer(w, http.StatusConflict, map[string]string{"reason": err.Error()})
+		return
+	}
+	if people == nil {
+		people = []Person{}
+	}
+	answer(w, http.StatusOK, people)
 }
 
 // doorsFor: the launcher knows the addresses of this PC (the one that the page used comes first), and the page's own
@@ -189,6 +211,7 @@ type fromPage struct {
 	Type string `json:"t"`
 	SDP  string `json:"sdp,omitempty"`
 	On   bool   `json:"on,omitempty"`
+	Who  string `json:"who,omitempty"`
 }
 
 type toThePage struct {
@@ -199,6 +222,10 @@ type toThePage struct {
 	For    int64  `json:"for,omitempty"` // ms since the talking began: clocks differ
 	Video  bool   `json:"video,omitempty"`
 	SDP    string `json:"sdp,omitempty"`
+	// a call with several, and who they are; of one with one person, only whose picture is where
+	Group  bool     `json:"group,omitempty"`
+	People []Person `json:"people,omitempty"`
+	Who    string   `json:"who,omitempty"`
 }
 
 // page is one connection of the page, for one call: a new one (room), or one that is there (id).
@@ -240,7 +267,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	if call == nil {
-		call = s.dial(user, room)
+		wish := Wish{Video: query.Get("video") != ""}
+		if who := query.Get("who"); who != "" {
+			wish.Who = strings.Split(who, ",")
+		}
+		call = s.dial(user, room, wish)
 	}
 	leave := call.enter(say)
 	defer leave()
@@ -260,7 +291,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			}
 			put(say, toThePage{Type: "answer", SDP: sdp})
 		case "accept":
-			call.accept()
+			call.accept(msg.On)
 		case "decline":
 			call.end("declined", func(c Call) error { return c.Decline() })
 		case "hangup":
@@ -269,6 +300,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn().Str("call", call.id).Msg("The browser does not play the sound until something is pressed")
 		case "mute":
 			call.mute(msg.On)
+		case "camera":
+			call.turnCamera(msg.On)
+		case "invite":
+			go call.invite(msg.Who, say)
 		}
 	}
 }
@@ -299,6 +334,8 @@ type session struct {
 	mutes  *time.Timer // the page has no sound
 	up     bool
 	muted  bool
+	camera bool
+	people []Person
 }
 
 // waiting: nobody has taken it yet. The caller holds the lock.
@@ -317,6 +354,8 @@ func (s *Server) newSession(user, id string, state State) (*session, error) {
 		return nil, err
 	}
 	c.media = media
+	media.gallery.changed = c.retell
+	media.show = c.show
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls[id] = c
@@ -324,13 +363,14 @@ func (s *Server) newSession(user, id string, state State) (*session, error) {
 }
 
 // dial shows a new call at once and makes it meanwhile.
-func (s *Server) dial(user, room string) *session {
+func (s *Server) dial(user, room string, wish Wish) *session {
 	c, err := s.newSession(user, newID(), Calling)
 	if err != nil {
 		s.log.Err(err).Msg("No sound for a new call")
 		c = &session{server: s, id: newID(), user: user, state: Ended, reason: "sound", pages: map[chan toThePage]struct{}{}, media: &media{closed: true}}
 		return c
 	}
+	c.video, c.camera = wish.Video, wish.Video
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	c.cancel = cancel
 	go func() {
@@ -340,7 +380,7 @@ func (s *Server) dial(user, room string) *session {
 			c.over(ErrNotConnected.Error())
 			return
 		}
-		call, err := line.Dial(ctx, room)
+		call, err := line.Dial(ctx, room, wish)
 		if err != nil {
 			s.log.Warn().Err(err).Str("call", c.id).Msg("The call cannot be made")
 			c.over(err.Error())
@@ -378,6 +418,13 @@ func (c *session) take(call Call) bool {
 	ours := c.cancel != nil
 	c.mu.Unlock()
 	call.Sound(c.media.in, c.media.out)
+	call.Pictures(c.media.gallery.show, c.media.gallery.gone, c.media.whole)
+	call.OnPeople(func(people []Person) {
+		c.mu.Lock()
+		c.people = people
+		c.mu.Unlock()
+		c.retell()
+	})
 	call.OnState(func(state State, reason string) {
 		if state == Ended {
 			c.over(reason)
@@ -406,7 +453,95 @@ func (c *session) now() toThePage {
 	if !c.since.IsZero() {
 		msg.For = time.Since(c.since).Milliseconds()
 	}
+	if c.call != nil && c.media.gallery != nil {
+		msg.Group = c.call.Group()
+		people := slices.Clone(c.people)
+		if !msg.Group {
+			people = []Person{{ID: c.call.Peer(), Here: true}}
+		}
+		for i, p := range people {
+			if slot, turn, ok := c.media.gallery.at(p.ID); ok {
+				people[i].Slot, people[i].Turn = slot+1, turn
+			}
+		}
+		msg.People = people
+	}
 	return msg
+}
+
+// retell: something changed that is no state of its own.
+func (c *session) retell() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != Ended {
+		c.tell()
+	}
+}
+
+// show sends the page's picture on, while the camera is meant to be on.
+func (c *session) show(unit []byte, lasts time.Duration) {
+	c.mu.Lock()
+	call := c.call
+	on := c.camera && c.state == Active
+	c.mu.Unlock()
+	if on && call != nil {
+		if err := call.Show(unit, lasts); errors.Is(err, meowcaller.ErrVideoFrameDropped) {
+			// what follows builds on it
+			c.media.whole()
+		}
+	}
+}
+
+func (c *session) turnCamera(on bool) {
+	c.mu.Lock()
+	c.camera = on
+	call := c.call
+	running := c.state == Active
+	c.mu.Unlock()
+	if call == nil || !running {
+		return
+	}
+	go c.tellCamera(call, on)
+}
+
+func (c *session) tellCamera(call Call, on bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := call.Camera(ctx, on)
+	if err == nil {
+		if on {
+			c.media.whole()
+		}
+		return
+	}
+	c.server.log.Warn().Err(err).Str("call", c.id).Bool("on", on).Msg("The camera could not be turned")
+	if on {
+		c.mu.Lock()
+		c.camera = false
+		for page := range c.pages {
+			put(page, toThePage{Type: "error", Reason: "camera"})
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *session) invite(who string, page chan toThePage) {
+	c.mu.Lock()
+	call := c.call
+	running := c.state == Active
+	c.mu.Unlock()
+	reason := ""
+	if call == nil || !running {
+		reason = "not-active"
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := call.Invite(ctx, who); err != nil {
+			c.server.log.Warn().Err(err).Str("call", c.id).Msg("Nobody could be asked to join")
+			reason = "failed"
+		}
+	}
+	put(page, toThePage{Type: "invited", Who: who, Reason: reason})
 }
 
 func (c *session) tell() {
@@ -425,11 +560,29 @@ func (c *session) become(state State) {
 	c.state = state
 	if state == Active {
 		c.since = time.Now()
+		// a call that began with a picture has one already; one that was turned on meanwhile is told of now
+		if c.camera != (c.video && c.cancel != nil) || c.camera && c.cancel == nil {
+			go c.tellCamera(c.call, c.camera)
+		}
+		go c.sweep()
 	}
 	if !c.waiting() {
 		c.listen()
 	}
 	c.tell()
+}
+
+// sweep takes the pictures away of those who stopped without a word.
+func (c *session) sweep() {
+	for range time.Tick(2 * time.Second) {
+		c.mu.Lock()
+		over := c.state == Ended
+		c.mu.Unlock()
+		if over {
+			return
+		}
+		c.media.gallery.gone("")
+	}
 }
 
 // listen: a call that was taken needs the page's sound. The caller holds the lock.
@@ -495,8 +648,9 @@ func (c *session) end(reason string, how func(Call) error) {
 	c.over(reason)
 }
 
-func (c *session) accept() {
+func (c *session) accept(camera bool) {
 	c.mu.Lock()
+	c.camera = camera
 	call := c.call
 	ringing := c.state == Ringing
 	c.mu.Unlock()

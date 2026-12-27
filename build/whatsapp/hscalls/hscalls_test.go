@@ -403,3 +403,81 @@ func TestInbound(t *testing.T) {
 		t.Error("waits", ms, "ms")
 	}
 }
+
+// A frame of somebody's camera takes a place, is told of, and gives the place back.
+func TestGallery(t *testing.T) {
+	g := &gallery{}
+	told, asked := 0, make(chan struct{}, 8)
+	g.changed = func() { told++ }
+	sps := []byte{0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 2}
+	if !whole(sps) || whole([]byte{0, 0, 0, 1, 0x41, 1, 2, 3}) {
+		t.Error("a whole frame is not known as one")
+	}
+	again := func() { asked <- struct{}{} }
+	g.show(Picture{Who: "a", Unit: []byte{0, 0, 1, 0x41, 1}, Stamp: 1, Again: again})
+	select {
+	case <-asked:
+	case <-time.After(time.Second):
+		t.Error("nobody asked for a whole frame")
+	}
+	for i, who := range []string{"a", "b", "c", "d", "e"} {
+		g.show(Picture{Who: who, Unit: sps, Stamp: uint32(9000 * i), Turn: i & 1})
+	}
+	if slot, turn, ok := g.at("b"); !ok || slot != 1 || turn != 1 {
+		t.Error("b is at", slot, turn, ok)
+	}
+	if _, _, ok := g.at("e"); ok || len(g.names()) != slots {
+		t.Error("there is room for", slots, "only")
+	}
+	g.gone("b")
+	g.show(Picture{Who: "e", Unit: sps})
+	if slot, _, ok := g.at("e"); !ok || slot != 1 {
+		t.Error("e did not get the free place")
+	}
+	if told != 6 {
+		t.Error("told", told, "times")
+	}
+}
+
+func TestGroup(t *testing.T) {
+	s, address := testServer(t)
+	s.Add(EchoLine{User: "@saya:home.lan"})
+	p := open(t, address, url.Values{"user": {"@saya:home.lan"}, "room": {"!grup1"}, "who": {"budi,cici"}})
+	p.offer()
+	p.wait(Active, 5*time.Second)
+	people := func() (names []string) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, one := range p.last.People {
+			names = append(names, one.ID)
+		}
+		return
+	}
+	if got := people(); !slices.Equal(got, []string{"budi", "cici"}) || !p.last.Group {
+		t.Error("in the call:", got)
+	}
+	p.say(fromPage{Type: "invite", Who: "ani"})
+	time.Sleep(300 * time.Millisecond)
+	if got := people(); !slices.Contains(got, "ani") {
+		t.Error("ani was asked, and there are", got)
+	}
+	p.say(fromPage{Type: "hangup"})
+	p.wait(Ended, 2*time.Second)
+
+	// a call with one becomes one with several
+	q := open(t, address, url.Values{"user": {"@saya:home.lan"}, "room": {"!teman"}})
+	q.offer()
+	q.wait(Active, 5*time.Second)
+	if q.last.Group {
+		t.Error("a call with one is no group")
+	}
+	q.say(fromPage{Type: "invite", Who: "budi"})
+	time.Sleep(300 * time.Millisecond)
+	q.mu.Lock()
+	if !q.last.Group || len(q.last.People) != 2 {
+		t.Error("after asking budi:", q.last.People)
+	}
+	q.mu.Unlock()
+	q.say(fromPage{Type: "hangup"})
+	q.wait(Ended, 2*time.Second)
+}

@@ -3,8 +3,10 @@ package connector
 // HomeSuite: WhatsApp calls from the chat page (pkg/hscalls), over this login's own connection.
 
 import (
+	"cmp"
 	"context"
-	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/purpshell/meowcaller"
@@ -53,8 +55,8 @@ func (wa *WhatsAppClient) attachCalls() {
 
 func (l *callLine) Owner() string { return string(l.wa.UserLogin.UserMXID) }
 
-// person is whom a chat is with.
-func (l *callLine) person(ctx context.Context, room string) (types.JID, error) {
+// chat is whom, or which group, a chat is with.
+func (l *callLine) chat(ctx context.Context, room string) (types.JID, error) {
 	if l.wa.Client != l.client || !l.client.IsConnected() || !l.client.IsLoggedIn() {
 		return types.EmptyJID, hscalls.ErrNotConnected
 	}
@@ -65,47 +67,213 @@ func (l *callLine) person(ctx context.Context, room string) (types.JID, error) {
 		return types.EmptyJID, hscalls.ErrNoPerson
 	}
 	jid, err := waid.ParsePortalID(portal.ID)
-	if err != nil || (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) ||
-		jid.IsBot() || l.wa.IsOwnJID(jid) {
+	if err != nil {
+		return types.EmptyJID, hscalls.ErrNoPerson
+	}
+	if jid.Server == types.GroupServer {
+		return jid, nil
+	}
+	if (jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) || jid.IsBot() || l.wa.IsOwnJID(jid) {
 		return types.EmptyJID, hscalls.ErrNoPerson
 	}
 	return jid.ToNonAD(), nil
 }
 
-func (l *callLine) Check(ctx context.Context, room string) error {
-	_, err := l.person(ctx, room)
-	return err
+func (l *callLine) Check(ctx context.Context, room string) (bool, error) {
+	jid, err := l.chat(ctx, room)
+	return jid.Server == types.GroupServer, err
 }
 
-func (l *callLine) Dial(ctx context.Context, room string) (hscalls.Call, error) {
-	jid, err := l.person(ctx, room)
+func (l *callLine) Dial(ctx context.Context, room string, wish hscalls.Wish) (hscalls.Call, error) {
+	jid, err := l.chat(ctx, room)
 	if err != nil {
 		return nil, err
 	}
-	call, err := l.phone.CallWithOptions(ctx, jid.String(), meowcaller.CallOptions{})
+	var call *meowcaller.Call
+	switch {
+	case jid.Server != types.GroupServer:
+		call, err = l.phone.CallWithOptions(ctx, jid.String(), meowcaller.CallOptions{Video: wish.Video})
+	case len(wish.Who) == 1:
+		// WhatsApp has no group call with one: that is a call
+		call, err = l.phone.CallWithOptions(ctx, wish.Who[0], meowcaller.CallOptions{Video: wish.Video})
+	default:
+		call, err = l.phone.GroupCallByIDWithOptions(ctx, jid.String(), meowcaller.GroupCallOptions{
+			Targets: wish.Who, Video: wish.Video, AvailableOnly: true,
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &waCall{call}, nil
+	return &waCall{call, l}, nil
+}
+
+// named is what the person who calls knows somebody as.
+func (l *callLine) named(ctx context.Context, jids ...types.JID) hscalls.Person {
+	var person hscalls.Person
+	pushed := ""
+	for _, jid := range jids {
+		if jid.IsEmpty() {
+			continue
+		}
+		jid = jid.ToNonAD()
+		if person.ID == "" {
+			person.ID = jid.String()
+		}
+		if jid.Server == types.HiddenUserServer {
+			if number, err := l.client.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !number.IsEmpty() {
+				jids = append(jids, number)
+			}
+		} else if jid.Server == types.DefaultUserServer && person.Number == "" {
+			person.Number = "+" + jid.User
+		}
+		contact, err := l.client.Store.Contacts.GetContact(ctx, jid)
+		if err != nil || !contact.Found {
+			continue
+		}
+		if person.Name == "" {
+			person.Name = contact.FullName
+		}
+		if pushed == "" {
+			pushed = contact.PushName
+		}
+	}
+	for _, other := range []string{pushed, person.Number, "Seseorang"} {
+		if person.Name == "" {
+			person.Name = other
+		}
+	}
+	return person
+}
+
+// People: the members of a group, and after them (or alone) those in the address book.
+func (l *callLine) People(ctx context.Context, room string) ([]hscalls.Person, error) {
+	jid, err := l.chat(ctx, room)
+	if err != nil {
+		return nil, err
+	}
+	var out []hscalls.Person
+	if jid.Server == types.GroupServer {
+		info, err := l.client.GetGroupInfo(ctx, jid)
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range info.Participants {
+			if l.wa.IsOwnJID(member.JID) || l.wa.IsOwnJID(member.PhoneNumber) || l.wa.IsOwnJID(member.LID) {
+				continue
+			}
+			out = append(out, l.named(ctx, member.JID, member.PhoneNumber, member.LID))
+		}
+	} else {
+		contacts, err := l.client.Store.Contacts.GetAllContacts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for who, contact := range contacts {
+			if who.Server != types.DefaultUserServer || contact.FullName == "" || who.IsBot() || l.wa.IsOwnJID(who) || who.ToNonAD() == jid {
+				continue
+			}
+			out = append(out, hscalls.Person{ID: who.ToNonAD().String(), Name: contact.FullName, Number: "+" + who.User})
+		}
+	}
+	slices.SortFunc(out, func(a, b hscalls.Person) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	return out, nil
 }
 
 // incoming: the message in the chat (handleWACallStart) carries the same ID, so the page finds the call.
 func (l *callLine) incoming(call *meowcaller.Call) {
 	server := hscalls.Get(l.wa.Main.Bridge.Log)
-	if server == nil || call.IsGroup() || !server.Ring(l, &waCall{call}) {
+	if server == nil || !server.Ring(l, &waCall{call, l}) {
 		// no "no" to the caller: the phone goes on ringing
 		call.DismissUnanswered()
 	}
 }
 
-type waCall struct{ *meowcaller.Call }
+type waCall struct {
+	*meowcaller.Call
+	line *callLine
+}
+
+func (c *waCall) Group() bool  { return c.IsGroup() }
+func (c *waCall) Peer() string { return c.Call.Peer().ToNonAD().String() }
+
+func (c *waCall) Camera(ctx context.Context, on bool) error {
+	return c.SetVideoEnabledContext(ctx, on)
+}
+
+func (c *waCall) Show(unit []byte, lasts time.Duration) error {
+	return c.SendVideoWithDuration(unit, lasts)
+}
+
+func (c *waCall) Invite(ctx context.Context, who string) error {
+	target, err := types.ParseJID(who)
+	if err != nil {
+		return err
+	}
+	if state, ok := c.GroupState(); ok {
+		for _, there := range state.Participants {
+			if there.JID.ToNonAD() == target || there.PN.ToNonAD() == target {
+				return c.RingParticipant(ctx, there.JID.ToNonAD().String())
+			}
+		}
+	}
+	return c.AddParticipant(ctx, target.String())
+}
+
+func (c *waCall) Pictures(show func(hscalls.Picture), gone func(string), wanted func()) {
+	c.OnParticipantVideoFrame(func(frame meowcaller.ParticipantVideoFrame) {
+		who := c.Peer()
+		if c.IsGroup() && !frame.Sender.IsEmpty() {
+			who = frame.Sender.ToNonAD().String()
+		}
+		show(hscalls.Picture{
+			Who: who, Unit: frame.AccessUnit, Stamp: frame.Timestamp, Turn: frame.Orientation & 3, Again: frame.RequestKeyframe,
+		})
+	})
+	c.OnVideoKeyframeRequest(wanted)
+	c.OnVideoState(func(state meowcaller.VideoState) {
+		if state.Upgrade {
+			// the other side turns its camera on: it is looked at, and ours stays as it is
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := c.AutoAcceptVideo(ctx, state.UpgradeGeneration); err != nil {
+					c.line.wa.UserLogin.Log.Warn().Err(err).Msg("The other side's camera could not be accepted")
+				}
+			}()
+		} else if !state.Active && !c.IsGroup() {
+			gone(c.Peer())
+		}
+	})
+}
+
+func (c *waCall) OnPeople(fn func([]hscalls.Person)) {
+	c.OnGroupState(func(state meowcaller.GroupCallState) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var people []hscalls.Person
+		for _, there := range state.Participants {
+			if c.line.wa.IsOwnJID(there.JID) || c.line.wa.IsOwnJID(there.PN) {
+				continue
+			}
+			person := c.line.named(ctx, there.JID, there.PN)
+			person.Here = there.State == "connected"
+			for _, device := range there.Devices {
+				person.Muted = person.Muted || device.Media.Microphone == "muted"
+			}
+			people = append(people, person)
+		}
+		fn(people)
+	})
+}
 
 func (c *waCall) Accept(ctx context.Context) error {
 	if err := c.AnswerContext(ctx); err != nil {
 		return err
 	}
 	if c.IsSendingVideo() {
-		// a video call is taken with the sound alone: the other phone is told that there is no camera here
+		// the camera stays off until the page turns it on: the other phone is told so
 		if err := c.SetVideoEnabledContext(ctx, false); err != nil {
 			zerolog.Ctx(ctx).Debug().Err(err).Msg("The other side was not told of the camera")
 		}
@@ -155,8 +323,7 @@ func withCall(callID string, group bool, ts time.Time) func(context.Context, *br
 			what = "Panggilan video masuk"
 		}
 		if group {
-			msg.Parts[0].Content.Body = fmt.Sprintf("📞 %s (grup): jawab di HP", what)
-			return msg, nil
+			what += " (grup)"
 		}
 		msg.Parts[0].Content.Body = "📞 " + what
 		msg.Parts[0].Extra = map[string]any{"com.homesuite.call": map[string]any{"id": callID, "at": ts.UnixMilli()}}
