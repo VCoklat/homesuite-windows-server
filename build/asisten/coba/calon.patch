@@ -806,7 +806,7 @@ index aad1adf..b964e00 100644
              }
              "pelajaran" => {
 diff --git a/launcher/src/asisten/papers.rs b/launcher/src/asisten/papers.rs
-index c6a7e25..80247a2 100644
+index c6a7e25..fa2e0ed 100644
 --- a/launcher/src/asisten/papers.rs
 +++ b/launcher/src/asisten/papers.rs
 @@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
@@ -1164,7 +1164,7 @@ index c6a7e25..80247a2 100644
      }
      if !rest.trim().is_empty() {
          out.push(rest);
-@@ -551,10 +793,80 @@ fn alike(a: &str, b: &str) -> bool {
+@@ -551,10 +793,83 @@ fn alike(a: &str, b: &str) -> bool {
          return true;
      }
      let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
@@ -1239,15 +1239,18 @@ index c6a7e25..80247a2 100644
 +        a += usize::from(INDONESIAN.contains(&w.as_str()));
 +        b += usize::from(ENGLISH.contains(&w.as_str()));
 +    }
-+    match a.cmp(&b) {
-+        std::cmp::Ordering::Greater => Some(Tongue::Indonesian),
-+        std::cmp::Ordering::Less => Some(Tongue::English),
-+        std::cmp::Ordering::Equal => None,
++    // a name or a title in the other language does not make it that
++    if a > b * 2 {
++        Some(Tongue::Indonesian)
++    } else if b > a * 2 {
++        Some(Tongue::English)
++    } else {
++        None
 +    }
  }
  
  /// Is it about the person's own documents?
-@@ -604,12 +916,29 @@ const FORM: &str = r#"{"type":"object","additionalProperties":false,"required":[
+@@ -604,12 +919,29 @@ const FORM: &str = r#"{"type":"object","additionalProperties":false,"required":[
  impl Asisten {
      /// at the start and now and then: what is new in the folders
      pub(super) async fn papers_too(self: Arc<Self>) {
@@ -1277,7 +1280,7 @@ index c6a7e25..80247a2 100644
      pub(super) async fn look_at_papers(self: &Arc<Self>) {
          let (l, p) = (
              self.with(|d| d.settings.papers.clone()),
-@@ -744,6 +1073,135 @@ impl Asisten {
+@@ -744,6 +1076,145 @@ impl Asisten {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -1289,22 +1292,32 @@ index c6a7e25..80247a2 100644
 +        let p = Papers::new(d.parent().unwrap().join(format!("simpan-{}", d.file_name().unwrap().to_string_lossy())));
 +        let f = [d.join("isi").to_string_lossy().into_owned()];
 +        p.look(&f);
-+        for way in 0..2 {
-+            if way == 1 {
-+                let t = Instant::now();
-+                p.learn_meanings().unwrap();
-+                println!("way: model there after {:?}", t.elapsed());
-+                let t = Instant::now();
-+                p.look(&f);
-+                println!("way: numbers after {:?}", t.elapsed());
++        let l: Vec<Value> = q.iter().map(|q| json!(p.search(q, None, 50, 50).iter().map(|f| json!([f.name, f.text, f.score])).collect::<Vec<_>>())).collect();
++        std::fs::write(d.join("hasil0.json"), json!(l).to_string()).unwrap();
++        p.learn_meanings().unwrap();
++        p.look(&f);
++        let l: Vec<Value> = q.iter().map(|q| json!(p.search(q, None, 50, 50).iter().map(|f| json!([f.name, f.text, f.score])).collect::<Vec<_>>())).collect();
++        std::fs::write(d.join("hasil1.json"), json!(l).to_string()).unwrap();
++        let m = p.sense.lock().unwrap().clone().unwrap();
++        let all = p.all.lock().unwrap().clone();
++        let mut tongues = [0; 3];
++        let mut t: Vec<(String, bool, &[i8])> = vec![];
++        for p in &all {
++            for (i, c) in p.pages.iter().flat_map(|x| cut(x)).enumerate() {
++                let w = tongue(c);
++                tongues[match w { Some(Tongue::Indonesian) => 0, Some(Tongue::English) => 1, None => 2 }] += 1;
++                t.push((p.name().to_string(), w == Some(Tongue::English), &p.sense.get().unwrap()[i * DIM..(i + 1) * DIM]));
 +            }
-+            let t = Instant::now();
-+            let l: Vec<Value> = q.iter().map(|q| json!(p.search(q, None, 50, 50).iter().map(|f| json!([f.name, f.text, f.score])).collect::<Vec<_>>())).collect();
-+            println!("way {way}: {:.1} ms a question {}", t.elapsed().as_secs_f64() * 1000.0 / q.len() as f64, p.state());
-+            std::fs::write(d.join(format!("hasil{way}.json")), json!(l).to_string()).unwrap();
 +        }
-+        let m = std::fs::read_to_string("/proc/self/status").unwrap();
-+        println!("way: {}", m.lines().filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM")).collect::<Vec<_>>().join(" "));
++        println!("way: Indonesian, English, neither {tongues:?}; questions not Indonesian {}", q.iter().filter(|q| tongue(q) == Some(Tongue::English)).count());
++        let l: Vec<Value> = q.iter().map(|q| {
++            let v = m.of(q).unwrap();
++            let mut l: Vec<_> = t.iter().map(|x| (near(&v, x.2), &x.0, x.1)).collect();
++            l.sort_by(|a, b| b.0.total_cmp(&a.0));
++            l.truncate(120);
++            json!(l)
++        }).collect();
++        std::fs::write(d.join("dekat.json"), json!(l).to_string()).unwrap();
 +    }
 +
 +    #[test]

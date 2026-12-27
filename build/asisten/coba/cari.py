@@ -55,3 +55,43 @@ for w in (0, 1):
         parts = [x for x in re.split(r"(?<=[.!?]) ", norm(pi[g])) if len(x) > 25]
         whole += all(any(x[2:-2] in t for t in text) for x in parts)
     print("long documents", w, f"whole {whole / len(gold):.1%}")
+
+import itertools
+print("== sweep")
+data = {}
+for name in ("id", "en", "campur"):
+    nr = lambda n: int(re.sub(r"\D", "", n))
+    B, S = [], []
+    for l in json.load(open(f"{D}/{name}/hasil0.json")):
+        s = []
+        for n, _, _ in l:
+            if nr(n) not in s: s.append(nr(n))
+        B.append(s)
+    for l in json.load(open(f"{D}/{name}/dekat.json")): S.append([(c, nr(n), e) for c, n, e in l])
+    data[name] = B, S
+def run(name, k, w, basis, least):
+    B, S = data[name]; r = []
+    for b, s, g in zip(B, S, gold):
+        far = {}; i = 0
+        for j, (c, n, e) in enumerate(s):
+            if not e: continue
+            if c >= least and n not in far: far[n] = 1 / (k + (j if basis == "all" else i))
+            i += 1
+        pts = {}
+        eng = {n for c, n, e in s if e}
+        for j, n in enumerate(b): pts[n] = (1 if n in eng else w) / (k + j)
+        for n, x in far.items(): pts[n] = pts.get(n, 0) + x
+        o = sorted(pts, key=pts.get, reverse=True)
+        r.append(o.index(g) + 1 if g in o else 999)
+    return np.array(r)
+G = np.array(gold); out = []
+for k, w, basis, least in itertools.product((3, 10, 30, 60), (1, 1.5, 2, 2.5), ("far", "all"), (0, .3, .4, .5)):
+    a, e, c = (run(n, k, w, basis, least) for n in ("id", "en", "campur"))
+    row = [np.mean(a == 1), np.mean(a <= 5), np.mean(e <= 5), np.mean(c[G % 2 == 1] == 1), np.mean(c[G % 2 == 1] <= 5), np.mean(c[G % 2 == 0] == 1), np.mean(c[G % 2 == 0] <= 5)]
+    out.append((row[1] * 2 + row[4] * 2 + row[6] * 2 + row[2] + row[0] + row[3], k, w, basis, least, row))
+out.sort(key=lambda x: -x[0])
+print("k w basis least | id@1 id@5 | en@5 | mixed: id@1 id@5 en@1 en@5")
+for o in out[:22] + [x for x in out if x[1:5] == (60, 1, "far", 0)]: print(o[1:5], " ".join(f"{x:5.1%}" for x in o[5]))
+for n in data:
+    c = [next((c for c, m, e in s if m == g), 0) for s, g in zip(data[n][1], gold)]
+    print(n, "how near the right one is, tenths:", np.round(np.quantile(c, [.1, .25, .5, .75, .9]), 2), "nearest wrong:", np.round(np.quantile([next(c for c, m, e in s if m != g) for s, g in zip(data[n][1], gold)], [.1, .5, .9]), 2))
