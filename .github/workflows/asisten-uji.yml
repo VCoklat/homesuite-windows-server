@@ -14,7 +14,6 @@ permissions:
 
 jobs:
   siapkan:
-    if: ${{ !contains(github.event.head_commit.message, '[cari]') }}
     runs-on: ubuntu-latest
     outputs:
       models: ${{ steps.m.outputs.models }}
@@ -31,11 +30,29 @@ jobs:
           print("engine=" + re.search(r"^LLAMACPP=(\S+)", open("UPSTREAM.env").read(), re.M)[1])
           print("models=" + json.dumps([l.split()[0] for l in open("build/asisten/uji.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]))
           PY
-      - name: The launcher, for its trial (with a model that is only tried)
-        run: python3 build/asisten/coba/qwen.py; cd launcher; cargo build --release --locked
-      - run: |
-          sudo apt-get install -y -qq fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
-          mkdir klip; touch klip/teks.tsv
+      - name: The launcher, for its trial
+        working-directory: launcher
+        run: cargo build --release --locked
+      # recordings of read sentences (FLEURS, Google, CC BY 4.0): forty in Indonesian, six in English
+      - name: Recordings
+        run: |
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null; pip install -q pillow --break-system-packages
+          mkdir klip
+          for l in id_id en_us; do
+            curl -sSfL --retry 5 "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/dev.tsv" -o $l.tsv
+            mkdir $l; curl -sSfL --retry 5 "https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/audio/dev.tar.gz" | tar xz -C $l --strip-components=1
+            n=40; [ $l = en_us ] && n=6
+            python3 - $l $n <<'PY' >> klip/teks.tsv
+          import subprocess, sys
+          l, n, seen = sys.argv[1], int(sys.argv[2]), set()
+          for r in open(f"{l}.tsv", encoding="utf-8"):
+              c = r.rstrip("\n").split("\t")
+              if len(seen) >= n or c[0] in seen: continue
+              seen.add(c[0])
+              subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{l}/{c[1]}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", f"klip/{l}-{c[1]}"], check=True)
+              print(f"{l}-{c[1]}\t{c[2]}")
+          PY
+          done
           python3 build/asisten/kasus.py > kasus.json; python3 build/asisten/tanya.py > tanya.json; python3 build/asisten/tanya.py poster poster.jpg
           mkdir uji; mv klip kasus.json tanya.json poster.jpg launcher/target/release/HomeSuite-Server uji/; du -sh uji
       - uses: actions/upload-artifact@v6
@@ -52,8 +69,7 @@ jobs:
       fail-fast: false
       matrix:
         model: ${{ fromJson(needs.siapkan.outputs.models) }}
-        kali: [1, 2]
-    name: ${{ matrix.model }} (${{ matrix.kali }})
+    name: ${{ matrix.model }}
     steps:
       - uses: actions/download-artifact@v6
         with:
@@ -70,19 +86,3 @@ jobs:
       - name: What the engine said
         if: always()
         run: grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log
-
-  cari:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: launcher
-      - name: How well are documents found?
-        run: |
-          git apply build/asisten/coba/cari.patch
-          pip install -q numpy model2vec --break-system-packages
-          python3 build/asisten/coba/cari.py buat /tmp/uji
-          cd launcher
-          for n in id en panjang; do UJI=/tmp/uji/$n cargo test --release --locked uji_cari -- --ignored --nocapture | grep way; done
-          cd ..; python3 build/asisten/coba/cari.py nilai /tmp/uji
