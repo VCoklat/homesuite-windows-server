@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   siapkan:
+    if: ${{ !contains(github.event.head_commit.message, '[cari]') }}
     runs-on: ubuntu-latest
     outputs:
       models: ${{ steps.m.outputs.models }}
@@ -86,3 +87,9 @@ jobs:
       - name: What the engine said
         if: always()
         run: grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log
+
+  cari:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install -q numpy model2vec --break-system-packages; python3 build/asisten/coba/intip.py
