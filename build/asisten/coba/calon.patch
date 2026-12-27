@@ -130,7 +130,7 @@ index b964e00..9282142 100644
                      self.with(|d| {
                          d.settings.online.retain(|o| o.id != id);
 diff --git a/launcher/src/asisten/papers.rs b/launcher/src/asisten/papers.rs
-index 98ac7a3..b63c8e9 100644
+index 98ac7a3..825e596 100644
 --- a/launcher/src/asisten/papers.rs
 +++ b/launcher/src/asisten/papers.rs
 @@ -1,7 +1,7 @@
@@ -242,7 +242,7 @@ index 98ac7a3..b63c8e9 100644
          // a drive that is not plugged in now takes nothing away for good: its files are read again from what is kept
          let keep: std::collections::HashSet<PathBuf> =
              now.iter().map(|p| self.kept(&p.path)).collect();
-@@ -310,18 +337,19 @@ impl Papers {
+@@ -310,6 +337,7 @@ impl Papers {
              paper: &'a Paper,
              page: usize,
              piece: &'a str,
@@ -250,12 +250,7 @@ index 98ac7a3..b63c8e9 100644
              long: f64,
              count: Vec<f64>,
          }
-         let mut hits: Vec<Hit> = vec![];
-         // what each word of the papers counts for each word asked for: worked out once
--        let from: Vec<Vec<String>> = want.iter().map(|w| roots(w)).collect();
-+        let from_roots: Vec<Vec<String>> = want.iter().map(|w| roots(w)).collect();
-         let mut known: std::collections::HashMap<String, Vec<f64>> = Default::default();
-         // pieces in another language than the question's, by what they are about
+@@ -321,7 +349,7 @@ impl Papers {
          let sense = self.sense.lock().unwrap().clone();
          let about = sense.and_then(|m| m.of(asked));
          let mine = tongue(asked).unwrap_or(Tongue::Indonesian);
@@ -264,7 +259,7 @@ index 98ac7a3..b63c8e9 100644
          let (mut pieces, mut letters) = (0f64, 0f64);
          for (of, p) in all.iter().enumerate() {
              let numbers = about.as_ref().and_then(|_| p.sense.get());
-@@ -334,13 +362,15 @@ impl Papers {
+@@ -334,6 +362,8 @@ impl Papers {
              };
              for (i, page) in p.pages.iter().enumerate() {
                  for piece in cut(page) {
@@ -273,14 +268,6 @@ index 98ac7a3..b63c8e9 100644
                      pieces += 1.0;
                      letters += piece.len() as f64;
                      let mut count = vec![0f64; want.len()];
-                     for w in words(piece) {
-                         if !known.contains_key(&w) {
-                             let r = roots(&w);
--                            let v = want.iter().zip(&from).map(|(t, f)| {
-+                            let v = want.iter().zip(&from_roots).map(|(t, f)| {
-                                 if alike(t, &w) {
-                                     1.0
-                                 } else if f.iter().any(|x| r.contains(x)) {
 @@ -358,7 +388,7 @@ impl Papers {
                      if let (Some(q), Some(l)) = (&about, numbers) {
                          let v = l.get(nth * DIM..(nth + 1) * DIM);
@@ -315,7 +302,7 @@ index 98ac7a3..b63c8e9 100644
                  let p = &all[*of];
                  let page = if p.pages.len() > 1 { page + 1 } else { 0 };
                  let more = 1.0 / (3.0 + i as f64);
-@@ -429,12 +461,65 @@ impl Papers {
+@@ -429,12 +461,45 @@ impl Papers {
                          name: p.name().to_string(),
                          page,
                          text: text.to_string(),
@@ -326,19 +313,9 @@ index 98ac7a3..b63c8e9 100644
              }
              out.sort_by(|a, b| b.score.total_cmp(&a.score));
          }
-+        // What stands at the seam of two pieces is given once: the lower one goes without it, and goes altogether if
-+        // nothing else in it was looked for.
++        // What stands at the seam of two pieces is given once: the lower one goes without it. The rest of it stays, since
++        // it goes on where the other one ends.
 +        let mut given: Vec<(String, usize, usize, usize)> = vec![];
-+        let foreign: std::collections::HashSet<(usize, usize, usize)> =
-+            far.iter().map(|f| (f.1, f.2, f.4)).collect();
-+        let foreign: std::collections::HashSet<(&str, usize, usize)> = foreign
-+            .into_iter()
-+            .map(|(of, page, at)| {
-+                let p = &all[of];
-+                let page = if p.pages.len() > 1 { page + 1 } else { 0 };
-+                (p.path.as_str(), page, at)
-+            })
-+            .collect();
 +        out.retain_mut(|f| {
 +            let (mut from, mut to) = (f.at, f.at + f.text.len());
 +            for (path, page, a, b) in &given {
@@ -359,21 +336,11 @@ index 98ac7a3..b63c8e9 100644
 +                    to = rest.find(". ").map_or(to, |i| a + i + 1);
 +                }
 +            }
-+            let whole = (from, to) == (f.at, f.at + f.text.len());
-+            if !whole {
-+                let by_meaning = foreign.contains(&(f.path.as_str(), f.page, f.at));
-+                let left = f.text[from - f.at..to - f.at].trim().to_string();
-+                let still = by_meaning && left.len() > SEAM
-+                    || words(&left).iter().any(|w| {
-+                        want.iter().any(|t| alike(t, w)) || {
-+                            let r = roots(w);
-+                            from_roots.iter().flatten().any(|x| r.contains(x))
-+                        }
-+                    });
-+                if !still {
++            if (from, to) != (f.at, f.at + f.text.len()) {
++                f.text = f.text[from - f.at..to - f.at].trim().to_string();
++                if f.text.len() < SEAM / 2 {
 +                    return false;
 +                }
-+                f.text = left;
 +            }
 +            given.push((f.path.clone(), f.page, from, to));
 +            true
@@ -381,7 +348,7 @@ index 98ac7a3..b63c8e9 100644
          let mut of: std::collections::HashMap<String, usize> = Default::default();
          out.retain(|f| {
              let n = of.entry(f.path.clone()).or_default();
-@@ -485,11 +570,11 @@ fn walk(at: &Path, deep: usize, out: &mut Vec<(String, u64, u64)>) {
+@@ -485,11 +550,11 @@ fn walk(at: &Path, deep: usize, out: &mut Vec<(String, u64, u64)>) {
  }
  
  fn read(path: &Path) -> Result<Vec<String>, String> {
@@ -395,7 +362,7 @@ index 98ac7a3..b63c8e9 100644
          vec![docs::read(&name, &b, MOST_TEXT)?]
      };
      let mut room = MOST_TEXT;
-@@ -505,14 +590,15 @@ fn read(path: &Path) -> Result<Vec<String>, String> {
+@@ -505,14 +570,15 @@ fn read(path: &Path) -> Result<Vec<String>, String> {
  
  /// Some PDFs make the reader fall over, and in a finished program that takes the whole of it along: so another one of
  /// the same reads, and falls alone.
@@ -414,7 +381,7 @@ index 98ac7a3..b63c8e9 100644
          .stdout(Stdio::piped())
          .stderr(Stdio::null());
      #[cfg(windows)]
-@@ -522,12 +608,7 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
+@@ -522,12 +588,7 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
          c.creation_flags(0x0800_0000 | 0x0000_4000);
      }
      let mut c = c.spawn().map_err(|e| e.to_string())?;
@@ -427,7 +394,7 @@ index 98ac7a3..b63c8e9 100644
      let got = std::thread::spawn(move || {
          let mut s = vec![];
          let _ = from.read_to_end(&mut s);
-@@ -545,7 +626,6 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
+@@ -545,7 +606,6 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
              }
          }
      };
@@ -435,7 +402,7 @@ index 98ac7a3..b63c8e9 100644
      let s = got.join().unwrap_or_default();
      ok.then(|| serde_json::from_slice(&s).ok())
          .flatten()
-@@ -579,11 +659,10 @@ fn tidy(p: &str) -> String {
+@@ -579,11 +639,10 @@ fn tidy(p: &str) -> String {
  }
  
  /// --asisten-uji pdf: a PDF comes in, its pages go out
@@ -450,7 +417,7 @@ index 98ac7a3..b63c8e9 100644
      // deep trees of objects need room
      let t = std::thread::Builder::new()
          .stack_size(64 << 20)
-@@ -597,7 +676,11 @@ pub fn main() -> i32 {
+@@ -597,7 +656,11 @@ pub fn main() -> i32 {
      }
  }
  
@@ -463,7 +430,7 @@ index 98ac7a3..b63c8e9 100644
  /// What an Indonesian word may come from: "penelitian" -> "teliti" among others. Only guesses: two words belong together
  /// when they share one, so a wrong guess does no harm by itself
  fn roots(w: &str) -> Vec<String> {
-@@ -620,6 +703,9 @@ fn roots(w: &str) -> Vec<String> {
+@@ -620,6 +683,9 @@ fn roots(w: &str) -> Vec<String> {
              }
          }
      }
@@ -473,7 +440,7 @@ index 98ac7a3..b63c8e9 100644
      for x in ends {
          let mut add = |r: String| {
              if r.len() >= 4 && !l.contains(&r) {
-@@ -634,6 +720,10 @@ fn roots(w: &str) -> Vec<String> {
+@@ -634,6 +700,10 @@ fn roots(w: &str) -> Vec<String> {
              for p in ["ber", "ter", "per", "di", "ke", "se"] {
                  if let Some(r) = x.strip_prefix(p) {
                      add(r.into());
@@ -484,7 +451,7 @@ index 98ac7a3..b63c8e9 100644
                  }
              }
              for p in ["me", "pe"] {
-@@ -668,7 +758,8 @@ fn roots(w: &str) -> Vec<String> {
+@@ -668,7 +738,8 @@ fn roots(w: &str) -> Vec<String> {
      l
  }
  
@@ -494,7 +461,7 @@ index 98ac7a3..b63c8e9 100644
  fn cut(page: &str) -> Vec<&str> {
      let mut out = vec![];
      let mut rest = page;
-@@ -725,6 +816,11 @@ fn terms(s: &str) -> Vec<String> {
+@@ -725,6 +796,11 @@ fn terms(s: &str) -> Vec<String> {
          "gimana",
          "mengapa",
          "kenapa",
@@ -506,7 +473,7 @@ index 98ac7a3..b63c8e9 100644
          "dalam",
          "pada",
          "untuk",
-@@ -1081,6 +1177,43 @@ impl Asisten {
+@@ -1081,6 +1157,43 @@ impl Asisten {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -550,7 +517,7 @@ index 98ac7a3..b63c8e9 100644
  
      #[test]
      fn letters_of_all_kinds() {
-@@ -1133,6 +1266,20 @@ mod tests {
+@@ -1133,6 +1246,20 @@ mod tests {
              assert!(same(a, b), "{a} {b}");
          }
          for (a, b) in [
@@ -571,7 +538,7 @@ index 98ac7a3..b63c8e9 100644
              ("makan", "makna"),
              ("beras", "keras"),
              ("sekolah", "kolam"),
-@@ -1144,6 +1291,32 @@ mod tests {
+@@ -1144,6 +1271,32 @@ mod tests {
          }
      }
  
