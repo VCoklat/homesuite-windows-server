@@ -8,7 +8,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
-	"github.com/pion/webrtc/v4/pkg/media"
+	sample "github.com/pion/webrtc/v4/pkg/media"
 	"github.com/pion/webrtc/v4/pkg/media/samplebuilder"
 )
 
@@ -127,7 +127,7 @@ func (g *gallery) show(pic Picture) {
 		tell()
 	}
 	if track != nil {
-		_ = track.WriteSample(media.Sample{Data: pic.Unit, Duration: lasts})
+		_ = track.WriteSample(sample.Sample{Data: pic.Unit, Duration: lasts})
 	}
 }
 
@@ -218,16 +218,16 @@ func newCamera() *camera {
 }
 
 // push returns the frames that are complete now, and whether something was lost before one of them.
-func (c *camera) push(packet *rtp.Packet) (frames []*media.Sample, lost bool) {
+func (c *camera) push(packet *rtp.Packet) (frames []*sample.Sample, lost bool) {
 	c.build.Push(packet)
 	for {
-		sample := c.build.Pop()
-		if sample == nil {
+		one := c.build.Pop()
+		if one == nil {
 			return
 		}
-		lost = lost || sample.PrevDroppedPackets > 0
-		if len(sample.Data) > 0 {
-			frames = append(frames, sample)
+		lost = lost || one.PrevDroppedPackets > 0
+		if len(one.Data) > 0 {
+			frames = append(frames, one)
 		}
 	}
 }
