@@ -240,6 +240,25 @@ pub fn not_sent(why: &str) -> String {
 }
 
 impl Asisten {
+    /// is there a chat for what the words themselves say?
+    pub(super) fn can_send(&self, asked: &str) -> bool {
+        wishes(asked)
+            .iter()
+            .any(|w| !self.chats_meant(&w.who).is_empty())
+    }
+
+    /// the chats that all of this name fits
+    fn chats_meant(&self, who: &str) -> Vec<(String, String)> {
+        let low = who.to_lowercase();
+        self.chats_named(who)
+            .into_iter()
+            .filter(|(id, n)| {
+                let c = self.with(|d| d.chat(id).client.to_lowercase());
+                fits(&low, &format!("{} {c}", n.to_lowercase()))
+            })
+            .collect()
+    }
+
     /// sends what the words themselves say; None: a model has to look into it
     pub(super) async fn send_straight(
         &self,
@@ -248,15 +267,7 @@ impl Asisten {
         draft: &mut Draft<'_>,
     ) -> Option<String> {
         for w in wishes(asked) {
-            let low = w.who.to_lowercase();
-            let l: Vec<(String, String)> = self
-                .chats_named(&w.who)
-                .into_iter()
-                .filter(|(id, n)| {
-                    let c = self.with(|d| d.chat(id).client.to_lowercase());
-                    fits(&low, &format!("{} {c}", n.to_lowercase()))
-                })
-                .collect();
+            let l = self.chats_meant(&w.who);
             if l.is_empty() {
                 continue;
             }
@@ -492,6 +503,18 @@ mod tests {
         ] {
             assert!(wishes(t).is_empty(), "{t}: {:?}", wishes(t));
         }
+    }
+
+    #[test]
+    fn a_name_with_its_kind() {
+        // "PZ (WA)" is what the chat is called in the list
+        let l = wishes("Kirim ke PZ (WA) Halo ini VHAI asisten AI Dedy");
+        let hit = l.iter().find(|w| fits(&w.who.to_lowercase(), "pz (wa)"));
+        assert_eq!(
+            hit.map(|w| (w.who.as_str(), w.text.as_str())),
+            Some(("PZ (WA)", "Halo ini VHAI asisten AI Dedy")),
+            "{l:?}"
+        );
     }
 
     #[test]

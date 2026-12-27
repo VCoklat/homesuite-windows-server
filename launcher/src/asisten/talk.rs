@@ -1123,6 +1123,57 @@ pub(super) struct Draft<'a> {
     gap: f32,
 }
 
+const THINKS: &str = "*Berpikir…*";
+const READS: &str = "Membaca percakapan…";
+
+/// "halo", and nothing else: what to say to it
+fn greeting(t: &str) -> Option<&'static str> {
+    let t = t.to_lowercase();
+    let l: Vec<&str> = t
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !["asisten", "ai", "kak", "min"].contains(w))
+        .collect();
+    let day = |w: &str| ["pagi", "siang", "sore", "malam"].contains(&w);
+    match l[..] {
+        ["assalamualaikum" | "assalamu", ..] if l.len() <= 2 => {
+            Some("Waalaikumsalam! Ada yang bisa saya bantu?")
+        }
+        ["halo" | "hallo" | "hai" | "hei" | "hey" | "hi" | "hello" | "tes" | "test"] => {
+            Some("Halo! Ada yang bisa saya bantu?")
+        }
+        ["selamat", d] | ["halo" | "hai", d] | ["halo" | "hai", "selamat", d] if day(d) => {
+            Some("Halo! Ada yang bisa saya bantu?")
+        }
+        _ => None,
+    }
+}
+
+/// the answers of this bot that were never finished, from a page of a chat, the newest first
+fn half_said(v: &Value, bot: &str) -> Vec<String> {
+    let (mut seen, mut l) = (std::collections::HashSet::new(), vec![]);
+    for e in v["chunk"].as_array().into_iter().flatten() {
+        if e["sender"] != bot || e["type"] != "m.room.message" {
+            continue;
+        }
+        let c = &e["content"];
+        let (id, c) = if c["m.relates_to"]["rel_type"] == "m.replace" {
+            (&c["m.relates_to"]["event_id"], &c["m.new_content"])
+        } else {
+            (&e["event_id"], c)
+        };
+        let (Some(id), Some(t)) = (id.as_str(), c["body"].as_str()) else {
+            continue;
+        };
+        // the last of its changes is what stands there
+        if seen.insert(id.to_string())
+            && (t == THINKS || t.starts_with(READS) || t.ends_with(" …") || t.ends_with("aman…*"))
+        {
+            l.push(id.to_string());
+        }
+    }
+    l
+}
+
 impl Draft<'_> {
     fn content(&self, md: &str, own: Value) -> Value {
         let mut c = json!({"msgtype": "m.text", "body": md, "format": "org.matrix.custom.html", "formatted_body": docs::html(md), OWN: own});
@@ -1918,7 +1969,68 @@ impl Asisten {
         Typing(on)
     }
 
+    /// A greeting, or a message to somebody whose words are all there. false: it takes a model.
+    async fn at_once(self: &Arc<Self>, room: &str, text: &str) -> bool {
+        let plain = self.with(|d| d.chat(room).mind.is_empty() && d.settings.prompt.is_empty());
+        if let Some(t) = greeting(text).filter(|_| plain) {
+            self.say(room, t, json!({"text": t})).await;
+            return true;
+        }
+        if !self.can_send(text) {
+            return false;
+        }
+        self.unfinished.lock().unwrap().remove(room);
+        self.to_send.lock().unwrap().remove(room);
+        let mut draft = Draft {
+            a: self,
+            room,
+            to: None,
+            id: None,
+            shown: String::new(),
+            next: Instant::now(),
+            gap: 1.2,
+        };
+        let Some(t) = self.send_straight(room, text, &mut draft).await else {
+            return false;
+        };
+        let by = "langsung, tanpa model AI";
+        draft.finish(&t, json!({"text": t, "by": by})).await;
+        true
+    }
+
+    /// Answers that were being written when HomeSuite ended stand there as if somebody still thought about them.
+    pub(super) async fn broken_off(self: Arc<Self>) {
+        let Some(room) = self.home().await else {
+            return;
+        };
+        let bot = self.bot();
+        let p = format!(
+            "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=100",
+            enc(&room)
+        );
+        let Ok(v) = self.mx.call(As::Ours(&bot), Method::GET, &p, None).await else {
+            return;
+        };
+        for id in half_said(&v, &bot) {
+            let t = "*(Terputus: HomeSuite dimulai ulang sebelum saya selesai menjawab. Tanyakan sekali lagi.)*";
+            let c = json!({"msgtype": "m.text", "body": t, "format": "org.matrix.custom.html", "formatted_body": docs::html(t), OWN: {"text": false}});
+            let c = json!({"msgtype": "m.text", "body": "…", "m.new_content": c, "m.relates_to": {"rel_type": "m.replace", "event_id": id}, OWN: {"text": false}});
+            let token = crate::util::random_token(12);
+            let sent = self
+                .mx
+                .send(&bot, &room, "m.room.message", &token, c, None)
+                .await;
+            if let Err(e) = sent {
+                println!("a broken answer could not be marked: {e}");
+            }
+        }
+    }
+
     async fn talk(self: &Arc<Self>, room: &str, group: bool, event: &str, text: &str) {
+        // what needs no model does not wait behind an answer that takes one minutes
+        if !group && self.at_once(room, text).await {
+            return;
+        }
         // one after the other in a chat; the newest message is part of what is looked at anyway
         let turn = self
             .turns
@@ -1950,7 +2062,8 @@ impl Asisten {
                 draft.finish(&text, json!({"text": text, "by": by})).await;
             }
             Err(e) if stop.load(Ordering::SeqCst) => {
-                let had = draft.shown.trim_end_matches(" …").to_string();
+                // only what was said, and not what it was doing
+                let had = draft.shown.strip_suffix(" …").unwrap_or("").to_string();
                 let t = if had.is_empty() {
                     "Dihentikan.".to_string()
                 } else {
@@ -2234,6 +2347,17 @@ impl Asisten {
                     // an old graphics card or its driver gave up: it starts again, in the end without the card
                     Err(e) if mind.local && tries < 2 && !self.engine.alive() => {
                         println!("the engine went away: {e}");
+                        tries += 1;
+                        mind = self.mind_for(room).await?.0;
+                    }
+                    Err(e) if mind.local && e.to_lowercase().contains("compute error") => {
+                        println!("the engine could not work it out: {e}");
+                        if tries >= 3 {
+                            return Err("Mesin AI di laptop ini gagal menghitung (Compute error), juga sesudah dinyalakan ulang. Biasanya memorinya kurang: tutup program lain yang besar, lalu tulis /ulang.".into());
+                        }
+                        draft.show("*Mesin AI gagal menghitung. Saya nyalakan ulang dengan pengaturan yang lebih aman…*").await;
+                        let en = self.engine.clone();
+                        let _ = tokio::task::spawn_blocking(move || en.gave_up(&e)).await;
                         tries += 1;
                         mind = self.mind_for(room).await?.0;
                     }
@@ -2669,12 +2793,13 @@ impl Asisten {
         draft: &mut Draft<'_>,
     ) -> Result<Said, String> {
         let text = Arc::new(Mutex::new(String::new()));
-        let (m, s, t) = (mind.clone(), stop.clone(), text.clone());
+        let read = Arc::new(std::sync::atomic::AtomicU8::new(0));
+        let (m, s, t, r) = (mind.clone(), stop.clone(), text.clone(), read.clone());
         let mut run = tokio::task::spawn_blocking(move || {
-            llm::ask(&m, body, &s, &mut |b| {
-                if let Bit::Text(p) = b {
-                    t.lock().unwrap().push_str(p);
-                }
+            llm::ask(&m, body, &s, &mut |b| match b {
+                Bit::Text(p) => t.lock().unwrap().push_str(p),
+                Bit::Reading(n) => r.store(n, Ordering::Relaxed),
+                Bit::Thinking => {}
             })
         });
         let begun = Instant::now();
@@ -2682,12 +2807,21 @@ impl Asisten {
             tokio::select! {
                 r = &mut run => return r.unwrap_or_else(|e| Err(e.to_string())),
                 _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    // the engine says nothing while it reads: that is no reason to wait for it
+                    if stop.load(Ordering::SeqCst) {
+                        return Err("stopped".into());
+                    }
                     let now = without_times(&text.lock().unwrap());
                     // a short answer comes in one piece
                     if begun.elapsed() > Duration::from_millis(900) && now.chars().count() > 12 && !may_be_call(&now) {
                         draft.show(&format!("{now} …")).await;
-                    } else if now.is_empty() && begun.elapsed() > Duration::from_secs(12) && draft.id.is_none() {
-                        draft.show("*Berpikir…*").await;
+                    } else if now.is_empty() && begun.elapsed() > Duration::from_secs(12) && (draft.id.is_none() || !draft.shown.ends_with(" …")) {
+                        let n = read.load(Ordering::Relaxed) / 10 * 10;
+                        draft.show(&if (1..100).contains(&n) {
+                            format!("{READS} {n}%. Tulis *stop* untuk berhenti.")
+                        } else {
+                            THINKS.into()
+                        }).await;
                     }
                 }
             }
@@ -3018,6 +3152,35 @@ mod tests {
 
     fn say(id: &str, who: &str, body: &str) -> Value {
         json!({"type": "m.room.message", "event_id": id, "sender": who, "origin_server_ts": 1798182600000i64, "content": {"msgtype": "m.text", "body": body}})
+    }
+
+    #[test]
+    fn greetings_and_broken_answers() {
+        for t in [
+            "halo",
+            "Hai!",
+            "halo asisten",
+            "selamat pagi",
+            "Assalamualaikum",
+        ] {
+            assert!(greeting(t).is_some(), "{t}");
+        }
+        for t in [
+            "halo besok ada apa",
+            "malam",
+            "selamat ulang tahun",
+            "",
+            "pagi atau sore?",
+        ] {
+            assert!(greeting(t).is_none(), "{t}");
+        }
+        let m = |id: &str, t: &str| json!({"event_id": id, "type": "m.room.message", "sender": "@a:x", "content": {"body": t}});
+        let e = |of: &str, t: &str| json!({"event_id": "$e", "type": "m.room.message", "sender": "@a:x", "content": {"body": "…", "m.new_content": {"body": t}, "m.relates_to": {"rel_type": "m.replace", "event_id": of}}});
+        let v = json!({"chunk": [
+            m("$4", "*Berpikir…*"), e("$3", "Selesai."), e("$3", "Selesa …"), m("$3", "*Berpikir…*"),
+            e("$2", "Besok ada …"), m("$2", "*Berpikir…*"), m("$1", "Dicatat")]});
+        assert_eq!(half_said(&v, "@a:x"), ["$4", "$2"]);
+        assert!(half_said(&v, "@b:x").is_empty());
     }
 
     #[test]

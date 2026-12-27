@@ -19,6 +19,8 @@ use crate::util::{hidden_command, random_token};
 /// it writes at least this many tokens a second, or the next smaller one is tried
 pub const FAST: f64 = 15.0;
 
+const TRYING: &str = "Saya sedang mencoba model mana yang paling cocok untuk laptop ini, jadi belum bisa menjawab. Beberapa menit lagi saya kabari di sini";
+
 /// what counts as fast enough here; build/asisten/nyata.py asks for less where there is no graphics card
 fn fast() -> f64 {
     std::env::var("ASISTEN_FAST")
@@ -286,6 +288,8 @@ pub struct State {
     pub speeds: BTreeMap<String, f64>,
     /// models that are faster here without their helper
     pub alone: Vec<String>,
+    /// its memory was too full once: more of it is left free
+    pub spare: bool,
     /// why the graphics card is not used, if there is one
     pub no_card: String,
     /// the memory of the graphics card, once it was asked for
@@ -324,6 +328,8 @@ pub struct Engine {
     used: AtomicU64,
     /// how often it ended by itself
     died: AtomicUsize,
+    /// the models are being tried: another one in between would end the trial, as if the graphics card had failed
+    trying: AtomicBool,
 }
 
 impl Engine {
@@ -350,6 +356,7 @@ impl Engine {
             st: Mutex::new(State {
                 speeds: serde_json::from_value(known["speeds"].clone()).unwrap_or_default(),
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
+                spare: known["spare"].as_bool().unwrap_or(false),
                 no_card: known["no_card"].as_str().unwrap_or("").into(),
                 ..State::default()
             }),
@@ -360,6 +367,7 @@ impl Engine {
             reading: Default::default(),
             used: AtomicU64::new(0),
             died: AtomicUsize::new(0),
+            trying: AtomicBool::new(false),
         })
     }
 
@@ -527,6 +535,13 @@ impl Engine {
 
     /// the running model, started if need be. Blocks.
     pub fn ready(&self, model: &str) -> Result<Mind, String> {
+        if self.trying.load(Ordering::SeqCst) {
+            return Err(TRYING.into());
+        }
+        self.run(model)
+    }
+
+    fn run(&self, model: &str) -> Result<Mind, String> {
         self.used.store(crate::util::now_secs(), Ordering::Relaxed);
         if self.alive() && self.state().model == model {
             return Ok(self.mind());
@@ -575,8 +590,42 @@ impl Engine {
         }
     }
 
+    /// It runs, but could not work something out, and would not from now on either: the next question starts it anew.
+    /// Each time with less that can go wrong: more of the card's memory left free, then without the card, then without
+    /// the helper that guesses words.
+    pub fn gave_up(&self, why: &str) {
+        let _one = self.turn.lock().unwrap();
+        self.stop();
+        if self.on_card() {
+            if !self.leave_more() {
+                self.without_card(why);
+            }
+            return;
+        }
+        let id = self.state().model;
+        if !self.state().alone.contains(&id) {
+            println!("{id} goes on without its helper: {why}");
+            self.set(|s| s.alone.push(id));
+            self.note();
+        }
+    }
+
+    /// Leaves more of the graphics card's memory free, for the screen and what else needs it. false: it does already.
+    fn leave_more(&self) -> bool {
+        if self.state().spare {
+            return false;
+        }
+        println!("more of the graphics card's memory is left free");
+        self.set(|s| s.spare = true);
+        self.note();
+        true
+    }
+
     /// Ends it, also where it hangs, and starts it anew. Blocks.
     pub fn restart(&self, model: &str) -> Result<(), String> {
+        if self.trying.load(Ordering::SeqCst) {
+            return Err(TRYING.into());
+        }
         let Ok(_one) = self.turn.try_lock() else {
             return Err("AI-nya sedang dinyalakan. Tunggu sebentar".into());
         };
@@ -608,7 +657,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "spare": s.spare, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -661,6 +710,8 @@ impl Engine {
         if let Some(d) = self.log.parent() {
             let _ = fs::create_dir_all(d);
         }
+        // why the one before ended still stands in its own
+        let _ = fs::rename(&self.log, self.log.with_extension("sebelumnya.log"));
         let log = fs::File::create(&self.log).map_err(|e| e.to_string())?;
         let mut c = hidden_command(&self.exe);
         c.arg("-m")
@@ -673,8 +724,9 @@ impl Engine {
                 .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
         } else {
             if card {
+                let free = if self.state().spare { "1000" } else { "300" };
                 // as much on the graphics card as fits, leaving a little for the screen
-                c.args(["--fit", "on", "--fit-target", "300", "--fit-ctx", "8192"])
+                c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"])
                     // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
                     .arg("--moe-cache-fit");
             } else {
@@ -1067,7 +1119,7 @@ impl Engine {
     }
 
     fn measured(&self, id: &str) -> Result<f64, String> {
-        let mind = self.ready(id)?;
+        let mind = self.run(id)?;
         self.set(|s| s.phase = Phase::Measuring);
         // (a tiny model, as in the trials, takes less at once)
         let ctx = self.state().ctx;
@@ -1095,7 +1147,9 @@ impl Engine {
             Err(e) if self.on_card() => {
                 // it starts there, but does not get through
                 self.stop();
-                self.without_card(&e);
+                if !self.leave_more() {
+                    self.without_card(&e);
+                }
                 return self.measured(id);
             }
             r => r?,
@@ -1231,6 +1285,13 @@ impl Engine {
     /// Finds the model for this PC, the most capable one that is fast enough: first one that fits on the graphics card,
     /// then better ones if they would be fast enough too. `on` hears what happens. Blocks.
     pub fn choose(&self, on: &dyn Fn(String)) -> Result<String, String> {
+        self.trying.store(true, Ordering::SeqCst);
+        let r = self.chosen(on);
+        self.trying.store(false, Ordering::SeqCst);
+        r
+    }
+
+    fn chosen(&self, on: &dyn Fn(String)) -> Result<String, String> {
         // looked at anew: the driver may be another one by now
         if !self.state().no_card.is_empty() {
             self.stop();

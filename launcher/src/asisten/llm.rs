@@ -38,6 +38,8 @@ pub struct Said {
 }
 
 pub enum Bit<'a> {
+    /// how much of the question it has read, in percent
+    Reading(u8),
     Text(&'a str),
     /// it thinks (some services tell)
     Thinking,
@@ -67,6 +69,7 @@ fn ask_in_form(
     body["stream"] = json!(true);
     if mind.local {
         body["cache_prompt"] = json!(true);
+        body["return_progress"] = json!(true);
     } else {
         body["stream_options"] = json!({"include_usage": true});
     }
@@ -125,6 +128,13 @@ fn ask_in_form(
         let v: Value = serde_json::from_str(d).map_err(|e| format!("{e}: {d:.80}"))?;
         if let Some(e) = v.get("error") {
             return Err(e["message"].as_str().unwrap_or("unknown").to_string());
+        }
+        let p = &v["prompt_progress"];
+        if let (Some(all), Some(done)) = (p["total"].as_u64(), p["processed"].as_u64()) {
+            // what it still knows from before is no work
+            let had = p["cache"].as_u64().unwrap_or(0).min(done);
+            let part = (done - had) * 100 / all.saturating_sub(had).max(1);
+            on(Bit::Reading(part.min(100) as u8));
         }
         let c = &v["choices"][0];
         let delta = &c["delta"];
