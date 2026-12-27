@@ -92,4 +92,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: pip install -q numpy model2vec --break-system-packages; python3 build/asisten/coba/intip.py
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          save-if: true
+          cache-on-failure: true
+      - run: |
+          git apply build/asisten/coba/calon.patch
+          pip install -q numpy --break-system-packages
+          python3 build/asisten/coba/cari.py buat /tmp/uji
+          cd launcher
+          for n in en id campur panjang; do UJI=/tmp/uji/$n cargo test --release --locked uji_cari -- --ignored --nocapture 2>&1 | grep -E "way|panicked|error" -A3; done
+          ls -l /tmp/uji; MAKNA=/tmp/uji/makna.bin cargo test --release --locked as_the_original -- --ignored --nocapture 2>&1 | grep -E "ASLI|panicked|test result" -A4
+          cd ..; python3 build/asisten/coba/cari.py nilai /tmp/uji
