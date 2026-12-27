@@ -5,6 +5,7 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use hyper::Method;
 use serde_json::{json, Value};
 
@@ -202,6 +203,20 @@ fn by_a_machine(who: &str) -> bool {
     ]
     .iter()
     .any(|m| w.contains(m))
+}
+
+trait IsChat {
+    fn id(&self) -> &str;
+}
+impl IsChat for (i64, String) {
+    fn id(&self) -> &str {
+        &self.1
+    }
+}
+impl IsChat for (i64, String, &'static str) {
+    fn id(&self) -> &str {
+        &self.1
+    }
 }
 
 impl Asisten {
@@ -736,6 +751,16 @@ impl Asisten {
         Ok(out)
     }
 
+    /// a chat's newest messages, beside what was known of the chat
+    async fn newest_in<T: IsChat>(&self, owner: &str, chat: T, most: usize) -> (T, Option<Value>) {
+        let p = format!(
+            "/_matrix/client/v3/rooms/{}/messages?dir=b&limit={most}",
+            enc(chat.id())
+        );
+        let r = self.mx.call(As::Person(owner), Method::GET, &p, None).await;
+        (chat, r.ok())
+    }
+
     /// Those who wrote last in the chats it reads by itself, and got no answer yet: people, not groups. And new emails.
     pub(super) async fn who_waits(&self) -> Option<String> {
         if !self.with(|d| d.settings.waits) {
@@ -753,21 +778,17 @@ impl Asisten {
         l.retain(|x| self.with(|d| d.may_read(&x.1)));
         l.sort_by_key(|x| std::cmp::Reverse(x.0));
         let (mut chats, mut mails): (Vec<String>, Vec<String>) = (vec![], vec![]);
-        for (_, id, net) in l.into_iter().take(60) {
+        // eight chats at a time, in their order
+        let mut asks = vec![];
+        for x in l.into_iter().take(60) {
+            asks.push(self.newest_in(&owner, x, 15));
+        }
+        let mut l = futures_util::stream::iter(asks).buffered(8);
+        while let Some(((_, id, net), got)) = l.next().await {
+            let Some(v) = got else { continue };
             let people = {
                 let l = self.rooms.lock().unwrap();
                 l.get(&id).map(|r| r.people.clone()).unwrap_or_default()
-            };
-            let path = format!(
-                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=15",
-                enc(&id)
-            );
-            let Ok(v) = self
-                .mx
-                .call(As::Person(&owner), Method::GET, &path, None)
-                .await
-            else {
-                continue;
             };
             let events: Vec<&Value> = v["chunk"].as_array().into_iter().flatten().collect();
             let others: std::collections::BTreeSet<&str> = events
@@ -851,21 +872,17 @@ impl Asisten {
         } else {
             90
         };
-        for (_, id) in l.into_iter().take(60) {
+        // eight chats at a time, in their order
+        let mut asks = vec![];
+        for x in l.into_iter().take(60) {
+            asks.push(self.newest_in(&owner, x, 100));
+        }
+        let mut l = futures_util::stream::iter(asks).buffered(8);
+        while let Some(((_, id), got)) = l.next().await {
+            let Some(v) = got else { continue };
             let people = {
                 let l = self.rooms.lock().unwrap();
                 l.get(&id).map(|r| r.people.clone()).unwrap_or_default()
-            };
-            let p = format!(
-                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=100",
-                enc(&id)
-            );
-            let Ok(v) = self
-                .mx
-                .call(As::Person(&owner), Method::GET, &p, None)
-                .await
-            else {
-                continue;
             };
             let (mut n, mut last, mut who) = (0, None, vec![]);
             for e in v["chunk"].as_array().into_iter().flatten() {
@@ -1060,8 +1077,15 @@ impl Asisten {
         }
         // with Google, by the online model that helps; where that fails, as without it
         match self.search_online(word).await {
-            Some(Ok(t)) => return Ok(t),
-            Some(Err(e)) => println!("the online helper could not search: {e}"),
+            Some(Ok(t)) => {
+                self.no_search.lock().unwrap().clear();
+                return Ok(t);
+            }
+            Some(Err(e)) => {
+                println!("the online helper could not search: {e}");
+                // seen on the page, too: nobody reads the log
+                *self.no_search.lock().unwrap() = super::helper::refused(&e);
+            }
             None => {}
         }
         let (port, w) = (self.search, word.to_string());

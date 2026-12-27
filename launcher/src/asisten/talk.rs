@@ -2472,6 +2472,7 @@ impl Asisten {
             if let Some(t) = ready.take() {
                 last.text = t;
                 last.cut = false;
+                last.looped = false;
                 break;
             }
         }
@@ -2488,7 +2489,9 @@ impl Asisten {
             text = plainly(&done);
         }
         text = super::connect::lengthen(&text, &kept);
-        if last.cut {
+        if last.looped {
+            text.push_str("\n\n*(dihentikan: model mulai mengulang kalimat yang sama. Coba tanyakan dengan kata lain)*");
+        } else if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
         }
         if sends && !sent {

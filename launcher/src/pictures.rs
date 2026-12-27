@@ -306,6 +306,11 @@ async fn kept(file: &Path) -> Option<Option<Bytes>> {
     // looked at now: the file's time is what `tidy` goes by
     let f = file.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        // once an hour is enough for that, and spares the disk
+        let at = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+        if at.is_some_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 3600)) {
+            return;
+        }
         if let Ok(f) = std::fs::File::options().write(true).open(f) {
             let _ = f.set_modified(std::time::SystemTime::now());
         }

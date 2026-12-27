@@ -675,12 +675,14 @@ jobs:
           $about[-1] = "catatan.txt"
           gh release create $tag @files @about --target main
 
-  # Linux: the same folder, built after Windows (Windows stays first) and added to its release.
+  # Linux: the same folder, built beside Windows and added to its release afterwards (linux-release).
   # It never holds Windows back: a failure here only leaves the Linux package out.
   linux:
-    needs: [web, windows]
+    needs: web
     runs-on: ubuntu-latest
     continue-on-error: true
+    outputs:
+      packed: ${{ steps.packed.outputs.packed }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -818,8 +820,22 @@ jobs:
           path: dist/HomeSuite-Server-linux-x64.tar.gz
           retention-days: 30
 
+      - id: packed
+        run: echo "packed=yes" >> "$GITHUB_OUTPUT"
+
+  linux-release:
+    needs: [web, windows, linux]
+    if: needs.web.outputs.publish == 'true' && needs.linux.outputs.packed == 'yes'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: HomeSuite-Server-linux-x64
+          path: dist
       - name: Add to the release
-        if: needs.web.outputs.publish == 'true'
         run: |
           tag="${{ needs.web.outputs.release_tag }}"
           # a release that has it already stays as it is: this may be newer source of the same version

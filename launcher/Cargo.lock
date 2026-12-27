@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "homesuite-server"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "base64",
  "bcrypt",
@@ -624,6 +624,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
+ "unicode-normalization",
  "ureq",
  "webpki-roots 1.0.12",
  "windows-sys 0.59.0",

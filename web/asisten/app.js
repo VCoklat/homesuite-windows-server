@@ -106,7 +106,7 @@ async function load(quiet) {
       D = null;
     }
   }
-  if (D?.model.doing) next = 1500;
+  if (D?.model.doing || D?.papers?.sense?.fetch.on) next = 1500;
   // somebody writes in a field: it is not taken away
   const busy = quiet && main.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   if (!busy) draw(quiet);
@@ -533,6 +533,7 @@ function settingsView() {
     h('p', { class: 'note' }, 'AI online bisa membantu AI di laptop ini: mencari di Google dan menjawab yang sulit. Yang dikirim hanya kata yang dicari dan pertanyaannya. Obrolan utuh hanya ke sana kalau Anda alihkan dengan /online. Jawabannya ditandai ☁.'),
     D.online.length > 0 && h('div', { class: 'in' }, field('Yang membantu AI lokal', h('select', { disabled: !!off, onchange: (e) => send('bantuan', { helper: e.target.value }, 'Disimpan') }, h('option', { value: '', selected: !helps }, 'Tidak ada'), D.online.map((o) => h('option', { value: o.id, selected: o.id === D.helper }, o.name))))),
     helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Mencari di web lewat AI online'), h('small', {}, helps.searches ? 'Google AI Studio mencari dengan Google. Kalau gagal atau jatahnya habis, dipakai pencarian biasa.' : `${helps.name} tidak bisa mencari di web. Pakai Google AI Studio atau OpenRouter.`)), toggle('Mencari di web lewat AI online', D.web_online && helps.searches, (on) => send('bantuan', { web: on }))),
+    helps?.searches && D.web_online && D.no_search && h('div', { class: 'in' }, h('p', { class: 'note', role: 'status' }, h('b', {}, `${helps.name} menolak pencarian terakhir, jadi dipakai mesin pencari HomeSuite. `), D.no_search)),
     helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Simpan yang dipelajari'), h('small', {}, 'Jawaban AI online untuk soal sulit disimpan di PC ini dan dipakai lagi. Daftarnya di Ingatan.')), toggle('Simpan yang dipelajari', D.learns, (on) => send('bantuan', { learns: on }))),
     D.online.map((o) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, o.name), h('small', {}, `${o.model} · ${o.knows ? 'boleh melihat catatan dan ingatan' : 'tidak tahu catatan dan ingatan'}`)), h('button', { class: 'btn', type: 'button', onclick: () => online(o) }, 'Ubah'))),
     h('div', { class: 'in' }, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => online({}) }, '+ Tambah AI online'))));
@@ -551,12 +552,13 @@ function settingsView() {
     r.readAsDataURL(f);
   } });
   // folders with documents of one's own
-  const where = text('dokumen', '', { placeholder: 'D:\\Kuliah\\Jurnal', 'aria-label': 'Folder dokumen' }), P = D.papers ?? { files: 0, bad: [], left: 0 };
+  const where = text('dokumen', '', { placeholder: 'D:\\Kuliah\\Jurnal', 'aria-label': 'Folder dokumen' }), P = D.papers ?? { files: 0, bad: [], left: 0 }, M = P.sense, mb = (n) => `${Math.round(n / 1e6)} MB`;
   out.push(h('h2', { id: 'dokumen' }, 'Dokumen saya'), h('div', { class: 'card' },
     h('p', { class: 'note' }, 'Folder di PC ini berisi jurnal, tesis, materi, atau catatan (PDF, Word, PowerPoint, Excel, teks). Tanyakan isinya di obrolan, misalnya "menurut jurnal saya, berapa ukuran eksosom?". Jawabannya menyebut file dan halamannya. Filenya hanya dibaca, di tempatnya.'),
     (s.papers ?? []).map((f) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, f)), h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: () => send('dokumen', { do: 'hapus', path: f }, 'Folder tidak dipakai lagi') }, 'Lepas'))),
     (s.papers ?? []).length > 0 && h('p', { class: 'note' }, P.left ? `Sedang dibaca: ${P.left} file lagi` : `${P.files} dokumen siap ditanya`,
       P.bad.length > 0 && h('details', {}, h('summary', {}, `${P.bad.length} tidak bisa dibaca`), P.bad.map((b) => h('div', {}, `${b.name}: ${b.why}`)))),
+    M && (s.papers ?? []).length > 0 && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Cari lintas bahasa'), h('small', {}, M.fetch.on ? `Mengunduh: ${mb(M.fetch.got)} dari ${mb(M.size)}` : s.meanings && M.there ? 'Menyala. Dokumen berbahasa Inggris ikut dicari berdasarkan maknanya.' : s.meanings && M.fetch.why ? `Belum bisa diunduh: ${M.fetch.why}. Matikan lalu nyalakan untuk mencoba lagi.` : `Pertanyaan bahasa Indonesia juga menemukan jurnal bahasa Inggris yang maknanya sama. Mengunduh ${mb(M.size)} sekali, lalu tinggal sekitar 140 MB. Semuanya tetap di PC ini.`)), toggle('Cari lintas bahasa', s.meanings, (on) => send('dokumen', { do: 'makna', on }, on ? 'Menyala. Modelnya disiapkan.' : 'Dimatikan'))),
     h('div', { class: 'in' }, h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px' }, where, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => where.value.trim() && send('dokumen', { do: 'tambah', path: where.value }, 'Ditambahkan. Isinya mulai dibaca.') }, 'Tambah')))));
   out.push(h('h2', { id: 'skill' }, 'Skill'), h('div', { class: 'card' },
     h('p', { class: 'note' }, 'Panduan kerja berisi SKILL.md, format yang sama dengan skill Claude. Asisten membacanya kalau pekerjaannya cocok, atau tulis "pakai skill" dan namanya. Skrip di dalamnya tidak dijalankan. Pasang hanya dari sumber yang Anda percaya.'),

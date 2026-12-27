@@ -15,6 +15,7 @@ mod engine;
 mod helper;
 mod lists;
 mod llm;
+mod meaning;
 pub mod news;
 mod orders;
 pub mod page;
@@ -107,6 +108,8 @@ pub struct Asisten {
     /// what the person said of themself, and was not looked at yet
     to_learn: Mutex<Vec<String>>,
     papers: Arc<papers::Papers>,
+    /// why the online model could not search the web the last time, if it could not
+    no_search: Mutex<String>,
     pending: Mutex<Option<connect::Pending>>,
     waiting: AtomicBool,
     back_port: u16,
@@ -213,6 +216,7 @@ async fn serve(
         sessions: Default::default(),
         to_learn: Default::default(),
         papers: Arc::new(papers::Papers::new(dir.join("dokumen"))),
+        no_search: Default::default(),
         pending: Default::default(),
         waiting: Default::default(),
         back_port: model + 3,

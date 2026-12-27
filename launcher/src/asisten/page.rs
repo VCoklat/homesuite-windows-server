@@ -176,7 +176,7 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "papers": s.papers},
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "papers": s.papers, "meanings": s.meanings},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
                 "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "lessons": d.lessons,
@@ -189,6 +189,7 @@ impl Asisten {
             o.insert("skills".into(), super::skills::told(&self.skills()));
             o.insert("back".into(), json!(self.back()));
             o.insert("papers".into(), self.papers.state());
+            o.insert("no_search".into(), json!(*self.no_search.lock().unwrap()));
             Value::Object(o.clone())
         })
         .unwrap_or(Value::Null)
@@ -294,11 +295,23 @@ impl Asisten {
                     }
                     "hapus" => self.with(|d| d.settings.papers.retain(|p| *p != s("path"))),
                     "lihat" => {}
+                    "makna" => {
+                        let on = v["on"] == true;
+                        self.with(|d| d.settings.meanings = on);
+                        if !on {
+                            self.papers.forget_meanings();
+                        }
+                    }
                     _ => return Err("tidak dikenal".into()),
                 }
                 self.save();
                 let me = self.clone();
-                tokio::spawn(async move { me.look_at_papers().await });
+                tokio::spawn(async move {
+                    if me.with(|d| d.settings.meanings) {
+                        me.clone().mean_too().await;
+                    }
+                    me.look_at_papers().await;
+                });
                 Ok(json!({}))
             }
             "pelajaran" => {

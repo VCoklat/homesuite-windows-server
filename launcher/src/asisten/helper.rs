@@ -219,6 +219,16 @@ pub fn search(mind: &Mind, what: &str, today: &str) -> Result<Found, String> {
     Err("layanan ini tidak bisa mencari di web".into())
 }
 
+/// why it could not search, for the person
+pub fn refused(e: &str) -> String {
+    let short: String = e.chars().take(220).collect();
+    match e.split(' ').next().and_then(|c| c.parse::<u16>().ok()) {
+        Some(429) => format!("Jatah pencarian kunci ini habis, atau paketnya (misalnya gratis) tidak termasuk mencari di Google. Jawaban layanannya: {short}"),
+        Some(400..=404) => format!("Kunci atau model ini tidak bisa dipakai mencari di web. Jawaban layanannya: {short}"),
+        _ => format!("Layanannya tidak bisa dihubungi atau sedang bermasalah: {short}"),
+    }
+}
+
 fn from_google(v: &Value) -> Result<Found, String> {
     let c = &v["candidates"][0];
     let text: String = c["content"]["parts"]

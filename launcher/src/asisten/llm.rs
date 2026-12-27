@@ -29,6 +29,8 @@ pub struct Said {
     pub calls: Vec<Call>,
     /// the room ran out before it had finished
     pub cut: bool,
+    /// it began to say the same again and again: stopped there, and the repeats taken off
+    pub looped: bool,
     pub tokens: u64,
     /// tokens a second: written, and read
     pub speed: f64,
@@ -109,6 +111,9 @@ fn ask_in_form(
     let mut calls: Vec<(String, String, String)> = vec![];
     let mut first: Option<Instant> = None;
     let mut bits = 0u64;
+    // (a test of the speed has it write on, whatever it is)
+    let watch = form.is_empty() && body["ignore_eos"] != true;
+    let mut looked = 0;
     let mut read = |line: &str, said: &mut Said| -> Result<bool, String> {
         let Some(d) = line.strip_prefix("data:") else {
             return Ok(true);
@@ -128,6 +133,14 @@ fn ask_in_form(
             bits += 1;
             said.text.push_str(t);
             on(Bit::Text(t));
+            if watch && said.text.len() >= looked + 60 {
+                looked = said.text.len();
+                if let Some(n) = goes_round(&said.text) {
+                    said.text.truncate(n);
+                    said.looped = true;
+                    return Ok(false);
+                }
+            }
         } else if delta["reasoning_content"].is_string() || delta["reasoning"].is_string() {
             first.get_or_insert_with(Instant::now);
             bits += 1;
@@ -208,6 +221,73 @@ fn ask_in_form(
     Ok(said)
 }
 
+/// A small model can get stuck and say the same for ever: "ya ya ya …", one sentence, one paragraph, or a list in which
+/// only the numbers change. Then: how much of the text is worth keeping. What is alike on purpose, such as the squares of
+/// a board in HTML or the empty rows of a table, stays.
+fn goes_round(text: &str) -> Option<usize> {
+    const LONGEST: usize = 700;
+    // code repeats itself
+    if text.matches("```").count() % 2 == 1 {
+        return None;
+    }
+    let t = text.trim_end();
+    let b = t.as_bytes();
+    let whole = |mut n: usize| {
+        while !t.is_char_boundary(n) {
+            n -= 1;
+        }
+        n
+    };
+    for long in 2..=LONGEST.min(b.len() / 4) {
+        let unit = &b[b.len() - long..];
+        let times = if long >= 80 {
+            4
+        } else {
+            240usize.div_ceil(long).max(6)
+        };
+        if long * times > b.len() || !b[b.len() - long * 2..].starts_with(unit) {
+            continue;
+        }
+        let letters = unit
+            .iter()
+            .filter(|c| c.is_ascii_alphabetic() || **c >= 0x80)
+            .count();
+        if letters < 2 || letters * 10 < long * 4 {
+            continue;
+        }
+        let n = b.rchunks_exact(long).take_while(|c| *c == unit).count();
+        if n >= times {
+            return Some(whole(b.len() - long * (n - 1)));
+        }
+    }
+    // "1. Periksa jadwalnya", "2. Periksa jadwalnya", and so on
+    let bare = |l: &str| {
+        let l = l.trim_start_matches(|c: char| c.is_ascii_digit() || ".)-* ".contains(c));
+        l.trim_end().to_string()
+    };
+    let mut at = b.len();
+    let (mut said, mut n, mut keep) = (String::new(), 0, 0);
+    // the last line may still grow
+    for (i, l) in t.rsplit('\n').take(40).enumerate() {
+        let from = at - l.len();
+        if i > 0 {
+            let l = bare(l);
+            if n == 0 {
+                if l.chars().filter(|c| c.is_alphabetic()).count() < 12 {
+                    return None;
+                }
+                said = l;
+            } else if l != said {
+                break;
+            }
+            n += 1;
+            keep = from + t[from..].find('\n').unwrap_or(0);
+        }
+        at = from.saturating_sub(1);
+    }
+    (n >= 8).then_some(keep)
+}
+
 /// an answer in a given form (a JSON schema). The server here holds the model to it; elsewhere it is asked for, and
 /// looked for.
 pub fn fill(
@@ -254,6 +334,70 @@ pub fn object_in(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stuck_or_not() {
+        let one = "Untuk menjawab ini, saya perlu memeriksa kembali dokumen yang Anda kirimkan kemarin sore. ";
+        let grows = |t: &str| {
+            (1..=t.len())
+                .filter(|n| t.is_char_boundary(*n))
+                .step_by(7)
+                .find_map(|n| goes_round(&t[..n]).map(|k| t[..k].to_string()))
+        };
+        for (t, most) in [
+            (format!("Baik. {}", one.repeat(20)), 120),
+            (format!("Jadi {}", "ya ".repeat(400)), 20),
+            (
+                format!("Hasil:\n{}", "- Periksa kembali jadwalnya\n".repeat(60)),
+                60,
+            ),
+            (
+                format!(
+                    "Baik. {}",
+                    format!("{one}Tunggu, saya lihat catatannya lebih dulu. ").repeat(15)
+                ),
+                280,
+            ),
+            (
+                (1..60)
+                    .map(|i| format!("{i}. Periksa kembali jadwal Anda sebelum berangkat.\n"))
+                    .collect(),
+                60,
+            ),
+            (format!("Kadar é — {}", "naïvé γ ".repeat(100)), 40),
+        ] {
+            let k = grows(&t).unwrap_or_else(|| panic!("goes on: {t:.80}"));
+            assert!(k.len() <= most && k.len() > 4, "{} {k}", k.len());
+        }
+        let row = |d: usize| {
+            format!("| {d} Januari 2027 | Praktikum kultur sel di laboratorium | Gedung IMERI lantai 6 |\n")
+        };
+        for t in [
+            format!(
+                "```html\n{}```\nSelesai.",
+                "<div class=\"kotak\"><span class=\"isi\"></span></div>\n".repeat(64)
+            ),
+            format!(
+                "| Nama | Tanda tangan |\n|---|---|\n{}",
+                "| .................... | .................... |\n".repeat(30)
+            ),
+            (1..31).map(row).collect(),
+            ["Beras", "Gula", "Kopi", "Teh", "Telur", "Minyak"]
+                .repeat(10)
+                .iter()
+                .enumerate()
+                .map(|(i, w)| format!("{i}. {w}\n"))
+                .collect(),
+            format!(
+                "{}Selesai.",
+                "Mari bekerja bersama membangun negeri dengan sepenuh hati kita semua.\n".repeat(3)
+            ),
+            "-".repeat(500),
+            "Wkwkwkwkwkwkwkwkwk lucu banget hahahahahahaha".into(),
+        ] {
+            assert_eq!(grows(&t), None, "{t:.60}");
+        }
+    }
     use std::io::{Read, Write};
 
     /// a server that says this once

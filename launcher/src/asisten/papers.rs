@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::meaning::{self, near, Meaning, DIM};
 use super::{docs, llm, Asisten};
 
 const KINDS: &[&str] = &[
@@ -24,6 +25,7 @@ const MOST_FILES: usize = 4000;
 const MOST_TEXT: usize = 2_000_000;
 /// letters in a piece
 const PIECE: usize = 1100;
+const SEAM: usize = 180;
 /// a file that takes longer than this is no good
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -37,6 +39,9 @@ pub struct Paper {
     pages: Vec<String>,
     /// why there is none
     pub why: String,
+    /// what each piece is about, one after the other
+    #[serde(skip)]
+    sense: OnceLock<Vec<i8>>,
 }
 
 impl Paper {
@@ -61,6 +66,19 @@ pub struct Papers {
     all: Mutex<Vec<Arc<Paper>>>,
     busy: AtomicBool,
     left: AtomicUsize,
+    /// the model that knows what a text is about, once it is there
+    sense: Mutex<Option<Arc<Meaning>>>,
+    fetching: Mutex<Fetching>,
+}
+
+/// how far the model of meanings is on its way
+#[derive(Clone, Default, Serialize)]
+struct Fetching {
+    on: bool,
+    got: u64,
+    why: String,
+    #[serde(skip)]
+    stop: bool,
 }
 
 impl Papers {
@@ -85,7 +103,88 @@ impl Papers {
             .take(50)
             .map(|p| json!({"name": p.name(), "why": p.why}))
             .collect();
-        json!({"files": l.iter().filter(|p| p.why.is_empty()).count(), "bad": bad, "left": self.left.load(Ordering::Relaxed)})
+        json!({"files": l.iter().filter(|p| p.why.is_empty()).count(), "bad": bad, "left": self.left.load(Ordering::Relaxed),
+            "sense": {"there": self.sense.lock().unwrap().is_some(), "size": meaning::SIZE, "fetch": self.fetching.lock().unwrap().clone()}})
+    }
+
+    fn sense_file(&self) -> PathBuf {
+        self.dir.with_file_name("makna.bin")
+    }
+
+    /// The model of meanings: fetched if it is not here, and taken into use. Blocks, for minutes.
+    pub fn learn_meanings(&self) -> Result<(), String> {
+        if self.sense.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let file = self.sense_file();
+        if let Ok(m) = Meaning::open(&file) {
+            *self.sense.lock().unwrap() = Some(Arc::new(m));
+            return Ok(());
+        }
+        {
+            let mut f = self.fetching.lock().unwrap();
+            if f.on {
+                return Ok(());
+            }
+            *f = Fetching {
+                on: true,
+                ..Fetching::default()
+            };
+        }
+        let r = meaning::fetch(&file, &|n| {
+            let mut f = self.fetching.lock().unwrap();
+            f.got = n;
+            !f.stop
+        })
+        .and_then(|()| Meaning::open(&file));
+        let mut f = self.fetching.lock().unwrap();
+        f.on = false;
+        match r {
+            Ok(m) => {
+                *self.sense.lock().unwrap() = Some(Arc::new(m));
+                Ok(())
+            }
+            Err(e) => {
+                f.why = if f.stop { String::new() } else { e.clone() };
+                Err(e)
+            }
+        }
+    }
+
+    /// no longer: what was fetched goes from the disk
+    pub fn forget_meanings(&self) {
+        self.fetching.lock().unwrap().stop = true;
+        *self.sense.lock().unwrap() = None;
+        let file = self.sense_file();
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_dir_all(file.with_extension("unduh"));
+    }
+
+    /// the numbers of a paper's pieces, from what is kept or worked out now
+    fn numbers(&self, p: &Paper, m: &Meaning) {
+        if p.sense.get().is_some() {
+            return;
+        }
+        let l: Vec<&str> = p.pages.iter().flat_map(|p| cut(p)).collect();
+        let file = self.kept(&p.path).with_extension("makna");
+        // it belongs to this very file, cut in this very way
+        let mut head = vec![];
+        for n in [p.time, p.size, l.len() as u64, (PIECE * 1000 + SEAM) as u64] {
+            head.extend(n.to_le_bytes());
+        }
+        let had = std::fs::read(&file)
+            .ok()
+            .filter(|b| b.starts_with(&head) && b.len() == head.len() + l.len() * DIM);
+        let v: Vec<i8> = match had {
+            Some(b) => b[head.len()..].iter().map(|x| *x as i8).collect(),
+            None => {
+                let v: Vec<i8> = l.iter().flat_map(|t| m.small(t)).collect();
+                head.extend(v.iter().map(|x| *x as u8));
+                let _ = std::fs::write(&file, head);
+                v
+            }
+        };
+        let _ = p.sense.set(v);
     }
 
     /// Looks through the folders: what is new or was changed is read, what is gone is forgotten. One at a time.
@@ -139,6 +238,13 @@ impl Papers {
             now.iter().map(|p| self.kept(&p.path)).collect();
         for e in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let f = e.path();
+            // the numbers go with their paper
+            if f.extension().is_some_and(|x| x == "makna") {
+                if !f.with_extension("json").exists() {
+                    let _ = std::fs::remove_file(&f);
+                }
+                continue;
+            }
             let lost = || {
                 std::fs::read(&f)
                     .ok()
@@ -151,8 +257,13 @@ impl Papers {
                 let _ = std::fs::remove_file(&f);
             }
         }
-        *self.all.lock().unwrap() = now;
+        *self.all.lock().unwrap() = now.clone();
         self.left.store(0, Ordering::Relaxed);
+        for p in &now {
+            let m = self.sense.lock().unwrap().clone();
+            let Some(m) = m else { break };
+            self.numbers(p, &m);
+        }
         self.busy.store(false, Ordering::SeqCst);
     }
 
@@ -203,8 +314,18 @@ impl Papers {
             count: Vec<f64>,
         }
         let mut hits: Vec<Hit> = vec![];
+        // what each word of the papers counts for each word asked for: worked out once
+        let from: Vec<Vec<String>> = want.iter().map(|w| roots(w)).collect();
+        let mut known: std::collections::HashMap<String, Vec<f64>> = Default::default();
+        // pieces in another language than the question's, by what they are about
+        let sense = self.sense.lock().unwrap().clone();
+        let about = sense.and_then(|m| m.of(asked));
+        let mine = tongue(asked).unwrap_or(Tongue::Indonesian);
+        let mut far: Vec<(f32, usize, usize, &str)> = vec![];
         let (mut pieces, mut letters) = (0f64, 0f64);
-        for p in &all {
+        for (of, p) in all.iter().enumerate() {
+            let numbers = about.as_ref().and_then(|_| p.sense.get());
+            let mut nth = 0;
             let title: Vec<bool> = {
                 let has = words(p.name());
                 want.iter()
@@ -217,12 +338,30 @@ impl Papers {
                     letters += piece.len() as f64;
                     let mut count = vec![0f64; want.len()];
                     for w in words(piece) {
-                        for (k, t) in want.iter().enumerate() {
-                            if alike(t, &w) {
-                                count[k] += 1.0;
-                            }
+                        if !known.contains_key(&w) {
+                            let r = roots(&w);
+                            let v = want.iter().zip(&from).map(|(t, f)| {
+                                if alike(t, &w) {
+                                    1.0
+                                } else if f.iter().any(|x| r.contains(x)) {
+                                    0.8
+                                } else {
+                                    0.0
+                                }
+                            });
+                            known.insert(w.clone(), v.collect());
+                        }
+                        for (c, x) in count.iter_mut().zip(&known[&w]) {
+                            *c += x;
                         }
                     }
+                    if let (Some(q), Some(l)) = (&about, numbers) {
+                        let v = l.get(nth * DIM..(nth + 1) * DIM);
+                        if let Some(v) = v.filter(|_| tongue(piece).is_some_and(|t| t != mine)) {
+                            far.push((near(q, v), of, i, piece));
+                        }
+                    }
+                    nth += 1;
                     if count.iter().any(|c| *c > 0.0) {
                         for (k, t) in title.iter().enumerate() {
                             count[k] += if *t { 0.5 } else { 0.0 };
@@ -253,7 +392,7 @@ impl Papers {
                 });
                 // all of the words count for more than one of them many times
                 let share =
-                    h.count.iter().filter(|c| **c >= 1.0).count() as f64 / want.len() as f64;
+                    h.count.iter().filter(|c| **c >= 0.8).count() as f64 / want.len() as f64;
                 Found {
                     path: h.paper.path.clone(),
                     name: h.paper.name().to_string(),
@@ -264,6 +403,38 @@ impl Papers {
             })
             .collect();
         out.sort_by(|a, b| b.score.total_cmp(&a.score));
+        if !far.is_empty() {
+            // Both lists by their order alone: the points of one say nothing beside the other's. A piece in the question's
+            // own language stands in one list only, and counts half as much again there: so (900 questions, Belebele) an
+            // answer in Indonesian is found among the first five as before (94.9 %, now 93.8 %), one in English far more
+            // often (28 %, now 67 %).
+            let foreign: std::collections::HashSet<&str> = far.iter().map(|f| f.3.trim()).collect();
+            for (i, f) in out.iter_mut().enumerate() {
+                let own = !foreign.contains(f.text.as_str());
+                f.score = if own { 1.5 } else { 1.0 } / (3.0 + i as f64);
+            }
+            far.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (i, (_, of, page, piece)) in far.iter().take(50).enumerate() {
+                let p = &all[*of];
+                let page = if p.pages.len() > 1 { page + 1 } else { 0 };
+                let more = 1.0 / (3.0 + i as f64);
+                let text = piece.trim();
+                match out
+                    .iter_mut()
+                    .find(|f| f.path == p.path && f.page == page && f.text == text)
+                {
+                    Some(f) => f.score += more,
+                    None => out.push(Found {
+                        path: p.path.clone(),
+                        name: p.name().to_string(),
+                        page,
+                        text: text.to_string(),
+                        score: more,
+                    }),
+                }
+            }
+            out.sort_by(|a, b| b.score.total_cmp(&a.score));
+        }
         let mut of: std::collections::HashMap<String, usize> = Default::default();
         out.retain(|f| {
             let n = of.entry(f.path.clone()).or_default();
@@ -427,6 +598,77 @@ pub fn main() -> i32 {
 }
 
 /// pieces of a page, each to the end of a sentence or a line where there is one
+/// What an Indonesian word may come from: "penelitian" -> "teliti" among others. Only guesses: two words belong together
+/// when they share one, so a wrong guess does no harm by itself
+fn roots(w: &str) -> Vec<String> {
+    let mut l = vec![w.to_string()];
+    if !w.is_ascii() || w.len() < 6 || w.starts_with(|c: char| c.is_ascii_digit()) {
+        return l;
+    }
+    let mut ends = vec![w.to_string()];
+    for e in ["nya", "lah", "kah", "ku", "mu"] {
+        if let Some(r) = w.strip_suffix(e).filter(|r| r.len() >= 5) {
+            ends.push(r.into());
+            break;
+        }
+    }
+    for x in ends.clone() {
+        for e in ["kan", "an", "i"] {
+            let least = if e == "i" { 5 } else { 4 };
+            if let Some(r) = x.strip_suffix(e).filter(|r| r.len() >= least) {
+                ends.push(r.into());
+            }
+        }
+    }
+    for x in ends {
+        let mut add = |r: String| {
+            if r.len() >= 4 && !l.contains(&r) {
+                l.push(r);
+            }
+        };
+        add(x.clone());
+        for first in ["", "di", "ke", "se", "ter", "mem", "ber"] {
+            let Some(x) = x.strip_prefix(first) else {
+                continue;
+            };
+            for p in ["ber", "ter", "per", "di", "ke", "se"] {
+                if let Some(r) = x.strip_prefix(p) {
+                    add(r.into());
+                }
+            }
+            for p in ["me", "pe"] {
+                let Some(r) = x.strip_prefix(p) else { continue };
+                let vowel = |r: &str| r.starts_with(['a', 'i', 'u', 'e', 'o']);
+                if let Some(r) = r.strip_prefix("ny") {
+                    add(format!("s{r}"));
+                } else if let Some(r) = r.strip_prefix("ng") {
+                    add(r.into());
+                    if vowel(r) {
+                        add(format!("k{r}"));
+                    }
+                } else if let Some(r) = r.strip_prefix('m') {
+                    if vowel(r) {
+                        add(format!("p{r}"));
+                        add(format!("m{r}"));
+                    } else {
+                        add(r.into());
+                    }
+                } else if let Some(r) = r.strip_prefix('n') {
+                    if vowel(r) {
+                        add(format!("t{r}"));
+                    } else {
+                        add(r.into());
+                    }
+                } else if r.starts_with(['l', 'r', 'w', 'y']) {
+                    add(r.into());
+                }
+            }
+        }
+    }
+    l
+}
+
+/// The pieces of a page. The end of one is the beginning of the next, so that what stands at the seam is whole in one of them
 fn cut(page: &str) -> Vec<&str> {
     let mut out = vec![];
     let mut rest = page;
@@ -442,7 +684,12 @@ fn cut(page: &str) -> Vec<&str> {
             .filter(|i| *i > PIECE / 2)
             .map_or(at, |i| i + 1);
         out.push(&rest[..to]);
-        rest = &rest[to..];
+        let mut from = to - SEAM;
+        while !rest.is_char_boundary(from) {
+            from += 1;
+        }
+        let from = rest[from..to].find(' ').map_or(from, |i| from + i + 1);
+        rest = &rest[from..];
     }
     if !rest.trim().is_empty() {
         out.push(rest);
@@ -551,10 +798,83 @@ fn alike(a: &str, b: &str) -> bool {
         return true;
     }
     let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    // (only a word of plain letters may be cut one byte before its end: "ifnγ" may not)
     short.len() >= 5
-        && long.len() - short.len() <= 3
-        && long.starts_with(&short[..short.len() - 1].trim_end_matches(|c: char| !c.is_ascii()))
         && short.is_ascii()
+        && long.len() - short.len() <= 3
+        && long.starts_with(&short[..short.len() - 1])
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tongue {
+    Indonesian,
+    English,
+}
+
+/// The language of a text, by its small words
+fn tongue(s: &str) -> Option<Tongue> {
+    const INDONESIAN: &[&str] = &[
+        "yang",
+        "dan",
+        "di",
+        "dari",
+        "untuk",
+        "dengan",
+        "pada",
+        "ini",
+        "itu",
+        "adalah",
+        "dalam",
+        "tidak",
+        "oleh",
+        "atau",
+        "ke",
+        "akan",
+        "apa",
+        "apakah",
+        "berapa",
+        "bagaimana",
+        "mengapa",
+        "kenapa",
+        "siapa",
+        "kapan",
+        "saya",
+        "menurut",
+        "tentang",
+        "sebagai",
+        "dapat",
+        "karena",
+        "juga",
+        "lebih",
+        "telah",
+        "secara",
+        "antara",
+        "serta",
+        "bisa",
+        "ada",
+    ];
+    const ENGLISH: &[&str] = &[
+        "the", "of", "and", "to", "in", "is", "are", "was", "were", "for", "with", "that", "by",
+        "from", "as", "this", "these", "which", "be", "been", "has", "have", "an", "or", "not",
+        "what", "how", "why", "who", "when", "does", "did", "can", "between", "than", "it", "on",
+    ];
+    let (mut a, mut b) = (0, 0);
+    for w in s
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() < 10)
+    {
+        let w = w.to_ascii_lowercase();
+        a += usize::from(INDONESIAN.contains(&w.as_str()));
+        b += usize::from(ENGLISH.contains(&w.as_str()));
+    }
+    // a name or a title in the other language does not make it that
+    if a > b * 2 {
+        Some(Tongue::Indonesian)
+    } else if b > a * 2 {
+        Some(Tongue::English)
+    } else {
+        None
+    }
 }
 
 /// Is it about the person's own documents?
@@ -604,9 +924,26 @@ const FORM: &str = r#"{"type":"object","additionalProperties":false,"required":[
 impl Asisten {
     /// at the start and now and then: what is new in the folders
     pub(super) async fn papers_too(self: Arc<Self>) {
+        if self.with(|d| d.settings.meanings) {
+            self.clone().mean_too().await;
+        }
         loop {
             self.look_at_papers().await;
             tokio::time::sleep(Duration::from_secs(600)).await;
+        }
+    }
+
+    /// fetches the model of meanings if it is not here, and works out what the documents are about
+    pub(super) async fn mean_too(self: Arc<Self>) {
+        let p = self.papers.clone();
+        match tokio::task::spawn_blocking(move || p.learn_meanings()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => println!("the model of meanings is not here: {e}"),
+            Err(e) => println!("the model of meanings is not here: {e}"),
+        }
+        // switched off meanwhile
+        if !self.with(|d| d.settings.meanings) {
+            self.papers.forget_meanings();
         }
     }
 
@@ -744,6 +1081,110 @@ impl Asisten {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_of_all_kinds() {
+        // each of these stopped the whole program in 0.12.0
+        for (a, b) in [
+            ("ifnγ", "sitokin"),
+            ("kadar", "ifnγ"),
+            ("kafé", "kafein"),
+            ("vesikel", "naïvé"),
+        ] {
+            assert!(!alike(a, b) && !alike(b, a), "{a} {b}");
+        }
+        assert!(alike("ifnγ", "ifnγ"));
+        let page = "Kadar IFNγ, TGFβ, naïvé — “kafé” é². ".repeat(200);
+        let l = cut(&page);
+        assert!(l.len() > 5 && l.iter().all(|p| p.len() <= PIECE * 3 / 2 + 4));
+        // the end of a piece begins the next one
+        assert!(l
+            .windows(2)
+            .all(|w| w[0].contains(&w[1][..w[1].char_indices().nth(40).unwrap().0])));
+        for w in [
+            "γγγγγγγγ",
+            "ééééééan",
+            "nyaaaa",
+            "mempunyai",
+            "pengé",
+            "disebutkannya",
+        ] {
+            assert!(!roots(w).is_empty());
+        }
+    }
+
+    #[test]
+    fn roots_of_words() {
+        let same = |a: &str, b: &str| roots(a).iter().any(|x| roots(b).contains(x));
+        for (a, b) in [
+            ("meneliti", "penelitian"),
+            ("menulis", "tulisan"),
+            ("penggunaan", "digunakan"),
+            ("mengobati", "pengobatan"),
+            ("menyebabkan", "disebabkan"),
+            ("pemeriksaan", "diperiksa"),
+            ("mengukur", "ukuran"),
+            ("penghantaran", "menghantarkan"),
+            ("mempengaruhi", "pengaruh"),
+            ("keterlambatan", "terlambat"),
+            ("mengirim", "kiriman"),
+            ("menembus", "penembusan"),
+        ] {
+            assert!(same(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("makan", "makna"),
+            ("beras", "keras"),
+            ("sekolah", "kolam"),
+            ("seluler", "seluruh"),
+            ("beruang", "ruangan"),
+            ("pengaruh", "taruhan"),
+        ] {
+            assert!(!same(a, b), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn across_languages() {
+        let d = std::env::temp_dir().join(format!("hs-lintas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("isi")).unwrap();
+        std::fs::write(d.join("isi/a.txt"), "The cell is what this is about.").unwrap();
+        std::fs::write(d.join("isi/b.txt"), "The drug is what this is about.").unwrap();
+        std::fs::write(d.join("isi/c.txt"), "Obat yang ada di sini untuk itu.").unwrap();
+        super::super::meaning::tests::tiny(&d);
+        let p = Papers::new(d.join("dokumen"));
+        let folders = [d.join("isi").to_string_lossy().into_owned()];
+        p.look(&folders);
+        let q = "apa itu sel?";
+        assert!(p.search(q, None, 5, 3).is_empty());
+        p.learn_meanings().unwrap();
+        p.look(&folders);
+        assert_eq!(p.search(q, None, 5, 3)[0].name, "a.txt");
+        // the word itself, in the question's own language, is not pushed away
+        assert!(p
+            .search("obat yang mana?", None, 5, 3)
+            .iter()
+            .take(2)
+            .any(|f| f.name == "c.txt"));
+        assert_eq!(p.state()["sense"]["there"], true);
+        // kept for another day, and gone with its paper
+        let kept = |x: &str| {
+            std::fs::read_dir(d.join("dokumen"))
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|y| y == x))
+                .count()
+        };
+        assert_eq!((kept("json"), kept("makna")), (3, 3));
+        p.look(&[]);
+        p.look(&[]);
+        assert_eq!((kept("json"), kept("makna")), (0, 0));
+        p.look(&folders);
+        p.forget_meanings();
+        assert!(!d.join("makna.bin").exists() && p.search(q, None, 5, 3).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn found_by_page() {

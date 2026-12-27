@@ -309,6 +309,8 @@ pub struct Settings {
     pub browser: String,
     /// folders with documents that it may look things up in
     pub papers: Vec<String>,
+    /// also by what they are about, across languages; the model for that is fetched when it is switched on
+    pub meanings: bool,
     /// looks at the facts of an answer again before it is given
     pub checks: bool,
     /// in the morning, too: who waits for an answer
@@ -336,6 +338,7 @@ impl Default for Settings {
             links: vec![],
             browser: String::new(),
             papers: vec![],
+            meanings: false,
             checks: true,
             waits: true,
         }

@@ -1,6 +1,6 @@
 [package]
 name = "homesuite-server"
-version = "0.12.0"
+version = "0.12.1"
 edition = "2021"
 description = "HomeSuite Server for Windows: starts every app, serves them (https, local certificates), backs up and updates"
 license = "MIT"
@@ -29,6 +29,7 @@ rand = "0.8"
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-normalization = "0.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 httpdate = "1"
@@ -52,4 +53,5 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# a mistake in one place ends that one task, with a word in the log, and not all of HomeSuite
+panic = "unwind"

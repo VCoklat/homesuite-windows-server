@@ -182,6 +182,8 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "rangkum r/indonesia", atau alamat sebuah utas Reddit (lewat Reddit di HomeSuite, sampai ke balasannya)
   - "menurut jurnal saya, berapa ukuran eksosom?", "rangkum dokumen Proposal.pdf" (pilih dulu foldernya di Atur > Dokumen
     saya; jawabannya menyebut file dan halamannya)
+    Jurnalnya berbahasa Inggris? Nyalakan "Cari lintas bahasa" di sana: mengunduh 531 MB sekali, lalu pertanyaan bahasa
+    Indonesia juga menemukan halaman berbahasa Inggris yang maknanya sama. Semuanya tetap di PC ini.
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
   - "buka tokopedia.com, cari SSD 1TB, berapa yang termurah?" (lihat BROWSER UNTUK ASISTEN)

@@ -16,6 +16,8 @@ Assistant      llama.cpp             MIT                https://github.com/ggml-
                The models are not part of HomeSuite. They are fetched from Hugging Face when you ask for them, and keep
                their own licenses: Gemma 4 (Google, Apache-2.0), Qwen4 and Qwen3-ASR (Alibaba, Apache-2.0), in files
                made by Unsloth and ggml-org.
+               Searching documents across languages: potion-multilingual-128M (Minish Lab, MIT), made from BGE-M3 (BAAI,
+               MIT); also fetched only when you switch it on.
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); changed by HomeSuite (offline copy, file types, blank
                documents; no visitor statistics, no remote logo): patches/office, web/office, build/build.py
