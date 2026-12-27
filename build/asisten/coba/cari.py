@@ -7,8 +7,12 @@ D = sys.argv[2]
 def rows(l):
     u = f"https://huggingface.co/datasets/facebook/belebele/resolve/main/data/{l}.jsonl"
     return [json.loads(x) for x in urllib.request.urlopen(u).read().decode().splitlines() if x.strip()]
-def key(r): return (r["link"], r["split"], r["question_number"])
-i, e = ({key(r): r for r in rows(l)} for l in ("ind_Latn", "eng_Latn"))
+from collections import Counter
+def by_key(l):
+    key = lambda r: (r["link"], str(r["question_number"]))
+    n = Counter(map(key, l))
+    return {key(r): r for r in l if n[key(r)] == 1}
+i, e = (by_key(rows(l)) for l in ("ind_Latn", "eng_Latn"))
 keys = sorted(set(i) & set(e))
 q = [i[k]["question"] for k in keys]
 en, pi, pe, gold = {}, [], [], []
