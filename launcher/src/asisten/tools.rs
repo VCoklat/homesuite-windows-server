@@ -28,6 +28,7 @@ pub const PRIVATE: &[&str] = &[
     "kirim_chat",
     "kirim_email",
     "layanan",
+    "cari_dokumen",
 ];
 pub const OUTSIDE: &[&str] = &[
     "cari_web",
@@ -156,6 +157,7 @@ pub fn doing(name: &str, a: &Value) -> String {
         "buat_dokumen" => format!("Membuat {}…", s("nama")),
         "buat_gambar" => "Menggambar…".into(),
         "berita" => "Membaca berita sampai habis. Ini bisa semenit…".into(),
+        "cari_dokumen" => "Membaca dokumen Anda…".into(),
         "cari_gambar" => format!("Mencari gambar \"{}\"…", s("apa")),
         "lihat_catatan" => "Melihat catatan…".into(),
         "periksa_laptop" => "Memeriksa laptop…".into(),
@@ -174,6 +176,32 @@ pub fn doing(name: &str, a: &Value) -> String {
         },
         _ => String::new(),
     }
+}
+
+/// "oke, makasih ya": the talk is over, and nobody waits
+fn ends_it(text: &str) -> bool {
+    static END: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
+    END.get_or_init(|| regex_lite::Regex::new(r"(?i)^\W*(?:(?:ok|oke|okay|okey|okee+|sip|siap|siapp+|baik|noted|iya|ya|yup|sama-sama|sama2|makasih|makasi|terima ?kasih|trims|thanks|thx|tq|mantap|aman|amin|aamiin|haha\w*|wkwk\w*|kak|pak|bu|mas|mbak|bang|dok|banyak|juga|deh|dong|nanti|besok)\b\W*)+$|^\W*$|^\[stiker\]$").unwrap())
+        .is_match(text)
+}
+
+fn by_a_machine(who: &str) -> bool {
+    let w = who.to_lowercase();
+    [
+        "noreply",
+        "no-reply",
+        "no_reply",
+        "donotreply",
+        "newsletter",
+        "notification",
+        "notifikasi",
+        "mailer-daemon",
+        "promo",
+        "marketing",
+        "info@",
+    ]
+    .iter()
+    .any(|m| w.contains(m))
 }
 
 impl Asisten {
@@ -258,6 +286,7 @@ impl Asisten {
                 )
                 .await
             }
+            "cari_dokumen" => self.in_papers(room, &s("kata"), &s("berkas"), asked).await,
             "cari_gambar" => {
                 // who or what it is was asked as well: a small model takes one tool, and is done
                 let tell = super::shown::and_who(asked);
@@ -705,6 +734,97 @@ impl Asisten {
             ));
         }
         Ok(out)
+    }
+
+    /// Those who wrote last in the chats it reads by itself, and got no answer yet: people, not groups. And new emails.
+    pub(super) async fn who_waits(&self) -> Option<String> {
+        if !self.with(|d| d.settings.waits) {
+            return None;
+        }
+        let (now, owner) = (At::now(), self.owner());
+        let mut l: Vec<(i64, String, &'static str)> = {
+            let rooms = self.rooms.lock().unwrap();
+            rooms
+                .iter()
+                .filter(|(_, r)| !r.talk && !r.net.is_empty() && At::ms(r.last).day >= now.day - 2)
+                .map(|(id, r)| (r.last, id.clone(), r.net))
+                .collect()
+        };
+        l.retain(|x| self.with(|d| d.may_read(&x.1)));
+        l.sort_by_key(|x| std::cmp::Reverse(x.0));
+        let (mut chats, mut mails): (Vec<String>, Vec<String>) = (vec![], vec![]);
+        for (_, id, net) in l.into_iter().take(60) {
+            let people = {
+                let l = self.rooms.lock().unwrap();
+                l.get(&id).map(|r| r.people.clone()).unwrap_or_default()
+            };
+            let path = format!(
+                "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=15",
+                enc(&id)
+            );
+            let Ok(v) = self
+                .mx
+                .call(As::Person(&owner), Method::GET, &path, None)
+                .await
+            else {
+                continue;
+            };
+            let events: Vec<&Value> = v["chunk"].as_array().into_iter().flatten().collect();
+            let others: std::collections::BTreeSet<&str> = events
+                .iter()
+                .filter(|e| e["type"] == "m.room.message")
+                .filter_map(|e| e["sender"].as_str())
+                .filter(|s| *s != owner)
+                .collect();
+            // the newest that is a message of its own
+            let last = events.iter().find_map(|e| {
+                let by = e["sender"].as_str()?;
+                (e["content"]["m.relates_to"]["rel_type"] != "m.replace").then_some(())?;
+                Some((
+                    At::ms(e["origin_server_ts"].as_i64()?),
+                    self.line(e, by, &owner, &people)?,
+                    by == owner,
+                ))
+            });
+            let Some((t, line, own)) = last.filter(|x| !x.2) else {
+                continue;
+            };
+            debug_assert!(!own);
+            let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let when = if t.day == now.day {
+                t.clock()
+            } else {
+                format!("{} {}", dates::short(t.day), t.clock())
+            };
+            let one = format!(
+                "- **{}** ({when}): {}\n",
+                self.name_of(&id).replace('*', ""),
+                docs::cut(&text, 140).replace(['*', '\n'], " ")
+            );
+            if net == "Email" {
+                if t.day >= now.day - 1 && !by_a_machine(&line.who) {
+                    mails.push(one);
+                }
+            } else if others.len() == 1 && people.len() <= 4 && !ends_it(&text) {
+                chats.push(one);
+            }
+        }
+        let part = |head: &str, l: Vec<String>| {
+            let more = l.len().saturating_sub(8);
+            let mut t = format!("**{head}**\n{}", l.into_iter().take(8).collect::<String>());
+            if more > 0 {
+                t.push_str(&format!("- dan {more} lagi\n"));
+            }
+            t
+        };
+        let mut out = vec![];
+        if !chats.is_empty() {
+            out.push(part("Belum dibalas", chats));
+        }
+        if !mails.is_empty() {
+            out.push(part("Email baru", mails));
+        }
+        (!out.is_empty()).then(|| out.join("\n").trim_end().to_string())
     }
 
     /// Who wrote to the person in these days, in all chats or in those of one net: the newest first. Without days: today.

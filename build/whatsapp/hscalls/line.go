@@ -46,8 +46,8 @@ type Line interface {
 	Check(ctx context.Context, room string) (group bool, err error)
 	// Dial calls the person of a chat, or people of a group.
 	Dial(ctx context.Context, room string, wish Wish) (Call, error)
-	// People are those who can be called in a group, or, for the chat with one person, whoever can be asked to join.
-	People(ctx context.Context, room string) ([]Person, error)
+	// People are those of a group; all: and whoever else can be asked to join.
+	People(ctx context.Context, room string, all bool) ([]Person, error)
 }
 
 // Wish is what a new call is to be.

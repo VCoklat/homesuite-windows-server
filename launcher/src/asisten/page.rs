@@ -176,7 +176,7 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt},
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "papers": s.papers},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
                 "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "lessons": d.lessons,
@@ -188,6 +188,7 @@ impl Asisten {
             o.insert("model".into(), self.model_state());
             o.insert("skills".into(), super::skills::told(&self.skills()));
             o.insert("back".into(), json!(self.back()));
+            o.insert("papers".into(), self.papers.state());
             Value::Object(o.clone())
         })
         .unwrap_or(Value::Null)
@@ -260,6 +261,44 @@ impl Asisten {
                     }
                 });
                 self.save();
+                Ok(json!({}))
+            }
+            "dokumen" => {
+                let path = s("path")
+                    .trim_matches('"')
+                    .trim_end_matches(['/', '\\'])
+                    .to_string();
+                match s("do").as_str() {
+                    "tambah" => {
+                        let p = std::path::PathBuf::from(if path.ends_with(':') {
+                            format!("{path}\\")
+                        } else {
+                            path.clone()
+                        });
+                        if !p.is_absolute() {
+                            return Err("tulis alamat lengkapnya, misalnya D:\\Kuliah".into());
+                        }
+                        // a whole drive has the system's and other programs' files
+                        if p.parent().is_none() {
+                            return Err("pilih satu folder, jangan seluruh drive".into());
+                        }
+                        if !p.is_dir() {
+                            return Err("folder itu tidak ada di PC ini".into());
+                        }
+                        self.with(|d| {
+                            let l = &mut d.settings.papers;
+                            if !l.contains(&path) && l.len() < 20 {
+                                l.push(path);
+                            }
+                        });
+                    }
+                    "hapus" => self.with(|d| d.settings.papers.retain(|p| *p != s("path"))),
+                    "lihat" => {}
+                    _ => return Err("tidak dikenal".into()),
+                }
+                self.save();
+                let me = self.clone();
+                tokio::spawn(async move { me.look_at_papers().await });
                 Ok(json!({}))
             }
             "pelajaran" => {
@@ -526,6 +565,12 @@ impl Asisten {
                     }
                     if let Some(b) = v["opens"].as_bool() {
                         o.opens = b;
+                    }
+                    if let Some(b) = v["checks"].as_bool() {
+                        o.checks = b;
+                    }
+                    if let Some(b) = v["waits"].as_bool() {
+                        o.waits = b;
                     }
                 });
                 self.save();

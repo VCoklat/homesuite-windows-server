@@ -510,6 +510,9 @@ fn engine(root: &str, dir: &str) -> i32 {
 }
 
 pub fn main(args: &[String]) -> i32 {
+    if args.first().is_some_and(|a| a == "pdf") {
+        return super::papers::main();
+    }
     if let [what, root, dir] = args {
         if what == "mesin" {
             return engine(root, dir);

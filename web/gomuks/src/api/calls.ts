@@ -195,8 +195,8 @@ export default class Calls {
 	}
 
 	/** who can be called in this group, or asked to join */
-	async people(roomID: RoomID): Promise<CallPerson[]> {
-		const params = new URLSearchParams({ user: this.client.userID, room: roomID })
+	async people(roomID: RoomID, all: boolean): Promise<CallPerson[]> {
+		const params = new URLSearchParams({ user: this.client.userID, room: roomID, ...all ? { all: "1" } : {} })
 		const resp = await fetch(`_gomuks/hs-call/people?${params}`)
 		if (!resp.ok) {
 			throw new Error(resp.statusText)

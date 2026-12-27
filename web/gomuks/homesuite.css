@@ -859,8 +859,8 @@ div.hs-call > div.gallery {
 		}
 	}
 
-	/* one's own picture is small, in the corner */
-	&:not(.of0) > figure.own {
+	/* one's own picture is small, in the corner; beside three others there is a place for it */
+	&:not(.of0, .of3) > figure.own {
 		position: absolute;
 		right: .5rem;
 		top: .5rem;
@@ -869,6 +869,10 @@ div.hs-call > div.gallery {
 		z-index: 1;
 		box-shadow: 0 2px 10px rgb(0 0 0 / .5);
 	}
+}
+
+#root:has(> div.hs-call > div.people) {
+	--hs-call-room: 8rem;
 }
 
 @media (max-width: 30rem) {
@@ -887,6 +891,10 @@ div.hs-call > div.gallery {
 
 	#root:has(> div.hs-call.active) {
 		--hs-call-room: 9.5rem;
+	}
+
+	#root:has(> div.hs-call.active > div.people) {
+		--hs-call-room: 11.75rem;
 	}
 }
 

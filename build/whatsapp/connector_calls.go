@@ -145,13 +145,17 @@ func (l *callLine) named(ctx context.Context, jids ...types.JID) hscalls.Person 
 	return person
 }
 
-// People: the members of a group, and after them (or alone) those in the address book.
-func (l *callLine) People(ctx context.Context, room string) ([]hscalls.Person, error) {
+// People: the members of a group, and after them those in the address book.
+func (l *callLine) People(ctx context.Context, room string, all bool) ([]hscalls.Person, error) {
 	jid, err := l.chat(ctx, room)
 	if err != nil {
 		return nil, err
 	}
 	var out []hscalls.Person
+	in := func(a, b hscalls.Person) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	}
+	known := map[string]bool{jid.String(): true}
 	if jid.Server == types.GroupServer {
 		info, err := l.client.GetGroupInfo(ctx, jid)
 		if err != nil {
@@ -161,23 +165,26 @@ func (l *callLine) People(ctx context.Context, room string) ([]hscalls.Person, e
 			if l.wa.IsOwnJID(member.JID) || l.wa.IsOwnJID(member.PhoneNumber) || l.wa.IsOwnJID(member.LID) {
 				continue
 			}
-			out = append(out, l.named(ctx, member.JID, member.PhoneNumber, member.LID))
+			person := l.named(ctx, member.JID, member.PhoneNumber, member.LID)
+			known[strings.TrimPrefix(person.Number, "+")+"@"+types.DefaultUserServer] = true
+			out = append(out, person)
 		}
-	} else {
+		slices.SortFunc(out, in)
+	}
+	if all {
+		members := len(out)
 		contacts, err := l.client.Store.Contacts.GetAllContacts(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for who, contact := range contacts {
-			if who.Server != types.DefaultUserServer || contact.FullName == "" || who.IsBot() || l.wa.IsOwnJID(who) || who.ToNonAD() == jid {
+			if who.Server != types.DefaultUserServer || contact.FullName == "" || who.IsBot() || l.wa.IsOwnJID(who) || known[who.ToNonAD().String()] {
 				continue
 			}
 			out = append(out, hscalls.Person{ID: who.ToNonAD().String(), Name: contact.FullName, Number: "+" + who.User})
 		}
+		slices.SortFunc(out[members:], in)
 	}
-	slices.SortFunc(out, func(a, b hscalls.Person) int {
-		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
 	return out, nil
 }
 

@@ -529,6 +529,7 @@ pub const LOOKS: &[&str] = &[
     "pakai_skill",
     "layanan",
     "cari_gambar",
+    "cari_dokumen",
 ];
 
 pub const NOT_DONE: &str = "[Pesan sistem, bukan dari pemilik: kamu belum memanggil alat apa pun, jadi itu belum terjadi. Kalau ia memang memintanya, panggil alatnya sekarang. Kalau tidak, tulis ulang jawabanmu dengan benar.]";
@@ -538,6 +539,10 @@ pub const NOT_ORDERED: &str = "[Pesan sistem, bukan dari pemilik: di halaman itu
 pub const NO_SIGN_IN: &str = "[Pesan sistem, bukan dari pemilik: halaman itu tidak minta masuk. Lewati isian kata sandinya dan lanjutkan dengan alat browser: isi yang lain, lalu tekan tombolnya. Pemilik ditanya dulu secara otomatis.]";
 /// what it was told is still to be filled in, it hands on to the person
 pub const FILL_IT: &str = "[Pesan sistem, bukan dari pemilik: kamu yang mengisi halaman itu, bukan pemilik. Isi sekarang dengan alat browser dari permintaannya, lalu tekan tombolnya. Hanya kalau datanya memang tidak ia sebut: tanyakan data itu saja.]";
+pub const IN_PAPERS: &str =
+    "\n[Petunjuk: panggil cari_dokumen sekarang, dengan kata kunci Indonesia dan Inggris.]";
+/// what it says is nowhere in what it read, or it read nothing
+pub const CHECK_IT: &str = "[Pesan sistem, bukan dari pemilik: jawabanmu menyebut fakta dari ingatanmu yang bisa salah. Periksa dulu: panggil cari_web sekarang, lalu jawab dari hasilnya.]";
 pub const READ_NEWS: &str =
     "\n[Petunjuk: panggil berita sekarang; ia membaca RSS dan Reddit di PC ini.]";
 pub const SHOW_IT: &str =
@@ -786,6 +791,9 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
             },
         );
     }
+    if super::papers::about_papers(&a) {
+        return Some(&["cari_dokumen"]);
+    }
     if super::news::about_news(&a) {
         return Some(&["berita", "cari_web"]);
     }
@@ -832,6 +840,7 @@ pub fn hint(asked: &str, offered: impl Fn(&str) -> bool) -> Option<&'static str>
         "buat_gambar" => Some(DRAW_IT),
         "cari_gambar" => Some(SHOW_IT),
         "berita" => Some(READ_NEWS),
+        "cari_dokumen" => Some(IN_PAPERS),
         "cari_chat" => Some(FIND_IT),
         "baca_chat" if about_the_mail(&asked.to_lowercase()) => Some(READ_MAIL),
         "baca_chat" if about_all_chats(&asked.to_lowercase()) => Some(READ_ALL),
@@ -1001,6 +1010,26 @@ pub fn unread(said: &str, asked: &str, read: &str) -> Vec<String> {
 fn looked_up(used: &[String]) -> bool {
     used.iter()
         .any(|u| ["cari_web", "buka_halaman"].contains(&u.as_str()))
+}
+
+/// did something bring facts that the answer has to agree with?
+fn rests_on(used: &[String]) -> bool {
+    looked_up(used)
+        || used
+            .iter()
+            .any(|u| ["cari_dokumen", "tanya_ai_online"].contains(&u.as_str()))
+}
+
+/// Does it ask for a name, a date or a number of the world, which a small model says with confidence and gets wrong?
+pub fn a_fact(text: &str) -> bool {
+    static YES: OnceLock<Regex> = OnceLock::new();
+    static NO: OnceLock<Regex> = OnceLock::new();
+    let t = text.to_lowercase();
+    YES.get_or_init(|| Regex::new(r"\bsiapa(?:kah)?\b|\bkapan(?:kah)?\b|\b(?:tahun|tanggal|jam|umur|usia) berapa\b|\bberapa (?:jumlah|banyak|tinggi|luas|panjang|berat|jarak|umur|usia|populasi|penduduk|kecepatan|suhu|dosis|ukuran|kapasitas|lama|besar|kadar|titik)\b|\bdi ?mana (?:letak|lokasi|lahir)\b|\bpenemu\b|\bdidirikan\b").unwrap())
+        .is_match(&t)
+        && !NO
+            .get_or_init(|| Regex::new(r"\b(?:saya|aku|ku|kamu|kita|namamu|dirimu|jadwal\w*|rapat|chat|pesan|catatan|hitung\w*|cerita|puisi|andai|misal\w*)\b|\d\s*(?:%|persen|x|\*|/|\+|kali|dibagi|ditambah|dikurangi)").unwrap())
+            .is_match(&t)
 }
 
 /// what an answer can rest on
@@ -2146,6 +2175,9 @@ impl Asisten {
         let (mut done, mut nudged) = (String::new(), false);
         // what a tool brought and needs no other words
         let mut ready: Option<String> = None;
+        // the pieces of documents that it was given; and whether the facts were looked at again
+        let mut marks: Vec<(String, String)> = vec![];
+        let (checks, mut checked) = (self.with(|d| d.settings.checks), false);
         let mut used: Vec<String> = vec![];
         let (mut leave, mut most) = (super::browse::Leave::default(), 9);
         let mut pages: Vec<(String, String)> = vec![];
@@ -2230,6 +2262,17 @@ impl Asisten {
                         again.then(|| format!("{MADE_UP} {}. Cari yang benar dengan cari_web dan pakai alamat persis dari hasilnya, atau jawab tanpa tautan.]", l.join(" , ")))
                     });
                 let n = n.or_else(|| {
+                    let look = checks && !checked && !orders && !sends && mind.local;
+                    let odd = || unread(&said.text, asked, &read.text);
+                    if look && used.is_empty() && a_fact(asked) && has(&tools, "cari_web") && !odd().is_empty() {
+                        checked = true;
+                        return Some(CHECK_IT.into());
+                    }
+                    let l = if look && rests_on(&used) { odd() } else { vec![] };
+                    checked |= !l.is_empty();
+                    (!l.is_empty()).then(|| format!("[Pesan sistem, bukan dari pemilik: {} tidak ada di bahan yang kamu baca. Periksa lagi bahannya, lalu tulis ulang jawabannya: betulkan yang salah dan buang yang tidak ada di sana.]", l.iter().take(6).cloned().collect::<Vec<_>>().join(", ")))
+                });
+                let n = n.or_else(|| {
                     let lost = helper.is_some()
                         && !consulted
                         && !orders
@@ -2244,6 +2287,7 @@ impl Asisten {
                     told += 1;
                     must = !n.starts_with(NOTHING_FOUND)
                         && (n == ASK_ONLINE
+                            || n == CHECK_IT
                             || missing.is_some()
                             || wants_doing(asked)
                             || n == ONLY_SAID);
@@ -2396,8 +2440,17 @@ impl Asisten {
                 }
                 did |= c.name == "cari_gambar" && !got.starts_with("Gagal");
                 ready = ready.or(super::news::as_it_is(&got, asked).map(str::to_string));
-                sees |= ["cari_chat", "baca_chat", "lihat_catatan", "periksa_laptop"]
-                    .contains(&c.name.as_str());
+                sees |= [
+                    "cari_chat",
+                    "baca_chat",
+                    "lihat_catatan",
+                    "periksa_laptop",
+                    "cari_dokumen",
+                ]
+                .contains(&c.name.as_str());
+                if c.name == "cari_dokumen" {
+                    marks = super::papers::marks(&got);
+                }
                 let got = if c.name == "cari_web" {
                     super::connect::shorten(&got, &mut kept)
                 } else {
@@ -2465,6 +2518,19 @@ impl Asisten {
             } else if !l.is_empty() {
                 text.push_str(&format!("\n\n⚠️ Pencarian di internet sedang gagal. {l} hanya dari ingatan model, jadi mungkin sudah tidak berlaku."));
             }
+        }
+        // asked to look again, it says so still
+        if checked && !needs_the_web(asked) && rests_on(&used) {
+            let l = unread(&text, asked, &read.text);
+            if !l.is_empty() {
+                text.push_str(&format!(
+                    "\n\n⚠️ Belum cocok dengan sumbernya: {}. Periksa sendiri sebelum dipakai.",
+                    l.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+        if let Some(t) = super::papers::under(&text, &marks) {
+            text.push_str(&format!("\n\n{t}"));
         }
         let known = format!(
             "{said_links}{}{}",

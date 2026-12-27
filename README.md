@@ -75,7 +75,7 @@ Email ([`launcher/src/email`](launcher/src/email)) adalah bridge sendiri di dala
 per pengirim, dua arah (balasan, lampiran, status dibaca). Dibuat sendiri karena matrimail kehilangan email yang datang
 saat ia terputus dan membuat satu chat per utas. Akun disambungkan lewat **+** > Email (`@emailbot`).
 
-Telepon WhatsApp ([`build/whatsapp`](build/whatsapp)): suara, satu orang, masuk dan keluar, lewat perangkat tertaut
+Telepon WhatsApp ([`build/whatsapp`](build/whatsapp)): suara dan video, satu orang atau grup, masuk dan keluar, bisa mengundang orang, lewat perangkat tertaut
 milik bridge. Halaman Chat berbicara WebRTC (peredam gema browser, Opus 60 ms, ±0,3 MB per menit) dengan paket
 `hscalls` di dalam mautrix-whatsapp; teleponnya sendiri dibuat pustaka [meowcaller](https://github.com/purpshell/meowcaller).
 Suara lewat UDP 9419, atau lewat port Chat kalau UDP tertutup. Tidak resmi, jadi bisa berhenti bekerja bila WhatsApp

@@ -159,7 +159,7 @@ func (s *Server) people(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusConflict, map[string]string{"reason": ErrNotConnected.Error()})
 		return
 	}
-	people, err := line.People(r.Context(), r.URL.Query().Get("room"))
+	people, err := line.People(r.Context(), r.URL.Query().Get("room"), r.URL.Query().Has("all"))
 	if err != nil {
 		answer(w, http.StatusConflict, map[string]string{"reason": err.Error()})
 		return

@@ -18,6 +18,7 @@ mod llm;
 pub mod news;
 mod orders;
 pub mod page;
+mod papers;
 mod read;
 mod search;
 mod senses;
@@ -105,6 +106,7 @@ pub struct Asisten {
     sessions: connect::Sessions,
     /// what the person said of themself, and was not looked at yet
     to_learn: Mutex<Vec<String>>,
+    papers: Arc<papers::Papers>,
     pending: Mutex<Option<connect::Pending>>,
     waiting: AtomicBool,
     back_port: u16,
@@ -210,6 +212,7 @@ async fn serve(
         to_send: Default::default(),
         sessions: Default::default(),
         to_learn: Default::default(),
+        papers: Arc::new(papers::Papers::new(dir.join("dokumen"))),
         pending: Default::default(),
         waiting: Default::default(),
         back_port: model + 3,
@@ -279,6 +282,7 @@ async fn serve(
     );
     tokio::spawn(me.clone().reader());
     tokio::spawn(me.clone().clock());
+    tokio::spawn(me.clone().papers_too());
     let (laptop, browser) = (me.laptop.clone(), me.browser.clone());
     tokio::spawn(async move {
         // the second look comes soon, so that there is something to see
@@ -1263,6 +1267,11 @@ impl Asisten {
                     .ok()
                     .flatten()
                     .map(|n| format!("**Laptop**\n- {n}. [Lihat]({}/#laptop)", page::HERE));
+                let wait = self.who_waits().await;
+                let text = match (text, wait) {
+                    (Some(t), Some(w)) => Some(format!("{}\n\n{w}", t.trim_end())),
+                    (t, w) => t.or(w),
+                };
                 let text = match (text, more) {
                     (Some(t), Some(m)) => Some(format!("{}\n\n{m}", t.trim_end())),
                     (t, m) => t.or(m),

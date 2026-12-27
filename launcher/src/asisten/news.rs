@@ -403,7 +403,7 @@ const RULES: &str = "Kamu merangkum satu tulisan untuk {nama}. Tulis isinya dala
 const FORM: &str = r#"{"type":"object","additionalProperties":false,"required":["isi"],"properties":{"isi":{"type":"string","maxLength":900}}}"#;
 
 /// a long text in parts that the model can take in, cut between lines
-fn parts(text: &str, most: usize, count: usize) -> Vec<String> {
+pub(super) fn parts(text: &str, most: usize, count: usize) -> Vec<String> {
     let mut out = vec![String::new()];
     for l in text.lines() {
         if out.last().unwrap().chars().count() + l.chars().count() > most

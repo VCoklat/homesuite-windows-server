@@ -103,11 +103,14 @@ Tandai belum dibaca. Chat yang diarsipkan hanya muncul di filter Diarsipkan.
 Pengaturan: tekan foto profil di kiri atas.
 
 TELEPON WHATSAPP DARI CHAT
-Tekan ikon telepon di kanan atas chat WhatsApp satu orang. Ini telepon WhatsApp sungguhan lewat perangkat
+Tekan ikon telepon atau kamera di kanan atas chat WhatsApp. Ini telepon WhatsApp sungguhan lewat perangkat
 tertaut: di HP lawan bicara tampil sebagai telepon biasa dari nomor Anda. Izinkan mikrofon saat diminta.
 Telepon masuk berdering di Chat dan di HP; angkat di salah satunya. Dengan notifikasi menyala (lihat di
 bawah), telepon masuk juga muncul saat Chat ditutup: ketuk, lalu Jawab.
-  - Baru telepon suara, satu orang. Telepon video diangkat dengan suara saja. Telepon grup: jawab di HP.
+  - Video: nyalakan atau matikan kamera kapan saja. Butuh browser yang bisa H.264 (Chrome, Edge, Brave, Safari).
+  - Grup: tekan ikon yang sama di grup, pilih siapa saja (paling banyak 31 orang). Paling banyak 4 gambar tampil sekaligus.
+  - Undang: tekan ikon orang (+) selama menelepon, pilih nama atau tulis nomornya. Panggilan berdua menjadi panggilan grup.
+  - Suara lawan bicara tidak terdengar? Tekan "Dengarkan" kalau tombolnya muncul: sebagian browser menahan suara.
   - Selama menelepon, chat lain tetap bisa dibuka dan ditulis. Pindah Wi-Fi ke data seluler: tersambung lagi.
   - Pemakaian data sekitar 0,3 MB per menit.
   - Tidak ada suara? Kalau HomeSuite dijalankan sebagai layanan, jalankan lagi install-service.ps1
@@ -177,6 +180,8 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "siapa itu Hachimi, tunjukkan gambarnya" (gambar dari hasil pencarian, dengan alamat sumbernya)
   - "rangkum berita hari ini", "berita tentang gempa" (dari langganan Anda di RSS; tiap berita dibaca teks penuhnya)
   - "rangkum r/indonesia", atau alamat sebuah utas Reddit (lewat Reddit di HomeSuite, sampai ke balasannya)
+  - "menurut jurnal saya, berapa ukuran eksosom?", "rangkum dokumen Proposal.pdf" (pilih dulu foldernya di Atur > Dokumen
+    saya; jawabannya menyebut file dan halamannya)
   - "buatkan surat izin dalam Word", juga PDF, Excel, dan PowerPoint
   - foto, poster, tangkapan layar, PDF, reels, atau pesan suara, lalu tanyakan isinya
   - "buka tokopedia.com, cari SSD 1TB, berapa yang termurah?" (lihat BROWSER UNTUK ASISTEN)

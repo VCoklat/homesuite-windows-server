@@ -24,7 +24,7 @@ const CallPeople = ({ client, choice }: { client: Client, choice: CallChoice }) 
 	useEffect(() => {
 		box.current?.showModal()
 		let here = true
-		calls.people(roomID).then(list => {
+		calls.people(roomID, !start).then(list => {
 			if (here) {
 				setPeople(list)
 				// a small group is called as a whole, as WhatsApp does it

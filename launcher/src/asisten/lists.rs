@@ -307,6 +307,12 @@ pub struct Settings {
     pub links: Vec<super::connect::Link>,
     /// which browser it uses: a program or its folder; nothing: whichever is found
     pub browser: String,
+    /// folders with documents that it may look things up in
+    pub papers: Vec<String>,
+    /// looks at the facts of an answer again before it is given
+    pub checks: bool,
+    /// in the morning, too: who waits for an answer
+    pub waits: bool,
 }
 
 impl Default for Settings {
@@ -329,6 +335,9 @@ impl Default for Settings {
             learns: true,
             links: vec![],
             browser: String::new(),
+            papers: vec![],
+            checks: true,
+            waits: true,
         }
     }
 }

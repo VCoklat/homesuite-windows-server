@@ -25,7 +25,7 @@ func isGroup(room string) bool { return strings.HasPrefix(room, "!grup") }
 var echoes = []Person{{ID: "ani", Name: "Ani"}, {ID: "budi", Name: "Budi"}, {ID: "cici", Name: "Cici", Number: "+62 812"}}
 
 // People are three that do not exist.
-func (l EchoLine) People(context.Context, string) ([]Person, error) { return echoes, nil }
+func (l EchoLine) People(context.Context, string, bool) ([]Person, error) { return echoes, nil }
 
 // Dial calls nobody.
 func (l EchoLine) Dial(_ context.Context, room string, wish Wish) (Call, error) {

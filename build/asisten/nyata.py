@@ -213,6 +213,38 @@ ok(any(b.endswith(".png") for b in got), f"a picture came: {got}")
 got = say("cari di google siapa itu Raisa Andriana dan tunjukkan gambarnya", None, seconds=500)
 found = [m[2]["body"] for m in my.shown(home) if m[2].get("msgtype") == "m.image" and m[1] == BOT and "\nhttp" in m[2]["body"]]
 ok(found, f"pictures from the web: {found}")
+
+
+def pdf(*pages):
+    """a PDF with one line on each page, by hand"""
+    objects = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Count {len(pages)}/Kids[{' '.join(f'{4 + 2 * i} 0 R' for i in range(len(pages)))}]>>", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
+    for i, text in enumerate(pages):
+        stream = f"BT /F1 12 Tf 72 700 Td ({text}) Tj ET"
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>", f"<</Length {len(stream)}>>\nstream\n{stream}\nendstream"]
+    out, at = "%PDF-1.4\n", []
+    for i, o in enumerate(objects):
+        at.append(len(out))
+        out += f"{i + 1} 0 obj\n{o}\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010} 00000 n \n" for a in at)
+    return (out + f"trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").encode()
+
+
+# the person's own documents: found by their words, with the page
+papers = os.path.join(ROOT, "data", "uji-dokumen")
+os.makedirs(papers, exist_ok=True)
+open(os.path.join(papers, "Vesikel otak.pdf"), "wb").write(pdf("Pendahuluan: vesikel ekstraseluler dan sawar darah otak.", "Hasil: pada model Transwell, 37,4 persen vesikel menembus dalam 24 jam.", "Daftar pustaka."))
+open(os.path.join(papers, "Resep.txt"), "w").write("Soto: kunyit, serai, ayam.")
+open(os.path.join(papers, "rusak.pdf"), "wb").write(b"%PDF-1.4 rusak")
+page("dokumen", {"do": "tambah", "path": os.path.abspath(papers)})
+got = until("the documents are read", lambda: (lambda p: p["files"] == 2 and not p["left"] and p)(page("semua")["papers"]), 90)
+ok(got and [b["name"] for b in got["bad"]] == ["rusak.pdf"], f"the documents are read: {got}")
+got = say("menurut dokumen saya, berapa persen vesikel yang menembus di model Transwell dalam 24 jam?", r"37[,.]4", seconds=500)
+ok(any("Vesikel otak.pdf, hal. 2" in b for b in got), "with the file and its page")
+got = say("menurut dokumen saya, siapa penulis jurnalnya dan tahun berapa terbit?", None, seconds=500)
+print("what does not stand there:", got, flush=True)
+got = say("tahun berapa Candi Borobudur ditemukan kembali oleh Raffles?", r"18\d\d", seconds=500)
+print("a fact of the world:", got, flush=True)
 # what each place to search brings here (src/asisten/search.rs), and then the question itself
 exe = os.path.join(ROOT, "HomeSuite-Server" + (".exe" if os.name == "nt" else ""))
 print(subprocess.run([exe, "--asisten-uji", "cari", "9414", "presiden Indonesia sekarang"], capture_output=True, text=True, encoding="utf-8", timeout=200).stdout, flush=True)
