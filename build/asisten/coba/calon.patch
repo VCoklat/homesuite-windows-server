@@ -130,7 +130,7 @@ index b964e00..9282142 100644
                      self.with(|d| {
                          d.settings.online.retain(|o| o.id != id);
 diff --git a/launcher/src/asisten/papers.rs b/launcher/src/asisten/papers.rs
-index 98ac7a3..fb30a70 100644
+index 98ac7a3..b63c8e9 100644
 --- a/launcher/src/asisten/papers.rs
 +++ b/launcher/src/asisten/papers.rs
 @@ -1,7 +1,7 @@
@@ -315,7 +315,7 @@ index 98ac7a3..fb30a70 100644
                  let p = &all[*of];
                  let page = if p.pages.len() > 1 { page + 1 } else { 0 };
                  let more = 1.0 / (3.0 + i as f64);
-@@ -429,12 +461,57 @@ impl Papers {
+@@ -429,12 +461,65 @@ impl Papers {
                          name: p.name().to_string(),
                          page,
                          text: text.to_string(),
@@ -345,10 +345,18 @@ index 98ac7a3..fb30a70 100644
 +                if *path != f.path || *page != f.page || *a >= to || *b <= from {
 +                    continue;
 +                }
++                // only whole sentences go: one that is cut in two by the other piece's edge is whole here
 +                if *a <= from {
-+                    from = (*b).min(to);
++                    let b = (*b).min(to);
++                    let shared = &f.text[from - f.at..b - f.at];
++                    from += if shared.trim_end().ends_with(['.', '!', '?']) || b == to {
++                        shared.len()
++                    } else {
++                        shared.rfind(". ").map_or(0, |i| i + 2)
++                    };
 +                } else {
-+                    to = *a;
++                    let rest = &f.text[*a - f.at..to - f.at];
++                    to = rest.find(". ").map_or(to, |i| a + i + 1);
 +                }
 +            }
 +            let whole = (from, to) == (f.at, f.at + f.text.len());
@@ -373,7 +381,7 @@ index 98ac7a3..fb30a70 100644
          let mut of: std::collections::HashMap<String, usize> = Default::default();
          out.retain(|f| {
              let n = of.entry(f.path.clone()).or_default();
-@@ -485,11 +562,11 @@ fn walk(at: &Path, deep: usize, out: &mut Vec<(String, u64, u64)>) {
+@@ -485,11 +570,11 @@ fn walk(at: &Path, deep: usize, out: &mut Vec<(String, u64, u64)>) {
  }
  
  fn read(path: &Path) -> Result<Vec<String>, String> {
@@ -387,7 +395,7 @@ index 98ac7a3..fb30a70 100644
          vec![docs::read(&name, &b, MOST_TEXT)?]
      };
      let mut room = MOST_TEXT;
-@@ -505,14 +582,15 @@ fn read(path: &Path) -> Result<Vec<String>, String> {
+@@ -505,14 +590,15 @@ fn read(path: &Path) -> Result<Vec<String>, String> {
  
  /// Some PDFs make the reader fall over, and in a finished program that takes the whole of it along: so another one of
  /// the same reads, and falls alone.
@@ -406,7 +414,7 @@ index 98ac7a3..fb30a70 100644
          .stdout(Stdio::piped())
          .stderr(Stdio::null());
      #[cfg(windows)]
-@@ -522,12 +600,7 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
+@@ -522,12 +608,7 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
          c.creation_flags(0x0800_0000 | 0x0000_4000);
      }
      let mut c = c.spawn().map_err(|e| e.to_string())?;
@@ -419,7 +427,7 @@ index 98ac7a3..fb30a70 100644
      let got = std::thread::spawn(move || {
          let mut s = vec![];
          let _ = from.read_to_end(&mut s);
-@@ -545,7 +618,6 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
+@@ -545,7 +626,6 @@ fn pages_apart(b: &[u8]) -> Result<Vec<String>, String> {
              }
          }
      };
@@ -427,7 +435,7 @@ index 98ac7a3..fb30a70 100644
      let s = got.join().unwrap_or_default();
      ok.then(|| serde_json::from_slice(&s).ok())
          .flatten()
-@@ -579,11 +651,10 @@ fn tidy(p: &str) -> String {
+@@ -579,11 +659,10 @@ fn tidy(p: &str) -> String {
  }
  
  /// --asisten-uji pdf: a PDF comes in, its pages go out
@@ -442,7 +450,7 @@ index 98ac7a3..fb30a70 100644
      // deep trees of objects need room
      let t = std::thread::Builder::new()
          .stack_size(64 << 20)
-@@ -597,7 +668,11 @@ pub fn main() -> i32 {
+@@ -597,7 +676,11 @@ pub fn main() -> i32 {
      }
  }
  
@@ -455,7 +463,7 @@ index 98ac7a3..fb30a70 100644
  /// What an Indonesian word may come from: "penelitian" -> "teliti" among others. Only guesses: two words belong together
  /// when they share one, so a wrong guess does no harm by itself
  fn roots(w: &str) -> Vec<String> {
-@@ -620,6 +695,9 @@ fn roots(w: &str) -> Vec<String> {
+@@ -620,6 +703,9 @@ fn roots(w: &str) -> Vec<String> {
              }
          }
      }
@@ -465,7 +473,7 @@ index 98ac7a3..fb30a70 100644
      for x in ends {
          let mut add = |r: String| {
              if r.len() >= 4 && !l.contains(&r) {
-@@ -634,6 +712,10 @@ fn roots(w: &str) -> Vec<String> {
+@@ -634,6 +720,10 @@ fn roots(w: &str) -> Vec<String> {
              for p in ["ber", "ter", "per", "di", "ke", "se"] {
                  if let Some(r) = x.strip_prefix(p) {
                      add(r.into());
@@ -476,7 +484,7 @@ index 98ac7a3..fb30a70 100644
                  }
              }
              for p in ["me", "pe"] {
-@@ -668,7 +750,8 @@ fn roots(w: &str) -> Vec<String> {
+@@ -668,7 +758,8 @@ fn roots(w: &str) -> Vec<String> {
      l
  }
  
@@ -486,7 +494,7 @@ index 98ac7a3..fb30a70 100644
  fn cut(page: &str) -> Vec<&str> {
      let mut out = vec![];
      let mut rest = page;
-@@ -725,6 +808,11 @@ fn terms(s: &str) -> Vec<String> {
+@@ -725,6 +816,11 @@ fn terms(s: &str) -> Vec<String> {
          "gimana",
          "mengapa",
          "kenapa",
@@ -498,7 +506,7 @@ index 98ac7a3..fb30a70 100644
          "dalam",
          "pada",
          "untuk",
-@@ -1081,6 +1169,43 @@ impl Asisten {
+@@ -1081,6 +1177,43 @@ impl Asisten {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -542,7 +550,7 @@ index 98ac7a3..fb30a70 100644
  
      #[test]
      fn letters_of_all_kinds() {
-@@ -1133,6 +1258,20 @@ mod tests {
+@@ -1133,6 +1266,20 @@ mod tests {
              assert!(same(a, b), "{a} {b}");
          }
          for (a, b) in [
@@ -563,7 +571,7 @@ index 98ac7a3..fb30a70 100644
              ("makan", "makna"),
              ("beras", "keras"),
              ("sekolah", "kolam"),
-@@ -1144,6 +1283,31 @@ mod tests {
+@@ -1144,6 +1291,32 @@ mod tests {
          }
      }
  
@@ -586,7 +594,8 @@ index 98ac7a3..fb30a70 100644
 +            p.look(&[isi.to_string_lossy().into_owned()]);
 +            let l = p.search("ukuran eksosom", None, 8, 8);
 +            let n_of = |w: &str| l.iter().filter(|f| f.text.contains(w)).count();
-+            assert_eq!((n_of("150 nm"), n_of("di darah")), (1, 1), "{n}: {l:?}");
++            let one = "Ukuran eksosom adalah 30 sampai 150 nm.";
++            assert_eq!((n_of(one), n_of("di darah")), (1, 1), "{n}: {l:?}");
 +            assert!(l.iter().all(|f| page.contains(&f.text)));
 +        }
 +        let _ = std::fs::remove_dir_all(&d);
