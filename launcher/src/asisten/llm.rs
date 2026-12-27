@@ -190,7 +190,12 @@ fn ask_in_form(
         let t = &v["timings"];
         if let Some(s) = t["predicted_per_second"].as_f64() {
             said.speed = s;
-            said.reading = t["prompt_per_second"].as_f64().unwrap_or(0.0);
+            // a few words after a long talk that it still knows tell nothing about its speed
+            let much = t["prompt_n"].as_u64().map_or(true, |n| n >= 300);
+            said.reading = t["prompt_per_second"]
+                .as_f64()
+                .filter(|_| much)
+                .unwrap_or(0.0);
             said.tokens = t["predicted_n"].as_u64().unwrap_or(said.tokens);
         }
         Ok(true)

@@ -219,13 +219,7 @@ fn fit(msgs: &mut Vec<Value>, most: usize) {
             msgs[i]["content"] = json!(t);
         }
     }
-    while all(msgs) > most && msgs.len() > 3 {
-        // the first pair after the rules; what follows must begin with the person again
-        msgs.remove(1);
-        while msgs.len() > 2 && msgs[1]["role"] != "user" {
-            msgs.remove(1);
-        }
-    }
+    forget_old(msgs, most);
     // one message too long by itself (a document): its middle goes
     if all(msgs) > most {
         let over = (all(msgs) - most) * 3;
@@ -233,6 +227,17 @@ fn fit(msgs: &mut Vec<Value>, most: usize) {
             if let Some(t) = m["content"].as_str().map(str::to_string) {
                 m["content"] = json!(docs::cut(&t, t.len().saturating_sub(over).max(2000)));
             }
+        }
+    }
+}
+
+/// the oldest of a talk goes, until the rest takes no more than this
+fn forget_old(msgs: &mut Vec<Value>, most: usize) {
+    while msgs.iter().map(tokens).sum::<usize>() > most && msgs.len() > 3 {
+        // the first pair after the rules; what follows must begin with the person again
+        msgs.remove(1);
+        while msgs.len() > 2 && msgs[1]["role"] != "user" {
+            msgs.remove(1);
         }
     }
 }
@@ -1123,6 +1128,8 @@ pub(super) struct Draft<'a> {
     gap: f32,
 }
 
+/// how much of a talk (tokens) is read again where the model reads slowly
+const TALK_WHERE_SLOW: usize = 2000;
 const THINKS: &str = "*Berpikir…*";
 const READS: &str = "Membaca percakapan…";
 
@@ -2261,6 +2268,11 @@ impl Asisten {
         if msgs.len() < 2 {
             return Err("pesannya kosong".into());
         }
+        if mind.local && self.engine.slow_reader() {
+            // what was said long ago is not worth minutes of waiting
+            let most = tokens(&msgs[0]) + TALK_WHERE_SLOW;
+            forget_old(&mut msgs, most);
+        }
         // the person's own words, for what may be typed into a page without a question: not the time that stands in
         // front of them, and not what is put behind them here
         let words: String = msgs
@@ -2368,6 +2380,9 @@ impl Asisten {
                     r => break r?,
                 }
             };
+            if mind.local {
+                self.engine.read_at(said.reading);
+            }
             settle(&mut said, &tools);
             if tells() {
                 let l: Vec<String> = said
@@ -3152,6 +3167,21 @@ mod tests {
 
     fn say(id: &str, who: &str, body: &str) -> Value {
         json!({"type": "m.room.message", "event_id": id, "sender": who, "origin_server_ts": 1798182600000i64, "content": {"msgtype": "m.text", "body": body}})
+    }
+
+    #[test]
+    fn a_long_talk_where_it_reads_slowly() {
+        let mut l = vec![json!({"role": "system", "content": "aturan"})];
+        for i in 0..20 {
+            l.push(json!({"role": "user", "content": format!("{i} {}", "kata ".repeat(100))}));
+            l.push(json!({"role": "assistant", "content": "jawaban ".repeat(50)}));
+        }
+        l.push(json!({"role": "user", "content": "x".repeat(9000)}));
+        let last = l.last().cloned();
+        forget_old(&mut l, 1500);
+        // the question itself stays whole, however long it is
+        assert!(l.len() <= 4 && l[0]["role"] == "system" && l[1]["role"] == "user");
+        assert_eq!(l.last().cloned(), last);
     }
 
     #[test]

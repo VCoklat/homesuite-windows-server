@@ -19,6 +19,9 @@ use crate::util::{hidden_command, random_token};
 /// it writes at least this many tokens a second, or the next smaller one is tried
 pub const FAST: f64 = 15.0;
 
+/// a graphics card with less room than this (MB) is an old or a small one
+const SMALL: u32 = 5500;
+
 const TRYING: &str = "Saya sedang mencoba model mana yang paling cocok untuk laptop ini, jadi belum bisa menjawab. Beberapa menit lagi saya kabari di sini";
 
 /// what counts as fast enough here; build/asisten/nyata.py asks for less where there is no graphics card
@@ -288,6 +291,8 @@ pub struct State {
     pub speeds: BTreeMap<String, f64>,
     /// models that are faster here without their helper
     pub alone: Vec<String>,
+    /// how many tokens a second it reads, as last seen; 0: not known yet
+    pub reads: f64,
     /// its memory was too full once: more of it is left free
     pub spare: bool,
     /// why the graphics card is not used, if there is one
@@ -356,6 +361,7 @@ impl Engine {
             st: Mutex::new(State {
                 speeds: serde_json::from_value(known["speeds"].clone()).unwrap_or_default(),
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
+                reads: known["reads"].as_f64().unwrap_or(0.0),
                 spare: known["spare"].as_bool().unwrap_or(false),
                 no_card: known["no_card"].as_str().unwrap_or("").into(),
                 ..State::default()
@@ -610,6 +616,23 @@ impl Engine {
         }
     }
 
+    /// it read so fast just now
+    pub fn read_at(&self, speed: f64) {
+        if speed > 0.0 {
+            let was = self.state().reads;
+            self.set(|s| s.reads = speed.round());
+            if (was - speed).abs() > was * 0.2 {
+                self.note();
+            }
+        }
+    }
+
+    /// does it take minutes here to read a long talk?
+    pub fn slow_reader(&self) -> bool {
+        let r = self.state().reads;
+        r > 0.0 && r < 250.0
+    }
+
     /// Leaves more of the graphics card's memory free, for the screen and what else needs it. false: it does already.
     fn leave_more(&self) -> bool {
         if self.state().spare {
@@ -657,7 +680,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "spare": s.spare, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -724,7 +747,18 @@ impl Engine {
                 .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
         } else {
             if card {
-                let free = if self.state().spare { "1000" } else { "300" };
+                let small = self.room() < SMALL;
+                let free = match (self.state().spare, small) {
+                    (true, _) => "1000",
+                    (_, true) => "600",
+                    _ => "300",
+                };
+                if small {
+                    // Windows takes the card away from whoever keeps it busy for two seconds at a stretch ("device
+                    // lost"): it gets its work in small pieces. 320: a picture (280) has to fit into one of them.
+                    c.env("GGML_VK_MAX_NODES_PER_SUBMIT", "10")
+                        .args(["-b", "512", "-ub", "320"]);
+                }
                 // as much on the graphics card as fits, leaving a little for the screen
                 c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"])
                     // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
@@ -1155,6 +1189,7 @@ impl Engine {
             r => r?,
         };
         println!("{id}: {:.1} tokens a second, reads {reading:.0}", r.speed);
+        self.read_at(reading);
         Ok(r.speed)
     }
 
