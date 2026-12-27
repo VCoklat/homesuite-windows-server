@@ -1,6 +1,6 @@
 // WhatsApp calls. The page speaks and listens over WebRTC, with the browser's own echo cancellation; HomeSuite makes
 // the call itself with the linked device (build/whatsapp/hscalls on the PC). Nothing is asked and nothing runs until a
-// WhatsApp chat with one person is opened, or somebody calls.
+// WhatsApp chat is opened, or somebody calls. Pictures are H.264 all the way, as WhatsApp has them.
 import { NonNullCachedEventDispatcher } from "@/util/eventdispatcher.ts"
 import { isMobileDevice } from "@/util/ismobile.ts"
 import type Client from "./client.ts"
@@ -8,13 +8,40 @@ import type { RoomID } from "./types"
 
 export type CallState = "calling" | "ringing" | "connecting" | "active" | "ended"
 
+/** somebody in a call, or who could be */
+export interface CallPerson {
+	id: string
+	name: string
+	number?: string
+	/** takes part now; otherwise the phone rings, or was not taken */
+	here?: boolean
+	muted?: boolean
+	/** the place of the picture, from 1 */
+	slot?: number
+	/** so many quarters clockwise and the picture stands upright */
+	turn?: number
+}
+
+/** the choice of people, before a call to a group or in the middle of one */
+export interface CallChoice {
+	roomID: RoomID
+	/** undefined: to ask one more person to join */
+	start?: { video: boolean }
+}
+
 export interface CallInfo {
 	roomID: RoomID
 	incoming: boolean
 	/** answered or begun on this device */
 	taken: boolean
-	/** the other person wanted to show a picture too: here there is only sound */
+	/** it began as a video call */
 	video: boolean
+	group?: boolean
+	people?: CallPerson[]
+	/** what this device's camera shows, while it is on */
+	camera?: MediaStreamTrack
+	/** something to say that is no end of the call */
+	hint?: string
 	state: CallState
 	reason?: string
 	/** when the talking began (this device's clock) */
@@ -29,7 +56,7 @@ export interface CallInfo {
 }
 
 interface Said {
-	t: "state" | "answer" | "error"
+	t: "state" | "answer" | "error" | "invited"
 	id?: string
 	state?: CallState
 	reason?: string
@@ -37,6 +64,14 @@ interface Said {
 	for?: number
 	video?: boolean
 	sdp?: string
+	group?: boolean
+	people?: CallPerson[]
+	who?: string
+}
+
+export interface CallAnswer {
+	can: boolean
+	group?: boolean
 }
 
 /** the message about a call, as the bridge writes it */
@@ -51,6 +86,16 @@ const KEPT = "hs_call"
 const RINGS = 75_000
 /** the server keeps a call for so long without its page */
 const GIVE_UP = 20_000
+/** so many pictures at once; the server has as many */
+const PLACES = 4
+/** enough for a phone's screen, and for a network at home */
+const CAMERA_BITS = 700_000
+const CAMERA = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20, max: 24 } }
+
+/** the browser's way to pack H.264 as WhatsApp does; none: no pictures here */
+const h264 = () => (window.RTCRtpReceiver?.getCapabilities?.("video")?.codecs ?? []).filter(codec =>
+	/h264/i.test(codec.mimeType) && /packetization-mode=1/.test(codec.sdpFmtpLine ?? "")
+	&& /profile-level-id=42/i.test(codec.sdpFmtpLine ?? ""))
 
 /** a sound made here: there is nothing to download, and it can be ended at any moment */
 class Tone {
@@ -104,7 +149,13 @@ class Tone {
 
 export default class Calls {
 	readonly current = new NonNullCachedEventDispatcher<CallInfo | null>(null)
-	readonly #can = new Map<RoomID, { at: number, can: Promise<boolean> }>()
+	readonly choice = new NonNullCachedEventDispatcher<CallChoice | null>(null)
+	/** what the places show, in their order */
+	readonly pictures: MediaStreamTrack[] = []
+	readonly canShow = h264().length > 0
+	readonly #can = new Map<RoomID, { at: number, can: Promise<CallAnswer> }>()
+	#facing: "user" | "environment" = "user"
+	#hint?: ReturnType<typeof setTimeout>
 	readonly #seen = new Set<string>()
 	readonly #tone = new Tone()
 	#id = ""
@@ -119,7 +170,7 @@ export default class Calls {
 	constructor(private readonly client: Client) {}
 
 	/** can this chat be called? Asked once in ten minutes at most */
-	can(roomID: RoomID): Promise<boolean> {
+	can(roomID: RoomID): Promise<CallAnswer> {
 		const known = this.#can.get(roomID)
 		if (known && Date.now() - known.at < 600_000) {
 			return known.can
@@ -129,18 +180,28 @@ export default class Calls {
 		return can
 	}
 
-	async #ask(roomID: RoomID): Promise<boolean> {
+	async #ask(roomID: RoomID): Promise<CallAnswer> {
 		if (!window.isSecureContext || !window.RTCPeerConnection || !navigator.mediaDevices) {
-			return false
+			return { can: false }
 		}
 		try {
 			const params = new URLSearchParams({ user: this.client.userID, room: roomID })
 			const resp = await fetch(`_gomuks/hs-call/check?${params}`)
-			return resp.ok && (await resp.json()).can === true
+			return resp.ok ? await resp.json() as CallAnswer : { can: false }
 		} catch {
 			this.#can.delete(roomID)
-			return false
+			return { can: false }
 		}
+	}
+
+	/** who can be called in this group, or asked to join */
+	async people(roomID: RoomID): Promise<CallPerson[]> {
+		const params = new URLSearchParams({ user: this.client.userID, room: roomID })
+		const resp = await fetch(`_gomuks/hs-call/people?${params}`)
+		if (!resp.ok) {
+			throw new Error(resp.statusText)
+		}
+		return await resp.json()
 	}
 
 	get #sameCall() {
@@ -153,17 +214,28 @@ export default class Calls {
 		}
 	}
 
-	async start(roomID: RoomID) {
+	#tellHint(hint: string) {
+		clearTimeout(this.#hint)
+		this.#set({ hint })
+		this.#hint = setTimeout(() => this.#set({ hint: undefined }), 6000)
+	}
+
+	/** who: people of a group */
+	async start(roomID: RoomID, video = false, who: string[] = []) {
 		if (this.current.current && this.current.current.state !== "ended") {
 			return
 		}
 		this.#clear()
 		this.#allowSound()
 		this.current.emit({
-			roomID, incoming: false, taken: true, video: false, state: "calling", muted: false, away: false,
+			roomID, incoming: false, taken: true, video, state: "calling", muted: false, away: false,
 		})
 		if (await this.#listen()) {
-			this.#connect(new URLSearchParams({ user: this.client.userID, room: roomID }))
+			const camera = video && await this.#look()
+			this.#connect(new URLSearchParams({
+				user: this.client.userID, room: roomID,
+				...camera ? { video: "1" } : {}, ...who.length ? { who: who.join(",") } : {},
+			}))
 		}
 	}
 
@@ -205,7 +277,7 @@ export default class Calls {
 		}
 	}
 
-	async accept() {
+	async accept(video = false) {
 		const call = this.current.current
 		if (!call?.incoming || call.taken) {
 			return
@@ -214,8 +286,9 @@ export default class Calls {
 		this.#allowSound()
 		this.#set({ taken: true, state: "connecting" })
 		if (await this.#listen()) {
+			const camera = video && await this.#look()
 			await this.#offer()
-			this.#say({ t: "accept" })
+			this.#say({ t: "accept", on: !!camera })
 		}
 	}
 
@@ -265,6 +338,69 @@ export default class Calls {
 		this.#keep()
 	}
 
+	/** the camera on or off, in the middle of a call too */
+	async show(on: boolean) {
+		if (on && !await this.#look()) {
+			return
+		} else if (!on) {
+			this.#blind()
+		}
+		this.#say({ t: "camera", on })
+	}
+
+	/** phones: the camera on the other side */
+	async flip() {
+		this.#facing = this.#facing === "user" ? "environment" : "user"
+		await this.#look()
+	}
+
+	/** opens the camera. False: it may not be used, and the call goes on without */
+	async #look(): Promise<boolean> {
+		if (!this.canShow) {
+			this.#tellHint("Browser ini tidak bisa mengirim video")
+			return false
+		}
+		// most phones open one camera at a time
+		this.current.current?.camera?.stop()
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({ video: { ...CAMERA, facingMode: this.#facing } })
+			const track = stream.getVideoTracks()[0]
+			const call = this.current.current
+			if (!call || call.state === "ended") {
+				track.stop()
+				return false
+			}
+			track.contentHint = "motion"
+			this.#set({ camera: track })
+			await this.#eye()?.replaceTrack(track)
+			return true
+		} catch (err) {
+			console.warn("No camera", err)
+			this.#blind()
+			this.#tellHint("Kamera belum diizinkan atau sedang dipakai")
+			return false
+		}
+	}
+
+	#blind() {
+		this.current.current?.camera?.stop()
+		this.#set({ camera: undefined })
+		this.#eye()?.replaceTrack(null).catch(() => {})
+	}
+
+	#eye() {
+		return this.#pc?.getTransceivers().find(way => way.receiver.track.kind === "video")?.sender
+	}
+
+	get mirrored() {
+		return this.#facing === "user"
+	}
+
+	invite(person: CallPerson) {
+		this.#say({ t: "invite", who: person.id })
+		this.#tellHint(`Mengundang ${person.name}…`)
+	}
+
 	/** phones: the loudspeaker or the earpiece. Chrome shows them as microphones, and the sound follows */
 	async loud(on: boolean) {
 		const wanted = await this.#ways().then(ways => on ? ways.speaker : ways.ear)
@@ -312,7 +448,7 @@ export default class Calls {
 		}
 	}
 
-	#say(msg: { t: string, on?: boolean, sdp?: string }) {
+	#say(msg: { t: string, on?: boolean, sdp?: string, who?: string }) {
 		if (this.#ws?.readyState === WebSocket.OPEN) {
 			this.#ws.send(JSON.stringify(msg))
 		}
@@ -358,6 +494,13 @@ export default class Calls {
 		if (msg.t === "answer" && msg.sdp) {
 			this.#pc?.setRemoteDescription({ type: "answer", sdp: msg.sdp })
 				.catch(err => console.error("Failed to take the answer", err))
+		} else if (msg.t === "invited") {
+			if (msg.reason) {
+				this.#tellHint("Tidak bisa diundang. Coba lagi, atau undang dari HP.")
+			}
+		} else if (msg.t === "error" && msg.reason === "camera") {
+			this.#blind()
+			this.#tellHint("Video belum bisa dinyalakan di panggilan ini")
 		} else if (msg.t === "error") {
 			console.warn("The call has no sound:", msg.reason)
 		} else if (msg.t === "state" && msg.state) {
@@ -375,12 +518,13 @@ export default class Calls {
 				} else if (ringsIn) {
 					this.current.emit({
 						roomID: ringsIn, incoming: true, taken: false, video: msg.video === true, state: "ringing",
-						muted: false, away: false,
+						muted: false, away: false, group: msg.group, people: msg.people,
 					})
 					this.#tone.play("ring")
 				}
 				return
 			}
+			this.#set({ group: msg.group, people: msg.people })
 			const before = this.current.current?.state
 			if (msg.state === before) {
 				return
@@ -409,7 +553,23 @@ export default class Calls {
 		this.#pc = pc
 		const mine = () => pc === this.#pc && this.current.current?.state !== "ended"
 		pc.addTrack(this.#mic!.getAudioTracks()[0], this.#mic!)
+		this.pictures.length = 0
+		if (this.canShow) {
+			// the places are there from the beginning: a camera that goes on needs no new agreement
+			const codecs = h264()
+			for (let i = 0; i < PLACES; i++) {
+				const way = pc.addTransceiver("video", i === 0
+					? { direction: "sendrecv", sendEncodings: [{ maxBitrate: CAMERA_BITS }] }
+					: { direction: "recvonly" })
+				way.setCodecPreferences(codecs)
+				this.pictures.push(way.receiver.track)
+			}
+			await this.#eye()?.replaceTrack(this.current.current?.camera ?? null)
+		}
 		pc.ontrack = evt => {
+			if (evt.track.kind !== "audio") {
+				return
+			}
 			this.#audio ??= new Audio()
 			this.#audio.autoplay = true
 			this.#audio.srcObject = new MediaStream([evt.track])
@@ -446,7 +606,7 @@ export default class Calls {
 		if (!call || call.state === "ended") {
 			return
 		}
-		this.#set({ state: "ended", reason, away: false })
+		this.#set({ state: "ended", reason, away: false, camera: undefined, people: undefined, hint: undefined })
 		this.#gone = setTimeout(() => this.current.emit(null), call.taken ? 4000 : 0)
 	}
 
@@ -461,6 +621,9 @@ export default class Calls {
 		this.#pc = undefined
 		this.#mic?.getTracks().forEach(track => track.stop())
 		this.#mic = undefined
+		this.current.current?.camera?.stop()
+		this.#facing = "user"
+		this.choice.emit(null)
 		if (this.#audio) {
 			this.#audio.srcObject = null
 		}

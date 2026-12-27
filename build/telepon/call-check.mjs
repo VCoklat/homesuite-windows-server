@@ -81,6 +81,57 @@ else {
 	})
 	ok(again, "held back, it says so, and a press plays it")
 }
+if (!old) {
+	await page.evaluate(() => calls.hangUp())
+	await wait(5000)
+	// a group, with pictures: everybody there gives ours back
+	if (await page.evaluate(() => calls.canShow)) {
+		const state = () => page.evaluate(() => { const c = calls.current.current; return c && { state: c.state, group: c.group, camera: !!c.camera, people: c.people, hint: c.hint } })
+		const frames = (slot) => page.evaluate(async (slot) => {
+			const v = document.createElement("video")
+			v.muted = true
+			v.srcObject = new MediaStream([calls.pictures[slot - 1]])
+			v.play().catch(() => {})
+			await new Promise((r) => setTimeout(r, 2500))
+			const canvas = new OffscreenCanvas(32, 32), c = canvas.getContext("2d")
+			if (v.videoWidth) c.drawImage(v, 0, 0, 32, 32)
+			const colors = new Set(new Uint32Array(c.getImageData(0, 0, 32, 32).data.buffer)).size
+			return { size: `${v.videoWidth}x${v.videoHeight}`, frames: v.getVideoPlaybackQuality().totalVideoFrames, colors }
+		}, slot)
+		await page.evaluate(() => calls.start("!grup1:x", true, ["budi", "cici"]))
+		await page.waitForFunction(() => calls.current.current?.people?.filter((p) => p.slot).length === 3, null, { timeout: 20000 }).catch(() => {})
+		console.log(JSON.stringify(await state()))
+		const seen = (await state()).people.filter((p) => p.slot)
+		ok((await state()).group && seen.some((p) => p.id === "budi") && seen.some((p) => p.id === "cici"), "a group call with the pictures of those in it")
+		for (const p of seen) {
+			const f = await frames(p.slot)
+			ok(f.frames > 10 && f.colors > 3, `${p.name}'s picture moves: ${JSON.stringify(f)}`)
+		}
+		await page.evaluate(() => calls.show(false))
+		await wait(1500)
+		ok(!(await state()).camera && !(await state()).people.some((p) => p.slot), "the camera off: the pictures go")
+		await page.evaluate(() => calls.show(true))
+		await page.waitForFunction(() => calls.current.current?.people?.some((p) => p.slot), null, { timeout: 10000 }).catch(() => {})
+		const back = (await state()).people.find((p) => p.slot)
+		ok(back && (await frames(back.slot)).frames > 10, "and on again")
+		// another network: the call goes on, with its pictures
+		await page.evaluate(() => links.at(-1).close())
+		await page.evaluate(() => calls.loud(true).catch(() => {}))
+		await page.evaluate(() => calls.hangUp())
+		await wait(5000)
+		// one with a single person, who asks for a picture; then somebody joins
+		const video = await (await fetch(`http://127.0.0.1:${PORT}/hs-call/ring-me?video`)).json()
+		await page.evaluate((note) => calls.look([{ roomID: "!a:b", content: { "com.homesuite.call": note } }]), video)
+		await page.waitForFunction(() => calls.current.current?.state === "ringing" && calls.current.current.video, null, { timeout: 10000 })
+		await page.evaluate(() => calls.accept(true))
+		await page.waitForFunction(() => calls.current.current?.people?.some((p) => p.slot), null, { timeout: 15000 }).catch(() => {})
+		const one = (await state()).people?.find((p) => p.slot)
+		ok(one && !(await state()).group && (await frames(one.slot)).frames > 10, "a video call that came in, taken with a picture")
+		await page.evaluate(() => calls.invite({ id: "budi", name: "Budi" }))
+		await page.waitForFunction(() => calls.current.current?.group, null, { timeout: 5000 }).catch(() => {})
+		ok((await state()).group && (await state()).people.some((p) => p.id === "budi"), "somebody was asked to join, and did")
+	} else ok(false, "this browser has no H.264")
+}
 await browser.close()
 server.kill()
 process.exit(bad ? 1 : 0)

@@ -758,6 +758,236 @@ div.hs-call {
 	}
 }
 
+/* pictures: the card grows, and the chat is behind it until it is made small again */
+div.hs-call.pictures, div.hs-call:has(> div.people) {
+	flex-wrap: wrap;
+}
+
+div.hs-call.pictures {
+	width: min(60rem, calc(100vw - 1rem));
+}
+
+div.hs-call > div.people {
+	order: -1;
+	flex: 1 0 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: .35rem;
+	max-height: 3.5rem;
+	overflow-y: auto;
+	font-size: .85rem;
+
+	> span {
+		padding: .1rem .6rem;
+		border-radius: 1rem;
+		border: 1px solid var(--border-color);
+		color: var(--secondary-text-color);
+
+		&.here {
+			color: var(--text-color);
+			border-color: #1fa855;
+		}
+	}
+}
+
+div.hs-call > div.gallery {
+	order: -2;
+	flex: 1 0 100%;
+	position: relative;
+	display: grid;
+	gap: .35rem;
+	height: min(70vh, 40rem);
+	grid-template-columns: 1fr;
+
+	&.of2 {
+		grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+	}
+
+	&.of3, &.of4 {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	> figure {
+		margin: 0;
+		position: relative;
+		overflow: hidden;
+		border-radius: .9rem;
+		background-color: #111;
+		container-type: size;
+		min-height: 0;
+
+		> video {
+			position: absolute;
+			left: 50%;
+			top: 50%;
+			width: 100cqw;
+			height: 100cqh;
+			object-fit: contain;
+			transform: translate(-50%, -50%);
+		}
+
+		&.turn1 > video, &.turn3 > video {
+			width: 100cqh;
+			height: 100cqw;
+		}
+
+		&.turn1 > video {
+			transform: translate(-50%, -50%) rotate(90deg);
+		}
+
+		&.turn2 > video {
+			transform: translate(-50%, -50%) rotate(180deg);
+		}
+
+		&.turn3 > video {
+			transform: translate(-50%, -50%) rotate(270deg);
+		}
+
+		&.mirrored > video {
+			transform: translate(-50%, -50%) scaleX(-1);
+		}
+
+		> figcaption {
+			position: absolute;
+			left: .5rem;
+			bottom: .5rem;
+			padding: .1rem .5rem;
+			border-radius: .5rem;
+			font-size: .8rem;
+			color: #fff;
+			background-color: rgb(0 0 0 / .5);
+		}
+	}
+
+	/* one's own picture is small, in the corner */
+	&:not(.of0) > figure.own {
+		position: absolute;
+		right: .5rem;
+		top: .5rem;
+		width: 7rem;
+		height: 7rem;
+		z-index: 1;
+		box-shadow: 0 2px 10px rgb(0 0 0 / .5);
+	}
+}
+
+@media (max-width: 30rem) {
+	div.hs-call.active > div.who {
+		flex: 1 0 60%;
+	}
+
+	div.hs-call.active {
+		flex-wrap: wrap;
+
+		> div.buttons {
+			flex: 1 0 100%;
+			justify-content: space-between;
+		}
+	}
+
+	#root:has(> div.hs-call.active) {
+		--hs-call-room: 9.5rem;
+	}
+}
+
+div.hs-call > div.buttons > button:is(.small, .hear) {
+	width: auto;
+	padding: 0 .9rem;
+	border-radius: 1.5rem;
+	font: inherit;
+}
+
+dialog.hs-call-people {
+	width: min(26rem, calc(100vw - 2rem));
+	max-height: 80vh;
+	box-sizing: border-box;
+	padding: 1rem;
+	border: 1px solid var(--border-color);
+	border-radius: 1.25rem;
+	background-color: var(--background-color);
+	color: var(--text-color);
+
+	&[open] {
+		display: flex;
+		flex-direction: column;
+		gap: .75rem;
+	}
+
+	&::backdrop {
+		background-color: rgb(0 0 0 / .4);
+	}
+
+	> h3 {
+		margin: 0;
+	}
+
+	> input {
+		padding: .6rem .8rem;
+		border: 1px solid var(--border-color);
+		border-radius: .75rem;
+		font: inherit;
+		color: inherit;
+		background-color: transparent;
+	}
+
+	> div.list {
+		flex: 1;
+		overflow-y: auto;
+
+		> label {
+			display: flex;
+			align-items: center;
+			gap: .75rem;
+			min-height: 2.75rem;
+			cursor: pointer;
+
+			> input {
+				width: 1.25rem;
+				height: 1.25rem;
+			}
+
+			> button {
+				order: 1;
+			}
+
+			> span {
+				flex: 1;
+				min-width: 0;
+			}
+
+			small {
+				display: block;
+				color: var(--secondary-text-color);
+			}
+		}
+	}
+
+	button {
+		padding: .5rem 1rem;
+		border: none;
+		border-radius: 1.25rem;
+		font: inherit;
+		color: inherit;
+		cursor: pointer;
+		background-color: var(--button-hover-color, rgb(128 128 128 / .2));
+
+		&.yes {
+			background-color: #1fa855;
+			color: #fff;
+
+			&:disabled {
+				opacity: .5;
+			}
+		}
+	}
+
+	> div.buttons {
+		display: flex;
+		justify-content: flex-end;
+		gap: .5rem;
+	}
+}
+
 @keyframes hs-ring {
 	50% {
 		transform: scale(1.12);
