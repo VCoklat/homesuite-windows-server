@@ -1,0 +1,239 @@
+diff --git a/launcher/src/asisten/papers.rs b/launcher/src/asisten/papers.rs
+index c6a7e25..e3b024d 100644
+--- a/launcher/src/asisten/papers.rs
++++ b/launcher/src/asisten/papers.rs
+@@ -204,6 +204,11 @@ impl Papers {
+         }
+         let mut hits: Vec<Hit> = vec![];
+         let (mut pieces, mut letters) = (0f64, 0f64);
++        let way = WAY.load(Ordering::Relaxed);
++        let by_root = way == 1 || way == 2;
++        let from: Vec<Vec<String>> = want.iter().map(|w| roots(w)).collect();
++        // what each word of the papers counts for each word asked for: worked out once
++        let mut known: std::collections::HashMap<String, Vec<f64>> = Default::default();
+         for p in &all {
+             let title: Vec<bool> = {
+                 let has = words(p.name());
+@@ -217,6 +222,25 @@ impl Papers {
+                     letters += piece.len() as f64;
+                     let mut count = vec![0f64; want.len()];
+                     for w in words(piece) {
++                        if by_root {
++                            if !known.contains_key(&w) {
++                                let r = roots(&w);
++                                let v = want
++                                    .iter()
++                                    .zip(&from)
++                                    .map(|(t, f)| match () {
++                                        _ if alike(t, &w) => 1.0,
++                                        _ if f.iter().any(|x| r.contains(x)) => 0.8,
++                                        _ => 0.0,
++                                    })
++                                    .collect();
++                                known.insert(w.clone(), v);
++                            }
++                            for (c, x) in count.iter_mut().zip(&known[&w]) {
++                                *c += x;
++                            }
++                            continue;
++                        }
+                         for (k, t) in want.iter().enumerate() {
+                             if alike(t, &w) {
+                                 count[k] += 1.0;
+@@ -253,7 +277,7 @@ impl Papers {
+                 });
+                 // all of the words count for more than one of them many times
+                 let share =
+-                    h.count.iter().filter(|c| **c >= 1.0).count() as f64 / want.len() as f64;
++                    h.count.iter().filter(|c| **c >= 0.8).count() as f64 / want.len() as f64;
+                 Found {
+                     path: h.paper.path.clone(),
+                     name: h.paper.name().to_string(),
+@@ -427,6 +451,78 @@ pub fn main() -> i32 {
+ }
+ 
+ /// pieces of a page, each to the end of a sentence or a line where there is one
++/// trial: 0 as it is, 1 with word roots, 2 with roots and pieces that overlap, 3 overlap alone
++pub static WAY: AtomicUsize = AtomicUsize::new(0);
++
++/// What an Indonesian word may come from: "penelitian" -> "teliti" among others. Only guesses: two words belong together
++/// when they share one, so a wrong guess does no harm by itself
++fn roots(w: &str) -> Vec<String> {
++    let mut l = vec![w.to_string()];
++    if !w.is_ascii() || w.len() < 6 || w.starts_with(|c: char| c.is_ascii_digit()) {
++        return l;
++    }
++    let mut ends = vec![w.to_string()];
++    for e in ["nya", "lah", "kah", "ku", "mu"] {
++        if let Some(r) = w.strip_suffix(e).filter(|r| r.len() >= 5) {
++            ends.push(r.into());
++            break;
++        }
++    }
++    for x in ends.clone() {
++        for e in ["kan", "an", "i"] {
++            if let Some(r) = x.strip_suffix(e).filter(|r| r.len() >= 5) {
++                ends.push(r.into());
++            }
++        }
++    }
++    for x in ends {
++        let mut add = |r: String| {
++            if r.len() >= 4 && !l.contains(&r) {
++                l.push(r);
++            }
++        };
++        add(x.clone());
++        for first in ["", "di", "ke", "se", "ter", "mem", "ber"] {
++            let Some(x) = x.strip_prefix(first) else {
++                continue;
++            };
++            for p in ["ber", "ter", "per", "di", "ke", "se"] {
++                if let Some(r) = x.strip_prefix(p) {
++                    add(r.into());
++                }
++            }
++            for p in ["me", "pe"] {
++                let Some(r) = x.strip_prefix(p) else { continue };
++                let vowel = |r: &str| r.starts_with(['a', 'i', 'u', 'e', 'o']);
++                if let Some(r) = r.strip_prefix("ny") {
++                    add(format!("s{r}"));
++                } else if let Some(r) = r.strip_prefix("ng") {
++                    add(r.into());
++                    if vowel(r) {
++                        add(format!("k{r}"));
++                    }
++                } else if let Some(r) = r.strip_prefix('m') {
++                    if vowel(r) {
++                        add(format!("p{r}"));
++                        add(format!("m{r}"));
++                    } else {
++                        add(r.into());
++                    }
++                } else if let Some(r) = r.strip_prefix('n') {
++                    if vowel(r) {
++                        add(format!("t{r}"));
++                    } else {
++                        add(r.into());
++                    }
++                } else if r.starts_with(['l', 'r', 'w', 'y']) {
++                    add(r.into());
++                }
++            }
++        }
++    }
++    l
++}
++
+ fn cut(page: &str) -> Vec<&str> {
+     let mut out = vec![];
+     let mut rest = page;
+@@ -442,7 +538,16 @@ fn cut(page: &str) -> Vec<&str> {
+             .filter(|i| *i > PIECE / 2)
+             .map_or(at, |i| i + 1);
+         out.push(&rest[..to]);
+-        rest = &rest[to..];
++        let mut next = to;
++        if WAY.load(Ordering::Relaxed) >= 2 {
++            // the end of this piece begins the next one, too
++            let mut from = to - 180;
++            while !rest.is_char_boundary(from) {
++                from += 1;
++            }
++            next = rest[from..to].find(' ').map_or(from, |i| from + i + 1);
++        }
++        rest = &rest[next..];
+     }
+     if !rest.trim().is_empty() {
+         out.push(rest);
+@@ -745,6 +850,90 @@ impl Asisten {
+ mod tests {
+     use super::*;
+ 
++    /// UJI=<folder with isi/*.txt and tanya.json [{q}]>: the 50 best pieces for each question, the four ways
++    #[test]
++    #[ignore]
++    fn uji_cari() {
++        let d = PathBuf::from(std::env::var("UJI").unwrap());
++        let q: Vec<String> =
++            serde_json::from_slice(&std::fs::read(d.join("tanya.json")).unwrap()).unwrap();
++        let p = Papers::new(d.join("simpan"));
++        p.look(&[d.join("isi").to_string_lossy().into_owned()]);
++        for way in 0..4 {
++            WAY.store(way, Ordering::Relaxed);
++            let t = std::time::Instant::now();
++            let l: Vec<Value> = q
++                .iter()
++                .map(|q| {
++                    let l = p.search(q, None, 50, 50);
++                    json!(l
++                        .iter()
++                        .map(|f| json!([f.name, f.text, f.score]))
++                        .collect::<Vec<_>>())
++                })
++                .collect();
++            let ms = t.elapsed().as_secs_f64() * 1000.0 / q.len() as f64;
++            println!("way {way}: {ms:.1} ms a question, {}", p.state());
++            std::fs::write(d.join(format!("hasil{way}.json")), json!(l).to_string()).unwrap();
++        }
++    }
++
++    #[test]
++    fn uji_akar() {
++        let same = |a: &str, b: &str| {
++            let (a, b) = (roots(a), roots(b));
++            a.iter().any(|x| b.contains(x))
++        };
++        for (a, b) in [
++            ("meneliti", "penelitian"),
++            ("menulis", "tulisan"),
++            ("menulis", "penulis"),
++            ("penggunaan", "digunakan"),
++            ("menggunakan", "pengguna"),
++            ("pengobatan", "obat"),
++            ("mengobati", "obat"),
++            ("menyebabkan", "penyebab"),
++            ("menyebabkan", "disebabkan"),
++            ("pemeriksaan", "diperiksa"),
++            ("memeriksa", "periksa"),
++            ("pengukuran", "ukuran"),
++            ("mengukur", "diukur"),
++            ("penghantaran", "menghantarkan"),
++            ("mempengaruhi", "pengaruh"),
++            ("pembayaran", "dibayar"),
++            ("keterlambatan", "terlambat"),
++            ("pengiriman", "dikirim"),
++            ("mengirim", "kiriman"),
++            ("pertumbuhan", "tumbuh"),
++            ("perkembangan", "berkembang"),
++            ("menembus", "penembusan"),
++            ("menyimpan", "penyimpanan"),
++            ("memakan", "makan"),
++            ("makanan", "makan"),
++            ("pelajaran", "belajar"),
++        ] {
++            println!("{} {a} ~ {b}", if same(a, b) { "ok " } else { "BAD" });
++        }
++        for (a, b) in [
++            ("makan", "makna"),
++            ("sel", "selai"),
++            ("beras", "keras"),
++            ("perang", "terang"),
++            ("berat", "serat"),
++            ("menara", "tara"),
++            ("mentega", "tega"),
++            ("sekolah", "kolam"),
++            ("seluler", "seluruh"),
++            ("dimensi", "mensinya"),
++            ("kelapa", "lapar"),
++            ("peneliti", "penelan"),
++            ("beruang", "ruangan"),
++            ("pengaruh", "taruhan"),
++        ] {
++            println!("{} {a} !~ {b}", if same(a, b) { "BAD" } else { "ok " });
++        }
++    }
++
+     #[test]
+     fn found_by_page() {
+         let d = std::env::temp_dir().join(format!("hs-dokumen-{}", std::process::id()));
