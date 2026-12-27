@@ -112,9 +112,26 @@ impl Asisten {
     }
 
     /// a search by the online helper, if it is to do that and can
+    /// the online model searched, or may be another one by now
+    pub(super) fn may_search_again(&self) {
+        self.no_search.lock().unwrap().clear();
+        *self.search_rests.lock().unwrap() = None;
+    }
+
+    /// it could not, and why; where the service said no, it is left alone for a while
+    pub(super) fn could_not_search(&self, e: &str) {
+        *self.no_search.lock().unwrap() = helper::refused(e);
+        *self.search_rests.lock().unwrap() = helper::rest_after(e).map(|d| Instant::now() + d);
+    }
+
+    fn search_rests(&self) -> bool {
+        let l = *self.search_rests.lock().unwrap();
+        l.is_some_and(|t| Instant::now() < t)
+    }
+
     pub(super) async fn search_online(&self, what: &str) -> Option<Result<String, String>> {
         let o = self.helper().filter(|o| helper::can_search(&o.url))?;
-        if !self.with(|d| d.settings.web_online) {
+        if self.search_rests() || !self.with(|d| d.settings.web_online) {
             return None;
         }
         let l = match o.minds() {
@@ -177,8 +194,13 @@ impl Asisten {
         let fresh = super::talk::needs_the_web(asked);
         let (l, today) = (o.minds().ok()?, date_of(At::now().day));
         let guide = skills::guide(&self.skills(), asked).unwrap_or_default();
-        let (q, web) = (asked.to_string(), web && helper::can_search(&o.url));
-        let said = {
+        let (q, web) = (
+            asked.to_string(),
+            web && helper::can_search(&o.url) && !self.search_rests(),
+        );
+        let said = if fresh && self.search_rests() {
+            Err("it said no a while ago".into())
+        } else {
             let (l, q, today, before) = (l.clone(), q.clone(), today.clone(), before.clone());
             let guide = guide.clone();
             tokio::task::spawn_blocking(move || {
@@ -192,8 +214,10 @@ impl Asisten {
         let said = match said {
             // it cannot search: what the search engine here finds goes with the question
             Err(e) if fresh => {
-                println!("the online helper could not search: {e}");
-                *self.no_search.lock().unwrap() = helper::refused(&e);
+                if web {
+                    println!("the online helper could not search: {e}");
+                    self.could_not_search(&e);
+                }
                 let (port, w) = (self.search, asked.to_string());
                 tokio::task::spawn_blocking(move || {
                     let hits = super::search::find(port, &w)?;

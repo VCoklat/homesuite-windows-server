@@ -390,11 +390,23 @@ fn inside(k: &Key) -> Vec<String> {
 /// program started for each question took longer than the answer.
 fn reg(key: &str, all: bool) -> Vec<(String, String, String, String)> {
     let mut out = vec![];
-    let Some(k) = open(key) else { return out };
-    let mut data = vec![0u8; 64 << 10];
+    let (mut name, mut data) = (vec![0u16; 16384], vec![0u8; 64 << 10]);
+    reg_into(key, all, &mut name, &mut data, &mut out);
+    out
+}
+
+/// the same, with room for a name and a value that is used again and again
+fn reg_into(
+    key: &str,
+    all: bool,
+    name: &mut [u16],
+    data: &mut Vec<u8>,
+    out: &mut Vec<(String, String, String, String)>,
+) {
+    let Some(k) = open(key) else { return };
     let mut i = 0;
     loop {
-        let (mut name, mut n) = (vec![0u16; 16384], 16384u32);
+        let mut n = name.len() as u32;
         let (mut kind, mut size) = (0u32, data.len() as u32);
         let r = unsafe {
             RegEnumValueW(
@@ -429,10 +441,9 @@ fn reg(key: &str, all: bool) -> Vec<(String, String, String, String)> {
         let below = format!("{key}\\{n}");
         out.push((below.clone(), String::new(), String::new(), String::new()));
         if all {
-            out.extend(reg(&below, true));
+            reg_into(&below, true, name, data, out);
         }
     }
-    out
 }
 
 /// a value as it is written for people: text as it is, bytes in hexadecimal

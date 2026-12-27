@@ -1100,13 +1100,13 @@ impl Asisten {
         // with Google, by the online model that helps; where that fails, as without it
         match self.search_online(word).await {
             Some(Ok(t)) => {
-                self.no_search.lock().unwrap().clear();
+                self.may_search_again();
                 return Ok(t);
             }
             Some(Err(e)) => {
                 println!("the online helper could not search: {e}");
                 // seen on the page, too: nobody reads the log
-                *self.no_search.lock().unwrap() = super::helper::refused(&e);
+                self.could_not_search(&e);
             }
             None => {}
         }

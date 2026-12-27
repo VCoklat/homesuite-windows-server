@@ -25,9 +25,10 @@ LINE = """\
     const s = lineSpeed();
     return !s ? Infinity : s < 5e5 ? 240 : s < 9e5 ? 360 : s < 2e6 ? 480 : s < 5e6 ? 720 : Infinity;
   }
-  // six pieces side by side fill a fast line; on a slow one the first comes as late as the sixth
+  // six pieces side by side fill a fast line; on a slow one the first comes as late as the sixth. A phone, a tablet or an
+  // old laptop has to unpack and keep them all: two
   lineAhead(line = lineSpeed()) {
-    const n = TV_DEVICE ? 2 : line && line < 5e6 ? 1 : 6;
+    const n = TV_DEVICE ? 2 : line && line < 5e6 ? 1 : WEAK || HAND ? 2 : 6;
     if (this.sp.getConfiguration().streaming.segmentPrefetchLimit !== n) this.sp.configure("streaming.segmentPrefetchLimit", n);
   }
   carried(h, line = lineSpeed()) {
@@ -113,6 +114,7 @@ FIXES = {
          "const TOUCH = !!globalThis.matchMedia?.(\"(pointer: coarse)\").matches;\n"
          "const PHONE = !TV && (navigator.userAgentData?.mobile || IPAD || /Android|Tablet|Silk|Kindle|iPhone|iPod/i.test(navigator.userAgent) || TOUCH);\n"
          "// few cores or little memory: nothing blurred, and no format that only its processor could unpack\n"
+         "export const HAND = PHONE;\n"
          "export const WEAK = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;\n"
          "if (PHONE || TV || WEAK) document.documentElement.classList.add(\"hs-lite\");\n"
          "const DEFAULTS = {\n"),
@@ -149,7 +151,7 @@ FIXES = {
     "y/player.js": [
         # no more pictures a second than the server allows (HT_MAX_FPS), on every way to a track. Videos come so from the
         # server; this is for live ones, whose list is YouTube's own. Where there is nothing slower, the slowest.
-        ("SERVER_MAX_H, PUBLIC,", "SERVER_MAX_H, SERVER_MAX_FPS, WEAK, PUBLIC,"),
+        ("SERVER_MAX_H, PUBLIC,", "SERVER_MAX_H, SERVER_MAX_FPS, WEAK, HAND, PUBLIC,"),
         ("  tracks() {\n", "  calm(all) {\n"
          "    const fps = (t) => Math.round(t.frameRate || 0);\n"
          "    const most = Math.max(SERVER_MAX_FPS, Math.min(...all.map(fps)));\n"
@@ -163,30 +165,23 @@ FIXES = {
          "{ maxFrameRate: SERVER_MAX_FPS, ...(tall ? { maxHeight: Infinity, maxWidth: cap } : { maxHeight: cap, maxWidth: Infinity }) } } });"),
         # a slow device: only what may be played is asked about, and not for long
         ("    await Promise.all(this.tracks().filter((t) => t.videoCodec && t.height).map(async (t) => {",
-         "    const slow = new Promise((r) => setTimeout(r, 1500)), cap = this.capHeight();\n"
-         "    const some = this.tracks().filter((t) => t.videoCodec && t.height && Q(t) <= cap);\n"
-         "    await Promise.race([slow, Promise.all((some.length ? some : this.tracks()).map(async (t) => {"),
+         "    const cap = this.capHeight(), all = this.tracks().filter((t) => t.videoCodec && t.height), some = all.filter((t) => Q(t) <= cap);\n"
+         "    // not known yet: AV1 is no first choice for a slow device\n"
+         "    if (WEAK) for (const t of all) if (/av01/.test(t.videoCodec)) this.smooth.set(t.id, -3);\n"
+         "    let slow;\n"
+         "    await Promise.race([new Promise((r) => { slow = setTimeout(r, 1500); }), Promise.all((some.length ? some : all).map(async (t) => {"),
         ("(r.powerEfficient ? 1 : 0));\n      } catch { }\n    }));",
-         "(r.powerEfficient ? 1 : WEAK && /av01/.test(t.videoCodec) ? -3 : 0));\n      } catch { }\n    }))]);"),
+         "(r.powerEfficient ? 1 : WEAK && /av01/.test(t.videoCodec) ? -3 : 0));\n      } catch { }\n    }))]);\n    clearTimeout(slow);"),
         # a server far away may take longer than ten seconds to begin
         ("timeout: 30000, stallTimeout: 10000, connectionTimeout: 10000 }", "timeout: 30000, stallTimeout: 20000, connectionTimeout: 20000 }"),
         # from the address that browsers keep (launcher/src/sites.rs)
-        ("    s.src = \"/y/lib/shaka-player.compiled.js?v=4.16.51\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
-        # from TubeHaus after 3.1.1 (cffde0f): it starts with the sound that is picked right after; another codec then
-        # opened the MediaSource again, and a video could stay at 0:00
-        ("import { $t, LANG, LANGS, LOCALE } from \"./i18n.js\";\n",
-         "// sound codecs, the best first (surround where the device plays it); AAC comes after them\n"
-         "const SOUND = [\"ec-3\", \"ac-3\", \"opus\"];\n"
-         "const soundRank = (t) => { const i = SOUND.indexOf(t.audioCodec); return i < 0 ? SOUND.length : i; };\n"
-         "import { $t, LANG, LANGS, LOCALE } from \"./i18n.js\";\n"),
-        ("    try { this.sp.configure(\"preferredDecodingAttributes\", [\"smooth\", \"powerEfficient\"]); } catch { }\n",
-         "    try { this.sp.configure(\"preferredDecodingAttributes\", [\"smooth\", \"powerEfficient\"]); } catch { }\n"
-         "    this.sp.configure(\"preferredAudioCodecs\", SOUND);\n"),
-        ("(a.videoCodec === cur?.videoCodec)) || fps(b) - fps(a) || b.bandwidth - a.bandwidth)[0];",
-         "(a.videoCodec === cur?.videoCodec)) || fps(b) - fps(a) || soundRank(a) - soundRank(b) || b.bandwidth - a.bandwidth)[0];"),
-        ("      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || b.bandwidth - a.bandwidth);",
-         "      (this.smooth.get(b.id) || 0) - (this.smooth.get(a.id) || 0) || soundRank(a) - soundRank(b) ||\n"
-         "      (settings.dataSaver ? (a.videoBandwidth || 0) - (b.videoBandwidth || 0) : 0) || b.bandwidth - a.bandwidth);"),
+        ("    s.src = \"/y/lib/shaka-player.compiled.js?v=4.16.61\";", "    s.src = new URL(\"./lib/shaka-player.compiled.js\", import.meta.url).href;"),
+        # with the data saver, the smaller of two that are alike
+        ("soundRank(a) - soundRank(b) || b.bandwidth - a.bandwidth);\n    return ts[0];",
+         "soundRank(a) - soundRank(b) ||\n"
+         "      (settings.dataSaver ? (a.videoBandwidth || 0) - (b.videoBandwidth || 0) : 0) || b.bandwidth - a.bandwidth);\n    return ts[0];"),
+        # the same limit for the qualities that an iPhone or iPad is offered
+        ("      if (q <= SERVER_MAX_H && !(m.get(q)?.fps >= fps))", "      if (q <= SERVER_MAX_H && fps <= SERVER_MAX_FPS && !(m.get(q)?.fps >= fps))"),
         # a slow line
         ("import { installDashCapabilities } from \"./dash-capabilities.js\";\n", "import { installDashCapabilities } from \"./dash-capabilities.js\";\n" + METER),
         ("    this.lockH = null;\n    // a reload (onError)", "    this.lockH = this.wishH = null;\n    this.byHand = false;\n    // a reload (onError)"),

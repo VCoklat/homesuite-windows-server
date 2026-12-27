@@ -130,12 +130,16 @@ pub fn keep(l: &mut Vec<Lesson>, about: &str, text: &str, from: &str) -> bool {
     true
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(90))
-        .try_proxy_from_env(true)
-        .build()
+/// one for all, so that a line that is open already is used again
+fn agent() -> &'static ureq::Agent {
+    static ONE: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    ONE.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(90))
+            .try_proxy_from_env(true)
+            .build()
+    })
 }
 
 /// what a service says went wrong
@@ -371,6 +375,16 @@ fn straight(from: &mut [(String, String)]) {
     });
 }
 
+/// how long not to ask for a search again after this; None: a line that broke off says nothing about the next time
+pub fn rest_after(e: &str) -> Option<Duration> {
+    match e.split(' ').next()?.parse::<u16>().ok()? {
+        // too many in a minute, or none left today
+        429 => Some(Duration::from_secs(15 * 60)),
+        400..=404 => Some(Duration::from_secs(3 * 3600)),
+        _ => None,
+    }
+}
+
 /// why it could not search, for the person
 pub fn refused(e: &str) -> String {
     let short: String = e.chars().take(220).collect();
@@ -446,11 +460,15 @@ fn leads_to(url: &str) -> Option<String> {
     if !url.starts_with("https://vertexaisearch.cloud.google.com/") {
         return None;
     }
-    let r = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(5))
-        .redirects(0)
-        .try_proxy_from_env(true)
-        .build()
+    static ONE: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let r = ONE
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(5))
+                .redirects(0)
+                .try_proxy_from_env(true)
+                .build()
+        })
         .get(url)
         .call()
         .ok()?;
@@ -544,6 +562,20 @@ pub fn stuck(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn when_to_search_again() {
+        assert_eq!(rest_after("429 quota").unwrap().as_secs(), 900);
+        assert!(rest_after("403 not allowed").unwrap() > rest_after("429 quota").unwrap());
+        for e in [
+            "503 busy",
+            "model itu menjawab tanpa mencari",
+            "timed out",
+            "",
+        ] {
+            assert!(rest_after(e).is_none(), "{e}");
+        }
+    }
 
     #[test]
     fn lessons() {

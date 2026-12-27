@@ -154,8 +154,11 @@ def part_tubehaus(out, v, record):
     tmp = tempfile.mkdtemp(prefix="tubehaus-src-")
     src = os.path.join(tmp, "tubehaus")
     # line endings as upstream has them (git on Windows would turn them into CRLF; the patches match LF)
-    subprocess.check_call(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
-                           "--branch", ref, f"https://github.com/{repo}", src])
+    git = ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "advice.detachedHead=false"]
+    # a tag, or a commit between two releases
+    subprocess.check_call(git + ["init", "--quiet", src])
+    subprocess.check_call(git + ["-C", src, "fetch", "--quiet", "--depth", "1", f"https://github.com/{repo}", ref])
+    subprocess.check_call(git + ["-C", src, "checkout", "--quiet", "FETCH_HEAD"])
     sha = subprocess.check_output(["git", "-C", src, "rev-parse", "HEAD"], text=True).strip()
     dest = os.path.join(out, "tubehaus")
     for d in ("server", "web"):

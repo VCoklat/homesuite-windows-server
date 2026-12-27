@@ -246,7 +246,7 @@ impl Asisten {
             // what the online model does for the one here
             "bantuan" => {
                 // what it said of another key or service no longer holds
-                self.no_search.lock().unwrap().clear();
+                self.may_search_again();
                 self.with(|d| {
                     let o = &mut d.settings;
                     if let Some(h) = v["helper"].as_str() {
@@ -695,7 +695,7 @@ impl Asisten {
             }
             "online" => {
                 let id = s("id");
-                self.no_search.lock().unwrap().clear();
+                self.may_search_again();
                 if v["hapus"] == true {
                     self.with(|d| {
                         d.settings.online.retain(|o| o.id != id);

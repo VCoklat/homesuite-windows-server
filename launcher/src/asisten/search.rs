@@ -27,11 +27,12 @@ pub struct Hit {
 }
 
 pub(super) fn get(url: &str, who: &str, here: bool, wait: u64) -> Result<String, String> {
-    let r = ureq::AgentBuilder::new()
-        .try_proxy_from_env(!here)
-        .timeout(Duration::from_secs(wait))
-        .build()
+    // one for this PC and one for elsewhere, so that a line that is open already is used again
+    static ALL: [OnceLock<ureq::Agent>; 2] = [OnceLock::new(), OnceLock::new()];
+    let r = ALL[usize::from(here)]
+        .get_or_init(|| ureq::AgentBuilder::new().try_proxy_from_env(!here).build())
         .get(url)
+        .timeout(Duration::from_secs(wait))
         .set("user-agent", who)
         .set("accept-language", "id,en;q=0.8")
         .call()

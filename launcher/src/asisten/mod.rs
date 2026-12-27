@@ -115,6 +115,8 @@ pub struct Asisten {
     papers: Arc<papers::Papers>,
     /// why the online model could not search the web the last time, if it could not
     no_search: Mutex<String>,
+    /// and until when it is not asked to again: a key without searches says no each time, after seconds
+    search_rests: Mutex<Option<Instant>>,
     pending: Mutex<Option<connect::Pending>>,
     waiting: AtomicBool,
     back_port: u16,
@@ -224,6 +226,7 @@ async fn serve(
         to_learn: Default::default(),
         papers: Arc::new(papers::Papers::new(dir.join("dokumen"))),
         no_search: Default::default(),
+        search_rests: Default::default(),
         pending: Default::default(),
         waiting: Default::default(),
         back_port: model + 3,

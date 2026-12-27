@@ -755,8 +755,10 @@ impl Engine {
                 };
                 if small {
                     // Windows takes the card away from whoever keeps it busy for two seconds at a stretch ("device
-                    // lost"): it gets its work in small pieces. 320: a picture (280) has to fit into one of them.
-                    c.env("GGML_VK_MAX_NODES_PER_SUBMIT", "10")
+                    // lost"): it gets its work in smaller pieces than the usual 100, and in very small ones once that
+                    // happened. 320: a picture (280) has to fit into one of them.
+                    let nodes = if self.state().spare { "10" } else { "30" };
+                    c.env("GGML_VK_MAX_NODES_PER_SUBMIT", nodes)
                         .args(["-b", "512", "-ub", "320"]);
                 }
                 // as much on the graphics card as fits, leaving a little for the screen

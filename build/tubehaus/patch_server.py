@@ -25,7 +25,7 @@ SERVER_FIXES = [
     ('YTDLP = env("HT_YTDLP", "yt-dlp")\n',
      'YTDLP = env("HT_YTDLP", "yt-dlp")\nYTDLP_CMD = __import__("json").loads(env("HT_YTDLP_CMD", "") or "null") or [YTDLP]\n', 1),
     # the modules that run it
-    ("PIC, YT, YTDLP, YT_PROXY\n", "PIC, YT, YTDLP, YTDLP_CMD, YT_PROXY\n", 1),
+    ("LIVE_ORIGIN, YT, YTDLP, YT_PROXY\n", "LIVE_ORIGIN, YT, YTDLP, YTDLP_CMD, YT_PROXY\n", 1),
     ("SERVER_DIR, STATE, YT, YTDLP, YT_PROXY, env\n", "SERVER_DIR, STATE, YT, YTDLP, YTDLP_CMD, YT_PROXY, env\n", 1),
     ('[YTDLP] + ', 'YTDLP_CMD + ', 2),
     # the age-restricted fallback looks yt-dlp up on PATH: with HT_YTDLP_CMD it runs that command instead
@@ -59,8 +59,8 @@ def hls_master(vid, h=0):
 ''', 1),
     ('    if not video or not audios:\n        raise ValueError("no H.264/AAC streams")\n    audio = audios[0]\n',
      '    if not video or not audios:\n        raise ValueError("no H.264/AAC streams")\n    video = _calm(video)\n    audio = audios[0]\n', 1),
-    ('    d = _video_json(vid)\n    _fill_ranges(d)\n    fs = [',
-     '    d = _video_json(vid)\n    d = dict(d, adaptiveFormats=_calm(d.get("adaptiveFormats") or []))\n    _fill_ranges(d)\n    fs = [', 1),
+    ('    d = _video_json(vid)\n    _fill_ranges(d)\n    sq = ',
+     '    d = _video_json(vid)\n    d = dict(d, adaptiveFormats=_calm(d.get("adaptiveFormats") or []))\n    _fill_ranges(d)\n    sq = ', 1),
     # a stream that is a little slow is not cut and begun anew so soon: each time the player waits (Shaka's error 1003)
     ("GV_SLOW_S, GV_SLOW_BPS, GV_SLOW_LEFT = 3.0,", "GV_SLOW_S, GV_SLOW_BPS, GV_SLOW_LEFT = 5.0,", 1),
     ("GV_SLOW_X, GV_SLOW_MAX = 3.0,", "GV_SLOW_X, GV_SLOW_MAX = 1.5,", 1),
