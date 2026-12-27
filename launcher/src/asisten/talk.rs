@@ -744,8 +744,6 @@ fn goes_on(before: &str, now: &str) -> Option<String> {
 /// the tools of which it takes one, or this cannot be done; the fitting one first
 pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     static DOC: OnceLock<Regex> = OnceLock::new();
-    static SEND: OnceLock<Regex> = OnceLock::new();
-    static ONLY: OnceLock<Regex> = OnceLock::new();
     static DRAW: OnceLock<Regex> = OnceLock::new();
     static SUM: OnceLock<Regex> = OnceLock::new();
     static MAIL: OnceLock<Regex> = OnceLock::new();
@@ -769,16 +767,7 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     {
         return Some(&["buat_gambar"]);
     }
-    let sends = SEND
-        .get_or_init(|| {
-            Regex::new(r"^\W*(?:(?:tolong|coba|dong|asisten)\W+)*(?:kirim|kirimin|kirimkan|balas|balasin|bales|balesin)\b.*(?:\bke\b|\bbilang\b|:)").unwrap()
-        })
-        .is_match(&a)
-        && !ONLY
-            .get_or_init(|| {
-                Regex::new(r"\b(?:tulis|buat|bikin|susun|draf|draft|rangkai|file|dokumen|foto|gambar)\w*\b").unwrap()
-            })
-            .is_match(&a);
+    let sends = super::send::wants(&a);
     if sends {
         return Some(
             if MAIL
@@ -825,6 +814,11 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
         return Some(&["lihat_catatan"]);
     }
     needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
+}
+
+/// a message that is to go out: its words are no work of their own
+fn sends_only(asked: &str) -> bool {
+    matches!(needs_tool(asked), Some(["kirim_chat" | "kirim_email", ..]))
 }
 
 /// what is put behind a question for a small model: the tool that it takes, which it forgets otherwise
@@ -1177,7 +1171,7 @@ impl Draft<'_> {
     }
 
     /// a part of it, or what is being done; not more often than one can read
-    async fn show(&mut self, md: &str) {
+    pub(super) async fn show(&mut self, md: &str) {
         if md.trim().is_empty() || md == self.shown || Instant::now() < self.next {
             return;
         }
@@ -1303,7 +1297,10 @@ impl Asisten {
         // it waits for a yes or a no
         let asks = self.asks.lock().unwrap().remove(&room);
         if let Some(a) = asks {
-            let answer = super::browse::yes(&text) || super::browse::no(&text);
+            let picks = self.picks.lock().unwrap().remove(&room);
+            let answer = super::browse::yes(&text)
+                || super::browse::no(&text)
+                || picks && text.split_whitespace().count() <= 6 && !text.contains('?');
             let _ = a.send(text.clone());
             // a word about something else is a no, and is answered in its turn
             if answer && orders::read(&text, At::now()) != Some(Order::Stop) {
@@ -1534,7 +1531,7 @@ impl Asisten {
                      - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto, video, dan dokumen lalu tanya isinya\n\
                      - semuanya bisa juga diucapkan: tekan tombol mikrofon\n\n\
                      Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
-                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /laptop (periksa laptop ini), /belajar topik (belajar dari AI online), /baru (mulai obrolan baru), stop.\n\n\
+                     **Perintah**: /rahasia (tidak ke internet, tidak diingat), /online dan /lokal (pilih AI), /ulang (jalankan ulang AI), /laptop (periksa laptop ini), /belajar topik (belajar dari AI online), /baru (mulai obrolan baru), stop.\n\n\
                      Semua catatan, ingatan, dan pengaturan ada di [halaman Asisten]({}/).",
                     page::HERE
                 );
@@ -1601,6 +1598,15 @@ impl Asisten {
                     Some(m) => format!("Obrolan ini dijawab di laptop ini: **{m}**."),
                     None => format!("Obrolan ini dijawab di laptop ini, tapi modelnya belum siap. Lihat [halaman Asisten]({}/#model).", page::HERE),
                 };
+                self.say(room, &t, quiet).await;
+            }
+            Order::Restart => {
+                let typing = self.typing(room);
+                let t = match self.start_again().await {
+                    Ok(t) => t,
+                    Err(e) => format!("⚠️ AI belum bisa dijalankan ulang: {e}."),
+                };
+                drop(typing);
                 self.say(room, &t, quiet).await;
             }
             Order::Online(name) => {
@@ -1957,7 +1963,7 @@ impl Asisten {
                 println!("no answer: {e}");
                 // what a program says of an address on this PC tells nobody anything
                 let e = if e.contains("://127.0.0.1") {
-                    "Mesin AI di laptop ini berhenti waktu menjawab. Coba sekali lagi.".to_string()
+                    "Mesin AI di laptop ini berhenti waktu menjawab. Balas *jalankan ulang ai* (atau /ulang), lalu tanyakan sekali lagi.".to_string()
                 } else {
                     let mut c = e.chars();
                     c.next().map_or(String::new(), |f| {
@@ -1996,22 +2002,8 @@ impl Asisten {
                 .cloned()
         });
         if let Some(o) = online {
-            let key = if o.key.is_empty() {
-                String::new()
-            } else {
-                crate::email::state::unlock(&o.key).ok_or(
-                    "kunci AI online-nya dibuat di PC lain; isi lagi di halaman pengaturan",
-                )?
-            };
-            return Ok((
-                Mind {
-                    url: o.url.clone(),
-                    key,
-                    model: o.model.clone(),
-                    local: false,
-                },
-                Some(o),
-            ));
+            let m = o.minds()?.into_iter().next();
+            return Ok((m.ok_or("nama modelnya kosong")?, Some(o)));
         }
         let Some(model) = self.model() else {
             let doing = self.choosing.lock().unwrap().clone();
@@ -2088,8 +2080,30 @@ impl Asisten {
         let waits = self.to_send.lock().unwrap().remove(room);
         let before = before.or_else(|| waits.and_then(|w| goes_on(&w, asked)));
         let asked = before.as_deref().unwrap_or(asked);
+        let hush = self.with(|d| d.chat(room).secret);
+        // who and what stand in the words themselves: no model is needed for it
+        if !group {
+            if let Some(t) = self.send_straight(room, asked, draft).await {
+                return Ok((t, "langsung, tanpa model AI".into()));
+            }
+        }
+        // a general question, and an online model that helps: it answers itself
+        let by_itself = !group && !hush && self.with(|d| d.chat(room).mind.is_empty());
+        if by_itself {
+            if let Some(r) = self.by_helper(room, asked, draft).await {
+                if stop.load(Ordering::SeqCst) {
+                    return Err("stopped".into());
+                }
+                return Ok(r);
+            }
+        }
+        // the other models of the same service, for when this one has had enough
+        let mut others: Vec<Mind> = vec![];
         let (mut mind, online) = self.mind_for(room).await?;
-        let secret = self.with(|d| d.chat(room).secret);
+        if let Some(o) = &online {
+            others = o.minds()?.into_iter().skip(1).collect();
+        }
+        let secret = hush;
         let knows = !group && online.as_ref().map_or(true, |o| o.knows);
         let helper = self.helper().filter(|_| mind.local && !secret && !group);
         let skills = self.skills();
@@ -2145,6 +2159,9 @@ impl Asisten {
         if let Some(t) = hint(asked, |n| has(&tools, n)).filter(|_| mind.local) {
             add(msgs.last_mut(), t);
         }
+        if let Some(g) = super::skills::guide(&skills, asked).filter(|_| !sends_only(asked)) {
+            add(msgs.last_mut(), &format!("\n[{g}]"));
+        }
         if mind.local {
             if let Some(k) = super::skills::named(&skills, asked) {
                 add(
@@ -2192,6 +2209,8 @@ impl Asisten {
         let (mut filled, mut relinked) = (false, false);
         let sends = matches!(needs_tool(asked), Some(["kirim_chat" | "kirim_email", ..]));
         let (mut sent, mut kept_back) = (false, false);
+        // why a message did not go out
+        let mut unsent = String::new();
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
@@ -2217,6 +2236,10 @@ impl Asisten {
                         println!("the engine went away: {e}");
                         tries += 1;
                         mind = self.mind_for(room).await?.0;
+                    }
+                    Err(e) if !mind.local && !others.is_empty() && e != "stopped" => {
+                        println!("{} could not: {e}", mind.model);
+                        mind = others.remove(0);
                     }
                     r => break r?,
                 }
@@ -2341,11 +2364,30 @@ impl Asisten {
                         }
                         _ => Ok(()),
                     };
+                    // its own words lose something; where nothing of his chats is in it, the person's go along
+                    let plain = !sees
+                        && !did
+                        && used
+                            .iter()
+                            .all(|u| ["tanya_ai_online", "cari_web"].contains(&u.as_str()));
+                    let full = if plain && q.trim() != asked.trim() {
+                        format!("{q}\n\n(Kata-kata asli yang bertanya: {asked})")
+                    } else {
+                        q.to_string()
+                    };
                     match may {
-                        Ok(()) => self
-                            .consult(q)
-                            .await
-                            .unwrap_or_else(|e| format!("Gagal: {e}.")),
+                        Ok(()) => match self.consult(&full, q).await {
+                            Ok(t) => {
+                                // the larger model's answer is given as it is
+                                if plain && needs_tool(asked).map_or(true, |l| l[0] == "cari_web") {
+                                    ready = t
+                                        .split_once('\n')
+                                        .map(|x| x.1.replace(super::helper::CARE, ""));
+                                }
+                                t
+                            }
+                            Err(e) => format!("Gagal: {e}."),
+                        },
                         Err(e) => format!("Gagal: {e}."),
                     }
                 } else if c.name == "layanan" {
@@ -2437,9 +2479,21 @@ impl Asisten {
                     sent |= !got.starts_with("Gagal");
                     // asked, and not allowed
                     kept_back |= got.contains("pemilik ");
+                    if let Some(e) = got.strip_prefix("Gagal: ") {
+                        unsent = e.trim_end_matches('.').to_string();
+                    }
                 }
                 did |= c.name == "cari_gambar" && !got.starts_with("Gagal");
                 ready = ready.or(super::news::as_it_is(&got, asked).map(str::to_string));
+                // a search that a larger model did and wrote up needs no second telling
+                if c.name == "cari_web" && used.len() == 1 && needs_the_web(asked) {
+                    if let Some(t) = got.strip_prefix("Dicari di web oleh ") {
+                        let t = t.split_once(":\n").map(|x| x.1);
+                        ready = t
+                            .and_then(|t| t.rsplit_once("\n\nSumber:"))
+                            .map(|x| x.0.to_string());
+                    }
+                }
                 sees |= [
                     "cari_chat",
                     "baca_chat",
@@ -2497,6 +2551,9 @@ impl Asisten {
         if sends && !sent {
             if says_sent(&text, asked) {
                 text = "⚠️ Pesannya BELUM terkirim. Balas *kirim* untuk mencoba lagi; sebelum terkirim saya tampilkan dulu isinya.".into();
+            }
+            if !unsent.is_empty() && !kept_back && !text.contains(&unsent) {
+                text = super::send::not_sent(&unsent);
             }
             if !kept_back {
                 self.to_send
@@ -2558,7 +2615,7 @@ impl Asisten {
             text.push_str(&format!("\n\nSumber: {}", from.join(" · ")));
         }
         let by = match &online {
-            Some(o) => format!("☁ {} · {} · lewat internet", o.name, o.model),
+            Some(o) => format!("☁ {} · {} · lewat internet", o.name, mind.model),
             None => format!(
                 "di laptop · {} · {} · {:.0} token/detik{}",
                 self.engine.name_of(&mind.model),

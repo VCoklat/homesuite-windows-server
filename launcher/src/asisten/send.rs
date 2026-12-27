@@ -1,0 +1,536 @@
+//! "kirim WA ke Rina: aku telat 10 menit": who and what stand in the words themselves, so no model is needed for it, and
+//! none can get it wrong. The person sees the message and says yes before it goes out, as with those that a model writes.
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use hyper::Method;
+use regex_lite::Regex;
+use serde_json::{json, Value};
+
+use super::browse::{no, REFUSED};
+use super::talk::Draft;
+use super::tools::{fits, net_in};
+use super::Asisten;
+use crate::email::matrix::{enc, As};
+
+/// a message as it was asked for; which of several readings is right, the names of the chats tell
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wish {
+    pub who: String,
+    pub text: String,
+}
+
+fn re(cell: &'static OnceLock<Regex>, s: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(s).unwrap())
+}
+
+const POLITE: &str = r"(?:(?:hai|halo|hei|hey|asisten|tolong|tlg|plis|please|coba|dong|bisa|bisakah|boleh|minta|mohon|(?:aku|saya|gue|gw)\s+(?:mau|ingin|pengen))[\s,:!]+)*";
+
+/// The part of a wish that says what is to be done, before the words that go out: "foto" in the message itself does not
+/// make it a wish for a picture.
+pub fn head(asked: &str) -> &str {
+    static CUT: OnceLock<Regex> = OnceLock::new();
+    let r = re(
+        &CUT,
+        r#"(?i)[:"“\n]|\s(?:bilang|bilangin|katakan|bahwa|kalau|kalo|isinya|isi\s+pesannya|pesannya)\s"#,
+    );
+    &asked[..r.find(asked).map_or(asked.len(), |m| m.start())]
+}
+
+/// is something to be sent to somebody? In small letters.
+pub fn wants(a: &str) -> bool {
+    static SEND: OnceLock<Regex> = OnceLock::new();
+    static TELL: OnceLock<Regex> = OnceLock::new();
+    static ONLY: OnceLock<Regex> = OnceLock::new();
+    let send = re(
+        &SEND,
+        &format!(
+            r"^\W*{POLITE}(?:kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin)\b(?s:.*)(?:\bke\b|\bkepada\b|\bbilang\b|:)"
+        ),
+    )
+    .is_match(a);
+    // "kabari aku kalau ...": that is no message to somebody
+    let tell = re(
+        &TELL,
+        &format!(
+            r"^\W*{POLITE}(?:(?:sampaikan|sampein|sampaiin|bilang|bilangin)\s+(?:ke|kepada|sama)|kabari|kabarin|beritahu|beri\s+tahu|kasih\s+(?:tahu|tau))\s+(?:ke\s+|kepada\s+)?(\w+)"
+        ),
+    )
+    .captures(a)
+    .is_some_and(|c| !ME.contains(&&c[1]));
+    (send || tell)
+        && !re(
+            &ONLY,
+            r"\b(?:tulis|buat|bikin|susun|draf|draft|rangkai|file|dokumen|foto|gambar)\w*\b",
+        )
+        .is_match(head(a))
+}
+
+const ME: &[&str] = &["aku", "saya", "gue", "gw", "gua", "ku", "kami", "kita"];
+
+/// the ways to read it, the likeliest first; none where a model has to find the words
+pub fn wishes(asked: &str) -> Vec<Wish> {
+    static VERB: OnceLock<Regex> = OnceLock::new();
+    static BEHIND: OnceLock<Regex> = OnceLock::new();
+    static SEP: OnceLock<Regex> = OnceLock::new();
+    let asked = asked.trim();
+    if !wants(&asked.to_lowercase()) {
+        return vec![];
+    }
+    let verb = re(
+        &VERB,
+        &format!(
+            r"(?i)^\W*{POLITE}(?:kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin|sampaikan|sampein|sampaiin|bilang|bilangin|kabari|kabarin|beritahu|beri\s+tahu|kasih\s+(?:tahu|tau))\s+"
+        ),
+    );
+    let Some(v) = verb.find(asked) else {
+        return vec![];
+    };
+    let rest = &asked[v.end()..];
+    static WHAT: OnceLock<Regex> = OnceLock::new();
+    let what = re(
+        &WHAT,
+        r"(?i)^((?:(?:pesan|chat|wa|whatsapp|dm|ig|instagram|teks|balasan|lewat|via|di)\s+)*)(?:(?:ke|kepada|buat|untuk|sama)\s+)?",
+    );
+    let c = what.captures(rest).unwrap();
+    let net = net_in(&c[1].to_lowercase());
+    let to = &rest[c[0].len()..];
+    let mut l: Vec<Wish> = vec![];
+    let mut add = |who: &str, text: &str, exact: bool| {
+        let who = who.trim_matches(|c: char| c.is_whitespace() || ",:;\"“”".contains(c));
+        let text = unquoted(text.trim());
+        if who.is_empty() || text.is_empty() || to_be_written(who) || !exact && to_be_written(text)
+        {
+            return;
+        }
+        let own = net_in(&who.to_lowercase());
+        // an email has a subject and an address: that way is another one
+        if own == "Email" || net == "Email" || who.contains('@') {
+            return;
+        }
+        let who = if own.is_empty() && !net.is_empty() {
+            format!("{who} ({net})")
+        } else {
+            who.to_string()
+        };
+        let text = text.to_string();
+        l.push(Wish { who, text });
+    };
+    // "Rina: ...", "Rina bilang ...", "Rina, ...", "Rina "..."", the name first
+    let sep = re(
+        &SEP,
+        r#"(?i)\s*:\s*|\s*\n\s*|\s+["“]|\s*,\s*(?:(?:bilang|bilangin|katakan|isinya|pesannya)\s*:?\s+)?(?:(?:bahwa|kalau|kalo|klo)\s+)?|\s+(?:dengan\s+)?(?:bilang|bilangin|katakan|isinya|isi\s+pesannya|pesannya|isi|pesan)\s*:?\s+(?:(?:bahwa|kalau|kalo|klo)\s+)?|\s+(?:bahwa|kalau|kalo|klo)\s+"#,
+    );
+    if let Some(m) = sep.find(to) {
+        let (who, text) = (&to[..m.start()], &to[m.end()..]);
+        let sign = m.as_str();
+        let exact = sign.contains([':', '"', '“', '\n']);
+        // "Budi, Andi: ...": more than one person
+        let list = sign.trim() == ","
+            && text
+                .split(':')
+                .next()
+                .is_some_and(|b| b.len() < text.len() && b.split_whitespace().count() <= 4);
+        let from = if sign.contains(['"', '“']) {
+            m.end()
+                - if sign.ends_with('“') {
+                    '“'.len_utf8()
+                } else {
+                    1
+                }
+        } else {
+            m.end()
+        };
+        if who.split_whitespace().count() <= 7 && !list {
+            add(who, if exact { &to[from..] } else { text }, exact);
+        }
+        if exact || list {
+            return l;
+        }
+    }
+    // "halo apa kabar ke Rina"
+    let behind = re(
+        &BEHIND,
+        r"(?is)^(?:pesan\s+|chat\s+)?(.+?)\s+(?:ke|kepada)\s+([^,.:?!\n]+)[.!]*$",
+    );
+    if c[0].trim().is_empty() || !c[0].to_lowercase().trim_end().ends_with("ke") {
+        if let Some(b) = behind.captures(rest) {
+            add(&b[2], &b[1], b[1].trim_start().starts_with(['"', '“']));
+        }
+    }
+    // "Rina aku telat 10 menit": the longest name that a chat has
+    let ends: Vec<usize> = to
+        .char_indices()
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(i, _)| i)
+        .take(5)
+        .collect();
+    for i in ends.into_iter().rev() {
+        add(&to[..i], &to[i..], false);
+    }
+    l
+}
+
+/// without the marks around it, where they are around all of it
+fn unquoted(t: &str) -> &str {
+    for (a, b) in [('"', '"'), ('“', '”'), ('\'', '\'')] {
+        if let Some(x) = t.strip_prefix(a) {
+            let x = x.trim_end_matches('.');
+            if let Some(x) = x.strip_suffix(b) {
+                if !x.contains(a) {
+                    return x.trim();
+                }
+            }
+        }
+    }
+    t
+}
+
+/// "ucapan ulang tahun", "hasil rapat tadi": somebody has to find the words first
+fn to_be_written(t: &str) -> bool {
+    static FIND: OnceLock<Regex> = OnceLock::new();
+    static ASK: OnceLock<Regex> = OnceLock::new();
+    re(&FIND, r"(?i)\b(?:ucapan|ucapin|ucapkan|kalimat|kata-kata|buatkan|buatin|bikinin|ringkasan|rangkuman|rangkumannya|hasilnya|jawabannya|tersebut|di atas|yang tadi|itu tadi|dia|mereka|beliau|yang (?:sopan|bagus|romantis|lucu|formal|singkat|panjang)|dengan (?:sopan|bahasa|nada|gaya)|dalam bahasa|lalu catat|terus catat|dan catat|dan ingatkan|sekalian)\b").is_match(t)
+        || re(&ASK, r"(?i)^\W*(?:tanya|tanyain|tanyakan|minta|mintain|suruh|ajak|ajakin|ingatkan|ingetin|jangan|dengan|yang|isi|pesan|balasan|soal|tentang)\b").is_match(t)
+}
+
+/// what the person picks out of a list: "2", "yang WA", "Rina Kantor"
+pub fn picked(l: &[(String, String, String)], said: &str) -> Option<usize> {
+    let low = said.to_lowercase();
+    let n: Vec<usize> = low
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    if let [n] = n[..] {
+        if (1..=l.len()).contains(&n) {
+            return Some(n - 1);
+        }
+    }
+    let place = ["pertama", "kedua", "ketiga", "keempat"]
+        .iter()
+        .position(|w| low.contains(w));
+    if let Some(i) = place.filter(|i| *i < l.len()) {
+        return Some(i);
+    }
+    let net = net_in(&low);
+    let mut hit = (0..l.len()).filter(|i| {
+        if super::tools::only_net(&low) {
+            l[*i].2.starts_with(net)
+        } else {
+            (net.is_empty() || l[*i].2.starts_with(net)) && fits(&low, &l[*i].1.to_lowercase())
+        }
+    });
+    match (hit.next(), hit.next()) {
+        (Some(i), None) => Some(i),
+        _ => None,
+    }
+}
+
+/// what is told of a message that did not go out
+pub fn not_sent(why: &str) -> String {
+    if why.starts_with(REFUSED) {
+        "Baik, tidak jadi saya kirim.".into()
+    } else if why.starts_with("pemilik menulis hal lain") {
+        "Pesannya tidak jadi dikirim.".into()
+    } else if why.starts_with("pemilik tidak menjawab") {
+        "Pesannya belum terkirim, karena belum Anda jawab.".into()
+    } else {
+        format!("⚠️ Pesannya belum terkirim: {}.", why.trim_end_matches('.'))
+    }
+}
+
+impl Asisten {
+    /// sends what the words themselves say; None: a model has to look into it
+    pub(super) async fn send_straight(
+        &self,
+        room: &str,
+        asked: &str,
+        draft: &mut Draft<'_>,
+    ) -> Option<String> {
+        for w in wishes(asked) {
+            let low = w.who.to_lowercase();
+            let l: Vec<(String, String)> = self
+                .chats_named(&w.who)
+                .into_iter()
+                .filter(|(id, n)| {
+                    let c = self.with(|d| d.chat(id).client.to_lowercase());
+                    fits(&low, &format!("{} {c}", n.to_lowercase()))
+                })
+                .collect();
+            if l.is_empty() {
+                continue;
+            }
+            let r = match self.one_of(room, l, draft).await {
+                Ok(c) => self.deliver(room, &c, &w.text, draft).await,
+                Err(e) => Err(e),
+            };
+            return Some(r.unwrap_or_else(|e| not_sent(&e)));
+        }
+        None
+    }
+
+    /// The one chat that is meant. Where several have that name, the person says which.
+    pub(super) async fn one_of(
+        &self,
+        room: &str,
+        l: Vec<(String, String)>,
+        draft: &mut Draft<'_>,
+    ) -> Result<(String, String), String> {
+        if let [one] = &l[..] {
+            return Ok(one.clone());
+        }
+        let l: Vec<(String, String, String)> = l
+            .into_iter()
+            .take(8)
+            .map(|(id, n)| {
+                let k = self.kind_of(&id);
+                (id, n, k)
+            })
+            .collect();
+        let list: Vec<String> = l
+            .iter()
+            .enumerate()
+            .map(|(i, (_, n, k))| format!("{}. **{}** ({k})", i + 1, n.replace(['*', '\n'], "")))
+            .collect();
+        draft.part("*Mencari chatnya…*").await;
+        let q = format!(
+            "Ada {} chat dengan nama itu:\n\n{}\n\nBalas dengan nomornya, atau *batal*.",
+            l.len(),
+            list.join("\n")
+        );
+        self.picks.lock().unwrap().insert(room.into());
+        let said = self.hear_back(room, &q, None).await;
+        self.picks.lock().unwrap().remove(room);
+        let said = said?;
+        if let Some(i) = picked(&l, &said).filter(|_| !no(&said)) {
+            return Ok((l[i].0.clone(), l[i].1.clone()));
+        }
+        Err(if no(&said) {
+            format!("{REFUSED}. Jawabannya: batal")
+        } else {
+            "pemilik menulis hal lain, jadi ini tidak dilakukan".into()
+        })
+    }
+
+    /// A message in the person's name, once they have seen it and said yes.
+    pub(super) async fn deliver(
+        &self,
+        room: &str,
+        (id, name): &(String, String),
+        text: &str,
+        draft: &mut Draft<'_>,
+    ) -> Result<String, String> {
+        let kind = self.kind_of(id);
+        draft.part("*Menulis pesan…*").await;
+        self.may(
+            room,
+            &format!(
+                "Boleh saya kirim ini atas nama Anda ke **{}** ({kind})?",
+                super::browse::calm(name)
+            ),
+            Some(text),
+        )
+        .await?;
+        let owner = self.owner();
+        // what goes to an encrypted chat has to be written in the chat page itself
+        let locked = format!(
+            "/_matrix/client/v3/rooms/{}/state/m.room.encryption",
+            enc(id)
+        );
+        let locked = self
+            .mx
+            .call(As::Person(&owner), Method::GET, &locked, None)
+            .await;
+        if locked.is_ok() {
+            return Err("chat itu terenkripsi, jadi pesannya harus ditulis sendiri di sana".into());
+        }
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
+            enc(id),
+            crate::util::random_token(12)
+        );
+        let sent = self
+            .mx
+            .call(
+                As::Person(&owner),
+                Method::PUT,
+                &path,
+                Some(json!({"msgtype": "m.text", "body": text})),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        println!("a message was sent in the name of its owner, who said yes");
+        let event = sent["event_id"].as_str().unwrap_or("");
+        if let Some(why) = self.sent_back(&owner, id, event).await {
+            println!("the bridge did not take it: {why}");
+            return Err(format!("{kind} menolaknya. Kata jembatannya: {why}"));
+        }
+        Ok(format!("Pesannya sudah dikirim ke {name} ({kind})."))
+    }
+
+    /// The bridge writes under a message that did not get through. It is looked for, for a few seconds.
+    async fn sent_back(&self, owner: &str, id: &str, event: &str) -> Option<String> {
+        let net = self.rooms.lock().unwrap().get(id).map_or("", |r| r.net);
+        if net.is_empty() || event.is_empty() {
+            return None;
+        }
+        let path = format!(
+            "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=10",
+            enc(id)
+        );
+        for wait in [1200, 1800, 3000] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let v = self
+                .mx
+                .call(As::Person(owner), Method::GET, &path, None)
+                .await
+                .ok()?;
+            if let Some(why) = refusal(&v, event) {
+                return Some(why);
+            }
+        }
+        None
+    }
+}
+
+/// what stands about a message after it, in the bridge's words
+fn refusal(v: &Value, event: &str) -> Option<String> {
+    let l = v["chunk"].as_array()?;
+    // the newest first
+    let after = l.iter().take_while(|e| e["event_id"] != event);
+    for e in after {
+        let c = &e["content"];
+        if e["type"] == "com.beeper.message_send_status"
+            && c["m.relates_to"]["event_id"] == event
+            && c["status"].as_str().is_some_and(|s| s.starts_with("FAIL"))
+        {
+            let why = c["message"].as_str().or(c["reason"].as_str());
+            return Some(why.unwrap_or("gagal").into());
+        }
+        let t = c["body"].as_str().unwrap_or("");
+        if c["msgtype"] == "m.notice" && t.contains("not bridged") {
+            let why = t.split_once("bridged:").map_or(t, |x| x.1);
+            return Some(why.trim().chars().take(200).collect());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first(t: &str) -> (String, String) {
+        wishes(t)
+            .into_iter()
+            .next()
+            .map_or(Default::default(), |w| (w.who, w.text))
+    }
+
+    #[test]
+    fn who_and_what() {
+        for (t, who, text) in [
+            (
+                "kirim WA ke Ko Max bilang mockupnya udah jadi",
+                "Ko Max (WhatsApp)",
+                "mockupnya udah jadi",
+            ),
+            (
+                "kirim ke Rina: jadi ketemu jam 4?",
+                "Rina",
+                "jadi ketemu jam 4?",
+            ),
+            (
+                "Tolong kirim pesan ke Maya: tolong buat file laporannya ya",
+                "Maya",
+                "tolong buat file laporannya ya",
+            ),
+            (
+                "balas kopi.senja di IG: siap, aku ambil sore ini",
+                "kopi.senja di IG",
+                "siap, aku ambil sore ini",
+            ),
+            ("tolong balesin Rina: oke jam 4", "Rina", "oke jam 4"),
+            (
+                "bisa kirim DM ke studio.lensa \"fotonya bagus\"",
+                "studio.lensa (Instagram)",
+                "fotonya bagus",
+            ),
+            (
+                "kabari Budi kalau aku telat 10 menit",
+                "Budi",
+                "aku telat 10 menit",
+            ),
+            ("bilang ke Ibu aku pulang malam", "Ibu aku pulang", "malam"),
+            (
+                "sampaikan ke Pak Andi bahwa rapatnya jadi",
+                "Pak Andi",
+                "rapatnya jadi",
+            ),
+            ("kirim halo apa kabar ke Rina", "Rina", "halo apa kabar"),
+            (
+                "aku mau kirim pesan ke Sinta, besok jadi ya",
+                "Sinta",
+                "besok jadi ya",
+            ),
+        ] {
+            assert_eq!(first(t), (who.to_string(), text.to_string()), "{t}");
+        }
+        // which name it is, the chats tell
+        assert!(wishes("kirim pesan ke Rina aku telat")
+            .iter()
+            .any(|w| w.who == "Rina" && w.text == "aku telat"));
+        for t in [
+            "kabari aku kalau ada diskon",
+            "kirim foto kucing ke Budi",
+            "kirim ucapan ulang tahun ke Budi",
+            "buatkan pesan untuk Rina: maaf",
+            "apa isi chat Rina?",
+            "kirim ke Budi, Andi: halo",
+            "kirim email ke dosen: maaf terlambat",
+            "tanyakan ke Budi kapan rapat",
+        ] {
+            assert!(wishes(t).is_empty(), "{t}: {:?}", wishes(t));
+        }
+    }
+
+    #[test]
+    fn words_to_be_found() {
+        // "tanya ..." has to be put in other words: a model does that
+        assert!(!wishes("kirim ke Budi tanya kapan rapatnya")
+            .iter()
+            .any(|w| w.who == "Budi"));
+    }
+
+    #[test]
+    fn which_one() {
+        let l = [
+            ("a", "Rina Andriani (WA)", "WhatsApp"),
+            ("b", "Rina Kantor", "WhatsApp, grup 5 orang"),
+            ("c", "rina.a", "Instagram"),
+        ]
+        .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()));
+        for (t, i) in [
+            ("2", Some(1)),
+            ("yang nomor 1 ya", Some(0)),
+            ("yang ig", Some(2)),
+            ("Rina kantor", Some(1)),
+            ("yang ketiga", Some(2)),
+            ("yang WA", None),
+            ("cuaca besok?", None),
+            ("9", None),
+        ] {
+            assert_eq!(picked(&l, t), i, "{t}");
+        }
+    }
+
+    #[test]
+    fn what_the_bridge_says() {
+        let v = json!({"chunk": [
+            {"event_id": "$2", "type": "m.room.message", "content": {"msgtype": "m.notice", "body": "⚠️ Your message was not bridged: you're not logged in"}},
+            {"event_id": "$1", "type": "m.room.message", "content": {"msgtype": "m.text", "body": "hai"}}]});
+        assert_eq!(refusal(&v, "$1").unwrap(), "you're not logged in");
+        assert_eq!(refusal(&v, "$2"), None);
+        assert!(not_sent(&format!("{REFUSED}. Jawabannya: tidak")).starts_with("Baik"));
+    }
+}

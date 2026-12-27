@@ -115,6 +115,28 @@ fn name_in(want: &str) -> (Vec<&str>, &'static str) {
     (l, net)
 }
 
+/// which kind of chat these words name, if any
+pub(super) fn net_in(want: &str) -> &'static str {
+    name_in(want).1
+}
+
+/// "yang WA": the kind of chat, and no name
+pub(super) fn only_net(want: &str) -> bool {
+    let (words, net) = name_in(want);
+    words.is_empty() && !net.is_empty()
+}
+
+/// does all of what somebody is called stand in this name? Both in small letters.
+pub(super) fn fits(who: &str, name: &str) -> bool {
+    let (words, _) = name_in(who);
+    if words.is_empty() {
+        // "Ibu": a name that is a title elsewhere
+        let w = who.split(" (").next().unwrap_or("").trim();
+        return !w.is_empty() && name.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
+    }
+    words.iter().all(|w| called(w, name))
+}
+
 /// "Pak Andi rapat": the words that name a chat, and the others; without "pak", "chat" and the like
 fn whose<'a>(word: &'a str, is_name: impl Fn(&str) -> bool) -> (Vec<&'a str>, Vec<&'a str>) {
     word.split(|c: char| c.is_whitespace() || c == ',')

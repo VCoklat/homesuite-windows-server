@@ -268,6 +268,7 @@ pub struct Online {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// one, or several with commas between them: where one cannot, the next one is asked
     pub model: String,
     /// locked (email::state::lock)
     pub key: String,
@@ -303,6 +304,10 @@ pub struct Settings {
     pub helper: String,
     pub web_online: bool,
     pub learns: bool,
+    /// general questions go to it as they are, and its answer is given as it is
+    pub direct: bool,
+    /// skills that come with HomeSuite and are not wanted
+    pub skills_off: Vec<String>,
     /// services that the person connected
     pub links: Vec<super::connect::Link>,
     /// which browser it uses: a program or its folder; nothing: whichever is found
@@ -335,6 +340,8 @@ impl Default for Settings {
             helper: String::new(),
             web_online: true,
             learns: true,
+            direct: true,
+            skills_off: vec![],
             links: vec![],
             browser: String::new(),
             papers: vec![],

@@ -22,6 +22,7 @@ pub mod page;
 mod papers;
 mod read;
 mod search;
+mod send;
 mod senses;
 mod shown;
 mod skills;
@@ -103,6 +104,10 @@ pub struct Asisten {
     unfinished: Mutex<HashMap<String, String>>,
     /// a message or an email that was asked for and did not go out yet, by chat
     to_send: Mutex<HashMap<String, String>>,
+    /// chats in which the next answer picks one out of a list
+    picks: Mutex<std::collections::HashSet<String>>,
+    /// what an online model was asked last, and said, by chat: a question that goes on from there
+    thread: Mutex<HashMap<String, (String, String, Instant)>>,
     /// talks with connected services; a sign-in that waits for the browser, and the port at which it comes back
     sessions: connect::Sessions,
     /// what the person said of themself, and was not looked at yet
@@ -213,6 +218,8 @@ async fn serve(
         asks: Default::default(),
         unfinished: Default::default(),
         to_send: Default::default(),
+        picks: Default::default(),
+        thread: Default::default(),
         sessions: Default::default(),
         to_learn: Default::default(),
         papers: Arc::new(papers::Papers::new(dir.join("dokumen"))),
@@ -347,6 +354,7 @@ impl Asisten {
             ("online", "Jawab lewat AI online", "nama"),
             ("lokal", "Jawab dengan AI di laptop ini", ""),
             ("belajar", "Pelajari sebuah topik dari AI online", "topik"),
+            ("ulang", "Jalankan ulang AI di laptop ini", ""),
             ("baru", "Mulai obrolan baru", ""),
             ("stop", "Hentikan jawaban yang sedang ditulis", ""),
         ] {

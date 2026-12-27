@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::dates::{self, At};
 use super::lists::{Item, Kind, Online};
-use super::llm::{self, Mind};
+use super::llm;
 use super::Asisten;
 use crate::util::{date_of, random_token};
 use crate::web::{json as answer_json, set, text, Ctx, Req, Resp};
@@ -179,7 +179,7 @@ impl Asisten {
                 "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "papers": s.papers, "meanings": s.meanings},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
-                "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "lessons": d.lessons,
+                "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "direct": s.direct, "lessons": d.lessons,
                 "links": s.links.iter().map(|l| json!({"id": l.id, "name": l.name, "url": l.url, "off": l.off, "client": !l.client.is_empty(), "tools": l.tools.len()})).collect::<Vec<_>>(),
             })
         })
@@ -198,7 +198,7 @@ impl Asisten {
     fn model_state(&self) -> Value {
         json!({
             "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
-            "state": self.engine.state(), "doing": self.choosing.lock().unwrap().clone(),
+            "state": self.engine.state(), "down": self.engine.down(), "doing": self.choosing.lock().unwrap().clone(),
             "folder": self.engine.folder(), "models": self.with(|d| d.settings.models.clone()), "battery": crate::util::on_battery(),
             "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::ears_here().name, "size": super::engine::ears_here().size(), "state": self.ears.state()},
         })
@@ -258,6 +258,9 @@ impl Asisten {
                     }
                     if let Some(b) = v["web"].as_bool() {
                         o.web_online = b;
+                    }
+                    if let Some(b) = v["direct"].as_bool() {
+                        o.direct = b;
                     }
                     if let Some(b) = v["learns"].as_bool() {
                         o.learns = b;
@@ -325,6 +328,17 @@ impl Asisten {
                     let l = self.study(&s("topik")).await?;
                     return Ok(json!({"kept": l}));
                 }
+                self.save();
+                Ok(json!({}))
+            }
+            "skill" if s("do") == "nyala" => {
+                let id = s("id");
+                self.with(|d| {
+                    d.settings.skills_off.retain(|x| *x != id);
+                    if v["on"] != true {
+                        d.settings.skills_off.push(id);
+                    }
+                });
                 self.save();
                 Ok(json!({}))
             }
@@ -602,6 +616,7 @@ impl Asisten {
                         self.engine.stop_fetching();
                         self.ears.stop_fetching();
                     }
+                    "ulang" => return self.start_again().await.map(|t| json!({ "said": t })),
                     "dengar" => {
                         let me = self.clone();
                         tokio::spawn(async move { me.find_ears().await });
@@ -701,7 +716,7 @@ impl Asisten {
                 if !url.starts_with("https://") && !url.starts_with("http://") {
                     return Err("alamat layanannya harus diawali https://".into());
                 }
-                if s("model").is_empty() {
+                if super::aids::models_of(&s("model")).is_empty() {
                     return Err("nama modelnya kosong".into());
                 }
                 // the key is typed on the page, kept locked, and never shown again
@@ -725,24 +740,24 @@ impl Asisten {
                     key,
                     knows: v["knows"] == true,
                 };
-                let mind = Mind {
-                    url: o.url.clone(),
-                    key: if o.key.is_empty() {
-                        String::new()
-                    } else {
-                        crate::email::state::unlock(&o.key).unwrap_or_default()
-                    },
-                    model: o.model.clone(),
-                    local: false,
-                };
-                // is it right? Asked once, with nothing of the person in it
+                let minds = o.minds()?;
+                // is it right? Each is asked once, with nothing of the person in it
                 let r = tokio::task::spawn_blocking(move || {
-                    llm::ask(
-                        &mind,
-                        json!({"messages": [{"role": "user", "content": "Balas dengan satu kata: siap"}]}),
-                        &std::sync::atomic::AtomicBool::new(false),
-                        &mut |_| {},
-                    )
+                    for m in &minds {
+                        let r = llm::ask(
+                            m,
+                            json!({"messages": [{"role": "user", "content": "Balas dengan satu kata: siap"}]}),
+                            &std::sync::atomic::AtomicBool::new(false),
+                            &mut |_| {},
+                        );
+                        match r {
+                            // it is there, and has had enough for now
+                            Err(e) if minds.len() > 1 && e.starts_with("429") => {}
+                            Err(e) => return Err(format!("{} ({})", e, m.model)),
+                            Ok(_) => {}
+                        }
+                    }
+                    Ok(())
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));

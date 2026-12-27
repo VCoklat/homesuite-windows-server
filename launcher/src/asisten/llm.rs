@@ -131,8 +131,13 @@ fn ask_in_form(
         if let Some(t) = delta["content"].as_str().filter(|t| !t.is_empty()) {
             first.get_or_insert_with(Instant::now);
             bits += 1;
+            let was = without_thought(&said.text).map(str::len);
             said.text.push_str(t);
-            on(Bit::Text(t));
+            // some services (Gemma at Google) write what they think in front of the answer
+            match without_thought(&said.text) {
+                None => on(Bit::Thinking),
+                Some(all) => on(Bit::Text(&all[was.unwrap_or(0).min(all.len())..])),
+            }
             if watch && said.text.len() >= looked + 60 {
                 looked = said.text.len();
                 if let Some(n) = goes_round(&said.text) {
@@ -197,6 +202,13 @@ fn ask_in_form(
             Err(e) => return Err(e.to_string()),
         }
     }
+    if let Some(n) = without_thought(&said.text).map(str::len) {
+        said.text.drain(..said.text.len() - n);
+    } else {
+        // it thought until there was no room left
+        said.text.clear();
+        said.cut = true;
+    }
     if said.tokens == 0 {
         said.tokens = bits;
     }
@@ -219,6 +231,21 @@ fn ask_in_form(
         })
         .collect();
     Ok(said)
+}
+
+/// what stands behind "<thought> ... </thought>" at the beginning; None while it still thinks
+fn without_thought(t: &str) -> Option<&str> {
+    let s = t.trim_start();
+    for (a, b) in [("<thought>", "</thought>"), ("<think>", "</think>")] {
+        if let Some(x) = s.strip_prefix(a) {
+            return x.split_once(b).map(|x| x.1.trim_start());
+        }
+        // the mark itself comes in pieces
+        if !s.is_empty() && a.starts_with(s) {
+            return None;
+        }
+    }
+    Some(t)
 }
 
 /// A small model can get stuck and say the same for ever: "ya ya ya …", one sentence, one paragraph, or a list in which

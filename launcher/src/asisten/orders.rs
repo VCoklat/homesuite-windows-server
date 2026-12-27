@@ -20,6 +20,8 @@ pub enum Order {
     Online(String),
     Local,
     Stop,
+    /// the model on this PC is started again
+    Restart,
     /// what runs on this PC, and what could go
     Laptop,
     /// a topic to learn from an online model
@@ -66,6 +68,7 @@ pub fn read(text: &str, now: At) -> Option<Order> {
         "/online" => return Some(Order::Online(rest.into())),
         "/lokal" | "/local" => return Some(Order::Local),
         "/stop" => return Some(Order::Stop),
+        "/ulang" | "/restart" => return Some(Order::Restart),
         "/laptop" | "/pc" => return Some(Order::Laptop),
         "/belajar" => {
             let topic = t.split_once(char::is_whitespace).map_or("", |x| x.1);
@@ -108,6 +111,10 @@ pub fn read(text: &str, now: At) -> Option<Order> {
         | "siapkan pesan suara" => return Some(Order::Setup),
         "mulai baru" | "chat baru" | "obrolan baru" | "mulai obrolan baru" => {
             return Some(Order::New)
+        }
+        "jalankan ulang ai" | "nyalakan ulang ai" | "restart ai" | "ulang ai"
+        | "jalankan ulang" | "hidupkan ulang ai" | "nyalakan ai" | "jalankan ai" => {
+            return Some(Order::Restart)
         }
         "stop" | "berhenti" | "stop dulu" | "udah stop" | "cukup" => return Some(Order::Stop),
         "pakai lokal" | "pakai ai lokal" | "pakai model lokal" | "pake lokal" => {

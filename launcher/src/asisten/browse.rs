@@ -18,7 +18,7 @@ use hyper::Method;
 
 /// so long a question waits for an answer
 const WAIT: Duration = Duration::from_secs(600);
-const REFUSED: &str = "pemilik tidak mengizinkannya";
+pub(super) const REFUSED: &str = "pemilik tidak mengizinkannya";
 
 /// what was allowed while one answer is worked on
 #[derive(Default)]
@@ -94,7 +94,7 @@ fn site(url: &str) -> String {
     })
 }
 
-fn calm(s: &str) -> String {
+pub(super) fn calm(s: &str) -> String {
     s.replace(['*', '_', '`', '[', ']', '<', '>'], "")
 }
 
@@ -106,8 +106,6 @@ impl Asisten {
         question: &str,
         exact: Option<&str>,
     ) -> Result<(), String> {
-        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-        self.asks.lock().unwrap().insert(room.into(), tx);
         let (body, html) = match exact {
             None => (format!("{question}\n\nBalas *ya* atau *tidak*."), None),
             Some(t) => {
@@ -124,7 +122,27 @@ impl Asisten {
                 )
             }
         };
-        let html = html.unwrap_or_else(|| docs::html(&body));
+        let t = self.hear_back(room, &body, html).await?;
+        match t {
+            t if yes(&t) => Ok(()),
+            t if !no(&t) => Err("pemilik menulis hal lain, jadi ini tidak dilakukan. Katakan itu dengan singkat; pesannya yang baru dijawab sesudah ini".into()),
+            t => Err(format!(
+                "{REFUSED}. Jawabannya: \"{}\". Jangan coba lagi dengan cara lain; tanya apa maunya",
+                docs::cut(&t, 300)
+            )),
+        }
+    }
+
+    /// writes a question into the chat, and waits for what the person writes next
+    pub(super) async fn hear_back(
+        &self,
+        room: &str,
+        body: &str,
+        html: Option<String>,
+    ) -> Result<String, String> {
+        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+        self.asks.lock().unwrap().insert(room.into(), tx);
+        let html = html.unwrap_or_else(|| docs::html(body));
         let c = json!({"msgtype": "m.text", "body": body, "format": "org.matrix.custom.html", "formatted_body": html, OWN: {"text": false}});
         if let Err(e) = self
             .mx
@@ -144,12 +162,7 @@ impl Asisten {
         let r = tokio::time::timeout(WAIT, rx).await;
         self.asks.lock().unwrap().remove(room);
         match r {
-            Ok(Ok(t)) if yes(&t) => Ok(()),
-            Ok(Ok(t)) if !no(&t) => Err("pemilik menulis hal lain, jadi ini tidak dilakukan. Katakan itu dengan singkat; pesannya yang baru dijawab sesudah ini".into()),
-            Ok(Ok(t)) => Err(format!(
-                "{REFUSED}. Jawabannya: \"{}\". Jangan coba lagi dengan cara lain; tanya apa maunya",
-                docs::cut(&t, 300)
-            )),
+            Ok(Ok(t)) => Ok(t),
             _ => Err("pemilik tidak menjawab, jadi ini tidak dilakukan".into()),
         }
     }
@@ -167,66 +180,11 @@ impl Asisten {
             return Err("pesannya kosong".into());
         }
         let l = self.chats_named(&who);
-        let (id, name) = match &l[..] {
-            [] => return Err(format!("tidak ada chat dengan nama \"{who}\"")),
-            [one] => one.clone(),
-            more => {
-                let names: Vec<String> = more
-                    .iter()
-                    .take(6)
-                    .map(|(id, n)| format!("{n} ({})", self.kind_of(id)))
-                    .collect();
-                return Err(format!(
-                    "ada {} chat yang cocok: {}. Tanyakan yang mana",
-                    more.len(),
-                    names.join("; ")
-                ));
-            }
-        };
-        draft.part("*Menulis pesan…*").await;
-        self.may(
-            room,
-            &format!(
-                "Boleh saya kirim ini atas nama Anda ke **{}** ({})?",
-                calm(&name),
-                self.kind_of(&id)
-            ),
-            Some(&text),
-        )
-        .await?;
-        let owner = self.owner();
-        // what goes to an encrypted chat has to be written in the chat page itself
-        let locked = format!(
-            "/_matrix/client/v3/rooms/{}/state/m.room.encryption",
-            enc(&id)
-        );
-        if self
-            .mx
-            .call(As::Person(&owner), Method::GET, &locked, None)
-            .await
-            .is_ok()
-        {
-            return Err("chat itu terenkripsi, jadi pesannya harus ditulis sendiri di sana".into());
+        if l.is_empty() {
+            return Err(format!("tidak ada chat dengan nama \"{who}\". Chat yang belum pernah dimulai harus dibuka dulu di halaman Chat"));
         }
-        let path = format!(
-            "/_matrix/client/v3/rooms/{}/send/m.room.message/{}",
-            enc(&id),
-            crate::util::random_token(12)
-        );
-        self.mx
-            .call(
-                As::Person(&owner),
-                Method::PUT,
-                &path,
-                Some(json!({"msgtype": "m.text", "body": text})),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        println!("a message was sent in the name of its owner, who said yes");
-        Ok(format!(
-            "Pesannya sudah dikirim ke {name} ({}).",
-            self.kind_of(&id)
-        ))
+        let c = self.one_of(room, l, draft).await?;
+        self.deliver(room, &c, &text, draft).await
     }
 
     /// the chat of an email address, if there is one

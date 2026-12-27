@@ -566,6 +566,26 @@ impl Engine {
         }
     }
 
+    /// it ran and ended by itself, or did not want to start
+    pub fn down(&self) -> bool {
+        match self.state().phase {
+            Phase::Failed => true,
+            Phase::Ready => !self.alive(),
+            _ => false,
+        }
+    }
+
+    /// Ends it, also where it hangs, and starts it anew. Blocks.
+    pub fn restart(&self, model: &str) -> Result<(), String> {
+        let Ok(_one) = self.turn.try_lock() else {
+            return Err("AI-nya sedang dinyalakan. Tunggu sebentar".into());
+        };
+        println!("the engine is started again, as the person wishes");
+        self.died.store(0, Ordering::SeqCst);
+        self.used.store(crate::util::now_secs(), Ordering::Relaxed);
+        self.start(model)
+    }
+
     fn on_card(&self) -> bool {
         !std::ptr::eq(self.packs, EARS) && self.state().no_card.is_empty() && self.room() > 0
     }

@@ -4,7 +4,81 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use std::sync::OnceLock;
+
+use regex_lite::Regex;
 use serde_json::{json, Value};
+
+/// those that come with HomeSuite: like any other, with one line more that tells which questions they fit
+const OURS: &[&str] = &[
+    include_str!("skill/riset-mendalam.md"),
+    include_str!("skill/cek-fakta.md"),
+    include_str!("skill/dokumen-word.md"),
+    include_str!("skill/excel.md"),
+    include_str!("skill/presentasi.md"),
+    include_str!("skill/rangkum-notulen.md"),
+    include_str!("skill/tulis-pesan.md"),
+    include_str!("skill/telaah-jurnal.md"),
+    include_str!("skill/tulisan-ilmiah.md"),
+    include_str!("skill/analisis-data.md"),
+    include_str!("skill/bantuan-kode.md"),
+    include_str!("skill/desain-gambar.md"),
+    include_str!("skill/rencana-keputusan.md"),
+    include_str!("skill/tutor.md"),
+    include_str!("skill/terjemahan.md"),
+];
+
+struct Ours {
+    skill: Skill,
+    text: &'static str,
+    fits: Regex,
+}
+
+fn ours() -> &'static [Ours] {
+    static L: OnceLock<Vec<Ours>> = OnceLock::new();
+    L.get_or_init(|| {
+        let one = |t: &&'static str| {
+            let (name, about, at) = head(t)?;
+            let fits = t[..at].lines().find_map(|l| l.strip_prefix("cocok: "))?;
+            Some(Ours {
+                skill: Skill {
+                    name,
+                    about,
+                    folder: PathBuf::new(),
+                },
+                text: t[at..].trim(),
+                fits: Regex::new(fits).ok()?,
+            })
+        };
+        OURS.iter().filter_map(one).collect()
+    })
+}
+
+/// The person's own first, then ours: without those that are switched off, and those that the person has replaced by
+/// one of the same name
+pub fn all(dir: &Path, off: &[String]) -> Vec<Skill> {
+    let mut l = list(dir);
+    let more: Vec<Skill> = ours()
+        .iter()
+        .map(|o| &o.skill)
+        .filter(|s| !off.contains(&s.name) && !l.iter().any(|x| plain(&x.name) == s.name))
+        .cloned()
+        .collect();
+    l.extend(more);
+    l
+}
+
+/// how the work is done that is asked for, if one of ours fits: it is short, and given at once, since a small model
+/// seldom thinks of looking for it
+pub fn guide(l: &[Skill], asked: &str) -> Option<String> {
+    let a = asked.to_lowercase();
+    if a.split_whitespace().count() < 2 {
+        return None;
+    }
+    let here = |o: &&Ours| l.iter().any(|s| *s == o.skill);
+    let o = ours().iter().filter(here).find(|o| o.fits.is_match(&a))?;
+    Some(format!("Panduan kerja \"{}\":\n{}", o.skill.name, o.text))
+}
 
 /// a skill may be so large, and hold so many files
 const LARGE: u64 = 20 << 20;
@@ -16,6 +90,7 @@ const PIECE: usize = 6000;
 pub struct Skill {
     pub name: String,
     pub about: String,
+    /// nothing: it comes with HomeSuite
     pub folder: PathBuf,
 }
 
@@ -86,10 +161,14 @@ pub fn list(dir: &Path) -> Vec<Skill> {
     l
 }
 
+/// for the page: ours too where they are switched off
 pub fn told(l: &[Skill]) -> Value {
-    l.iter()
-        .map(|s| json!({"name": s.name, "about": s.about, "id": s.folder.file_name().map(|n| n.to_string_lossy())}))
-        .collect()
+    let own = l.iter().filter(|s| !s.folder.as_os_str().is_empty());
+    let own = own.map(|s| json!({"name": s.name, "about": s.about, "id": s.folder.file_name().map(|n| n.to_string_lossy())}));
+    let ours = ours().iter().map(|o| {
+        json!({"name": o.skill.name, "about": o.skill.about, "ours": true, "on": l.contains(&o.skill)})
+    });
+    own.chain(ours).collect()
 }
 
 /// what the model is told of them
@@ -128,6 +207,9 @@ pub fn read(l: &[Skill], name: &str, file: &str, piece: usize) -> Result<String,
             l.join(", ")
         ));
     };
+    if let Some(o) = ours().iter().find(|o| o.skill == *s) {
+        return Ok(format!("Skill {}:\n{}", s.name, o.text));
+    }
     let file = if file.is_empty() { "SKILL.md" } else { file };
     let root = s.folder.canonicalize().map_err(|e| e.to_string())?;
     let p = root
@@ -288,6 +370,67 @@ pub fn remove(dir: &Path, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn ours_fit() {
+        let none = std::env::temp_dir().join("hs-tidak-ada");
+        let l = all(&none, &[]);
+        assert_eq!((l.len(), ours().len()), (OURS.len(), OURS.len()));
+        for (t, name) in [
+            ("riset tentang pasar sagu di Papua", "riset-mendalam"),
+            ("cek fakta: minum es bikin flu", "cek-fakta"),
+            ("buatkan proposal acara seminar dalam Word", "dokumen-word"),
+            ("sekarang anggarannya dalam Excel", "excel"),
+            (
+                "terakhir, buat presentasinya dalam PowerPoint",
+                "presentasi",
+            ),
+            ("buat notulen rapat tadi", "rangkum-notulen"),
+            ("tuliskan balasan email untuk dosen", "tulis-pesan"),
+            ("telaah jurnal exosome yang kemarin", "telaah-jurnal"),
+            ("parafrase paragraf ini", "tulisan-ilmiah"),
+            ("uji statistik apa untuk tiga kelompok?", "analisis-data"),
+            ("kenapa python saya error ini", "bantuan-kode"),
+            ("buatkan poster lomba", "desain-gambar"),
+            ("mending S3 atau kerja dulu?", "rencana-keputusan"),
+            ("buat kuis biologi sel", "tutor"),
+            ("terjemahkan ke Inggris: apa kabar", "terjemahan"),
+        ] {
+            let g = guide(&l, t).unwrap_or_default();
+            assert!(
+                g.starts_with(&format!("Panduan kerja \"{name}\"")),
+                "{t}: {g:.60}"
+            );
+        }
+        for t in [
+            "besok jadwalku apa?",
+            "kirim WA ke Rina: ok",
+            "halo",
+            "cuaca besok gimana",
+        ] {
+            assert!(guide(&l, t).is_none(), "{t}");
+        }
+        for o in ours() {
+            assert!(o.text.len() < 2000 && plain(&o.skill.name) == o.skill.name);
+        }
+        let l = all(&none, &["excel".into()]);
+        assert!(guide(&l, "buat tabel di excel").is_none() && l.len() + 1 == OURS.len());
+        assert!(read(&l, "presentasi", "", 1)
+            .unwrap()
+            .contains("buat_dokumen"));
+        let v = told(&l);
+        let on = |n: &str| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == n)
+                .unwrap()["on"]
+                .clone()
+        };
+        assert!(on("excel") == false && on("tutor") == true);
+        // all of them are told of
+        assert_eq!(for_rules(&all(&none, &[])).lines().count(), OURS.len());
+    }
 
     #[test]
     fn put_in_and_read() {
