@@ -487,7 +487,8 @@ type silentCall struct {
 	over func(string)
 }
 
-func (c silentCall) Group() bool { return false }
+func (c silentCall) Group() bool  { return false }
+func (c silentCall) Peer() string { return "x" }
 
 // the library says at once that it ended because this side hung up
 func (c silentCall) HangUp() error { c.over("hangup"); return nil }
