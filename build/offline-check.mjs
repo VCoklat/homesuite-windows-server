@@ -71,7 +71,7 @@ const steps = {
     ['player', at(9406) + '/', `document.getElementById('v')&&document.title`, 30],
     // the emulator itself starts, too
     ['game', at(9407) + '/', `emulator().then(m=>m.version&&document.title+', mGBA '+m.version.projectVersion)`, 60],
-    ['assistant', at(9401) + '/hs-asisten/', `document.querySelector('h1').textContent==='Asisten'&&document.querySelector('#main .empty')&&document.title`, 30],
+    ['assistant', at(9401) + '/hs-asisten/', `document.querySelector('h1').textContent==='VH AI'&&document.querySelector('#main .empty')&&document.title`, 30],
     ['PDF', at(9403) + '/', `window.wasmBindings&&document.title`, 60],
     ['Office', at(9402) + '/home', `document.querySelector('a[href*="new=docx"]')&&document.title`, 30],
     ['Office, a document', at(9402) + '/editor?new=docx', editor, 120],

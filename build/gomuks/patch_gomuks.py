@@ -282,7 +282,7 @@ FIXES = {
         ("\t\tallowedValues: [\"compact\", \"default\", \"spacious\"],\n\t\tdefaultValue: \"default\",",
          "\t\tallowedValues: [\"compact\", \"default\", \"spacious\"],\n\t\tdefaultValue: \"spacious\","),
         ("\t\tdefaultValue: \"$room - gomuks web\",", "\t\tdefaultValue: \"$room\","),
-        ("\t\tdefaultValue: \"gomuks web\",", "\t\tdefaultValue: \"Chat\","),
+        ("\t\tdefaultValue: \"gomuks web\",", "\t\tdefaultValue: \"VH Chat\","),
         # pinned chats stay on top, as in WhatsApp
         ("\t\tdescription: \"Always keep favorited rooms at the top of the room list, ignoring recent activity.\",\n\t\tallowedContexts: anyGlobalContext,\n\t\tdefaultValue: false,",
          "\t\tdescription: \"Always keep favorited rooms at the top of the room list, ignoring recent activity.\",\n\t\tallowedContexts: anyGlobalContext,\n\t\tdefaultValue: true,"),
@@ -426,13 +426,13 @@ FIXES = {
     ],
     # browsers offer to translate a page that is in another language than it says
     "web/index.html": [
-        ("<html lang=\"en\"", "<html lang=\"id\""), ("<title>gomuks web</title>", "<title>Chat</title>"),
+        ("<html lang=\"en\"", "<html lang=\"id\""), ("<title>gomuks web</title>", "<title>VH Chat</title>"),
     ],
     # the name under the icon when it is installed; a tap on a notification goes to the window that is open
     "web/public/manifest.json": [
         ("\t\"name\": \"gomuks web\",\n\t\"description\": \"A Matrix client written in Go\",\n",
-         "\t\"name\": \"Chat\",\n\t\"short_name\": \"Chat\",\n\t\"id\": \"/\",\n\t\"lang\": \"id\",\n"
-         "\t\"description\": \"WhatsApp, Instagram, dan email di server sendiri (HomeSuite, dengan gomuks)\",\n"
+         "\t\"name\": \"VH Chat\",\n\t\"short_name\": \"VH Chat\",\n\t\"id\": \"/\",\n\t\"lang\": \"id\",\n"
+         "\t\"description\": \"WhatsApp, Instagram, dan email di server sendiri (VH Suite, dengan gomuks)\",\n"
          "\t\"theme_color\": \"#00a884\",\n\t\"background_color\": \"#ffffff\",\n"
          "\t\"launch_handler\": { \"client_mode\": [\"navigate-existing\", \"auto\"] },\n"),
     ],

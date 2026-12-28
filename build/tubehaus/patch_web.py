@@ -107,6 +107,15 @@ LITE = """
 """
 
 FIXES = {
+    "index.html": [
+        ("<title>튜브하우스</title>", "<title>VH Tube</title>"),
+        ('if(document.documentElement.lang!=="ko")document.title="TubeHaus"',
+         'if(document.documentElement.lang!=="ko")document.title="VH Tube"'),
+    ],
+    "y/manifest.webmanifest": [
+        ('"name": "TubeHaus",\n  "short_name": "TubeHaus",',
+         '"name": "VH Tube",\n  "short_name": "VH Tube",'),
+    ],
     "y/util.js": [
         ("const DEFAULTS = {\n",
          "// HomeSuite: a phone or a tablet starts with the data saver on; a television does not\n"

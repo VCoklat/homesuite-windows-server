@@ -1,6 +1,6 @@
 {
-  "name": "HomeSuite PDF",
-  "short_name": "PDF",
+  "name": "VH PDF",
+  "short_name": "VH PDF",
   "description": "Baca, susun, dan edit PDF di browser (PdfCraft)",
   "id": "/",
   "start_url": "./",

@@ -1,7 +1,7 @@
 {
-  "name": "Pemutar (HomeSuite)",
-  "short_name": "Pemutar",
-  "description": "Pemutar video dan audio. Format yang didukung browser diputar offline; format lain lewat server HomeSuite.",
+  "name": "VH Pemutar",
+  "short_name": "VH Pemutar",
+  "description": "Pemutar video dan audio. Format yang didukung browser diputar offline; format lain lewat server VH Suite.",
   "id": "/",
   "start_url": "./",
   "scope": "./",

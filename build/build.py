@@ -170,6 +170,8 @@ def part_tubehaus(out, v, record):
     subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_server.py"),
                            os.path.join(dest, "server", "tubehaus_server.py")])
     subprocess.check_call([sys.executable, os.path.join(REPO, "build", "tubehaus", "patch_web.py"), os.path.join(dest, "web")])
+    for src_name, dst_name in (("tube.svg", "icon.svg"), ("tube-192.png", "icon-192.png"), ("tube-512.png", "icon-512.png")):
+        shutil.copyfile(os.path.join(REPO, "web", "icons", src_name), os.path.join(dest, "web", "y", dst_name))
     copytree(os.path.join(REPO, "extras", "redirect"), os.path.join(out, "redirect"))
     record["tubehaus"] = f"{ref} ({sha[:12]})"
 
@@ -728,7 +730,7 @@ def part_office(out, v, args, record):
     write_office_pack(dest)
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))
-    m.update(name="HomeSuite Office", short_name="Office", id="/", start_url="/home", scope="/",
+    m.update(name="VH Office", short_name="VH Office", id="/", start_url="/home", scope="/",
              theme_color="#2b6cd8", icons=[
                  {"src": "/hs/office-192.png", "sizes": "192x192", "type": "image/png"},
                  {"src": "/hs/office-512.png", "sizes": "512x512", "type": "image/png"},

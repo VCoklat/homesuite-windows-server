@@ -712,7 +712,7 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) { Write-Host "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0 }
           $files = @("dist/HomeSuite-Server-win64.zip", "dist/HomeSuite-Server-win64-lite.zip") + (Get-ChildItem dist/components/* | ForEach-Object { $_.FullName })
-          $about = @("--latest", "--title", "HomeSuite Server for Windows $tag", "--notes-file", "dist/HomeSuite-Server/VERSIONS.txt")
+          $about = @("--latest", "--title", "VH Suite Server for Windows $tag", "--notes-file", "dist/HomeSuite-Server/VERSIONS.txt")
           gh release create $tag @files @about --target "${{ github.sha }}"
           if ($LASTEXITCODE -eq 0) { exit 0 }
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,

@@ -1,6 +1,6 @@
 {
-  "name": "Asisten (HomeSuite)",
-  "short_name": "Asisten",
+  "name": "VH AI",
+  "short_name": "VH AI",
   "description": "Jadwal, tugas, tempat, lomba, dan ingatan yang dicatat asisten Anda, di PC Anda sendiri.",
   "id": "/hs-asisten/",
   "start_url": "./",

@@ -1,6 +1,6 @@
 {
-  "name": "Game (HomeSuite)",
-  "short_name": "Game",
+  "name": "VH Game",
+  "short_name": "VH Game",
   "description": "Game Boy, Game Boy Color, dan Game Boy Advance. Main di perangkat mana pun, simpanannya ikut lewat PC Anda.",
   "id": "/",
   "start_url": "./",

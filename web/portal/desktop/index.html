@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1d33">
-<title>Desktop HomeSuite</title>
+<title>Desktop VH Suite</title>
 <link rel="icon" href="../icons/home.svg">
 <style>
   :root { --bar: 48px; --glass: rgba(20, 28, 44, .78); --line: rgba(255,255,255,.12); --text: #eef2f8; --accent: #4c9bff; }
@@ -68,7 +68,7 @@
   <input id="q" placeholder="Cari aplikasi" autocomplete="off">
   <h3>Aplikasi</h3>
   <div id="grid"></div>
-  <div class="foot"><a href="../">Halaman awal HomeSuite</a><span id="ip"></span></div>
+  <div class="foot"><a href="../">Halaman awal VH Suite</a><span id="ip"></span></div>
 </div>
 <div id="bar">
   <button class="tb" id="start" title="Mulai"><svg viewBox="0 0 24 24"><path fill="#4c9bff" d="M3 3h8.5v8.5H3zM12.5 3H21v8.5h-8.5zM3 12.5h8.5V21H3zM12.5 12.5H21V21h-8.5z"/></svg></button>
@@ -78,18 +78,18 @@
 <script>
 // HomeSuite desktop: every app in a window. The apps stay on their own ports, so each one can also be opened alone.
 const APPS = [
-  { id: 'chat', name: 'Chat', icon: 'chat' },
-  { id: 'asisten', name: 'Asisten', icon: 'asisten', at: 'hs-asisten/' },
-  { id: 'office', name: 'Office', icon: 'office' },
-  { id: 'pdf', name: 'PDF', icon: 'pdf' },
-  { id: 'player', name: 'Pemutar', icon: 'player' },
-  { id: 'game', name: 'Game', icon: 'game' },
-  { id: 'files', name: 'File', icon: 'files', http: true },
-  { id: 'search', name: 'Cari', icon: 'search' },
-  { id: 'tube', name: 'TubeHaus', icon: 'tube', http: true },
-  { id: 'reddit', name: 'Reddit', icon: 'reddit', http: true },
-  { id: 'rss', name: 'RSS', icon: 'rss', http: true },
-  { id: 'manga', name: 'Manga', icon: 'manga', http: true },
+  { id: 'chat', name: 'VH Chat', icon: 'chat' },
+  { id: 'asisten', name: 'VH AI', icon: 'asisten', at: 'hs-asisten/' },
+  { id: 'office', name: 'VH Office', icon: 'office' },
+  { id: 'pdf', name: 'VH PDF', icon: 'pdf' },
+  { id: 'player', name: 'VH Pemutar', icon: 'player' },
+  { id: 'game', name: 'VH Game', icon: 'game' },
+  { id: 'files', name: 'VH File', icon: 'files', http: true },
+  { id: 'search', name: 'VH Cari', icon: 'search' },
+  { id: 'tube', name: 'VH Tube', icon: 'tube', http: true },
+  { id: 'reddit', name: 'VH Reddit', icon: 'reddit', http: true },
+  { id: 'rss', name: 'VH RSS', icon: 'rss', http: true },
+  { id: 'manga', name: 'VH Manga', icon: 'manga', http: true },
   { id: 'firefox', name: 'Firefox', icon: 'firefox', path: 'firefox/' },
 ];
 const $ = (s, el = document) => el.querySelector(s);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#14111c">
-<title>Pemutar</title>
+<title>VH Pemutar</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="hs/player.svg">
 <link rel="apple-touch-icon" href="hs/player-180.png">
@@ -65,8 +65,8 @@ kbd { background:var(--line); border-radius:4px; padding:0 5px; font-size:12px; 
 </head>
 <body>
 <header>
-  <h1><img src="hs/player.svg" alt="">Pemutar</h1>
-  <a id="ytbtn" class="btn" href="#" title="YouTube lewat TubeHaus (saat online)">YouTube</a>
+  <h1><img src="hs/player.svg" alt="">VH Pemutar</h1>
+  <a id="ytbtn" class="btn" href="#" title="YouTube lewat VH Tube (saat online)">YouTube</a>
   <button id="open" title="Buka file video, audio atau subtitle (O)">Buka file</button>
   <button id="togglelist" title="Daftar putar (L)">Daftar</button>
   <input id="file" type="file" multiple hidden accept="video/*,audio/*,.mkv,.avi,.wmv,.flv,.mov,.ts,.m2ts,.mts,.vob,.3gp,.rm,.rmvb,.mpg,.mpeg,.wma,.ape,.ac3,.dts,.amr,.mka,.srt,.vtt,.ass,.ssa">
@@ -83,7 +83,7 @@ kbd { background:var(--line); border-radius:4px; padding:0 5px; font-size:12px; 
       <b>Seret file video atau audio ke sini</b>
       <div>atau tekan <button id="open2">Buka file</button></div>
       <div style="max-width:520px">Format yang didukung browser diputar langsung di perangkat ini, juga tanpa internet.
-      Format lain (misalnya MKV dengan HEVC, AVI, WMV, FLV, AC3/DTS) diputar lewat server HomeSuite.</div>
+      Format lain (misalnya MKV dengan HEVC, AVI, WMV, FLV, AC3/DTS) diputar lewat server VH Suite.</div>
       <div class="wide" style="font-size:12px">Spasi putar/jeda · ←/→ 5 detik · J/L 10 detik · ↑/↓ volume · M bisu · F layar penuh · N/P berikutnya/sebelumnya · [ ] kecepatan · C subtitle</div>
     </div>
     <div id="subs"></div>
@@ -337,7 +337,7 @@ async function play(i, autoplay = true) {
     if (!it.server) {
       if (!(await serverUp())) {
         render();
-        return say('Format ini tidak didukung browser. Untuk memutarnya, perangkat ini perlu tersambung ke server HomeSuite.', 9000);
+        return say('Format ini tidak didukung browser. Untuk memutarnya, perangkat ini perlu tersambung ke server VH Suite.', 9000);
       }
       try { it.server = await upload(it); }
       catch (e) { render(); return say('Tidak bisa diputar: ' + e.message, 9000); }
@@ -413,7 +413,7 @@ function next(step = 1, auto = false) {
 }
 function mediaSession(it) {
   if (!('mediaSession' in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: it.name, artist: 'HomeSuite', artwork: [{ src: 'hs/player-512.png', sizes: '512x512', type: 'image/png' }] });
+  navigator.mediaSession.metadata = new MediaMetadata({ title: it.name, artist: 'VH Suite', artwork: [{ src: 'hs/player-512.png', sizes: '512x512', type: 'image/png' }] });
   const ms = navigator.mediaSession;
   ms.setActionHandler('play', () => v.play()); ms.setActionHandler('pause', () => v.pause());
   ms.setActionHandler('previoustrack', () => next(-1)); ms.setActionHandler('nexttrack', () => next(1));
