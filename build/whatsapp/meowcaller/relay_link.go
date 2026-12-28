@@ -205,6 +205,17 @@ func (l *relayLink) installWithRegistration(ch relayChannel, endpoint *relayEndp
 	return retired, nil
 }
 
+// retire closes a channel that was replaced, once a packet that was just being given to it has left: its sender would
+// take the error for the end of the call.
+func (l *relayLink) retire(ch relayChannel) {
+	if ch == nil {
+		return
+	}
+	l.sendMu.Lock()
+	defer l.sendMu.Unlock()
+	_ = abortRelayChannel(ch)
+}
+
 func (l *relayLink) generation() uint64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()

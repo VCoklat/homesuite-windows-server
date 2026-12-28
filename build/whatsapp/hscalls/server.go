@@ -341,6 +341,7 @@ type session struct {
 	call   Call
 	state  State
 	reason string
+	wish   string // why this side ends it
 	since  time.Time
 	video  bool
 	pages  map[chan toThePage]struct{}
@@ -630,6 +631,10 @@ func (c *session) over(reason string) {
 		c.mu.Unlock()
 		return
 	}
+	if c.wish != "" {
+		// it ended because this side hung up; why it did says more
+		reason = c.wish
+	}
 	c.state = Ended
 	c.reason = reason
 	if c.left != nil {
@@ -661,6 +666,9 @@ func (c *session) end(reason string, how func(Call) error) {
 	call := c.call
 	cancel := c.cancel
 	done := c.state == Ended
+	if !done && c.wish == "" {
+		c.wish = reason
+	}
 	c.mu.Unlock()
 	if done {
 		return

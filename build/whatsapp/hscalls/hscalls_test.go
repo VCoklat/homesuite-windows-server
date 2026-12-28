@@ -481,3 +481,30 @@ func TestGroup(t *testing.T) {
 	q.say(fromPage{Type: "hangup"})
 	q.wait(Ended, 2*time.Second)
 }
+
+type silentCall struct {
+	Call
+	over func(string)
+}
+
+func (c silentCall) Group() bool { return false }
+
+// the library says at once that it ended because this side hung up
+func (c silentCall) HangUp() error { c.over("hangup"); return nil }
+
+func TestCallThatStaysSilentSaysWhy(t *testing.T) {
+	s, _ := testServer(t)
+	c, err := s.newSession("@a:b", newID(), Ringing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.call, c.state = silentCall{over: c.over}, Connecting
+	c.mu.Unlock()
+	c.unheard()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != Ended || c.reason != "relay" {
+		t.Fatal(c.state, c.reason)
+	}
+}

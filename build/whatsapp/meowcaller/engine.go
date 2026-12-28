@@ -49,6 +49,8 @@ type engine struct {
 	// staleOffers are call-ids whose <offer> the server replayed from the offline
 	// queue too late to ring (see offerQueuedTooLong).
 	staleOffers map[string]struct{}
+	// the kind of relay that was heard, by whether the call came in (relay_search.go)
+	relayKinds map[bool]relayKind
 }
 
 // maxStaleOffers bounds the stale-offer set between the raw hook and onOffer.
@@ -90,6 +92,9 @@ func (e *engine) takeStaleOffer(callID string) bool {
 // which can arrive separately), the media goroutine cancel handle, and the
 // initial mute_v2 bookkeeping.
 type engineCall struct {
+	// the caller was told which relay this side of a direct call joins (relay_search.go)
+	ownRelaySaid bool
+
 	call    *Call
 	callKey []byte
 	relay   *relayData
@@ -915,6 +920,10 @@ func (e *engine) watchOutgoingOfferAck(call *Call, offerNodeID string) {
 // OnIncomingCall listener. Only the <accept> is deferred to Answer.
 func (e *engine) onOffer(ev *events.CallOffer) {
 	// Source of truth: https://github.com/purpshell/meowcaller/blob/33854919e64bdd4b053054ac9764d8fc63027b57/datasheets/voip-group-invite-accept.md#L28-L40
+	if e.endedElsewhere(ev) {
+		e.takeStaleOffer(ev.CallID)
+		return
+	}
 	// An offer replayed from the offline queue after the caller stopped ringing
 	// cannot be answered; WA Web does not ring it either.
 	if e.takeStaleOffer(ev.CallID) {
@@ -1523,12 +1532,17 @@ func (e *engine) onRelayLatency(ev *events.CallRelayLatency) {
 	e.mu.Lock()
 	m := e.calls[ev.CallID]
 	allowed := m != nil && m.call != nil && m.direction == CallDirectionIncoming && m.call.State() != CallPhaseEnded && (m.group || directLifecycleMatches(m.from, m.creator, ev.BasicCallMeta))
+	group := m != nil && m.group
 	e.mu.Unlock()
 	if !allowed {
 		return
 	}
 	rl := findChild(ev.Data, "relaylatency")
 	if rl == nil {
+		return
+	}
+	if !group {
+		e.tellOwnRelay(ev.CallID, m, rl)
 		return
 	}
 	children := rl.GetChildren()
@@ -1544,11 +1558,13 @@ func (e *engine) onRelayLatency(ev *events.CallRelayLatency) {
 			return
 		}
 		ag := te.AttrGetter()
+		latency, crossRegion := saidLatency(te)
 		resp := signaling.BuildRelayLatency(&signaling.RelayLatencyParams{
 			CallID:       ev.CallID,
 			To:           ev.From,
 			CallCreator:  ev.CallCreator,
-			LatencyMs:    decodeLatency(ag.String("latency")),
+			LatencyMs:    latency,
+			CrossRegion:  crossRegion,
 			RelayName:    ag.String("relay_name"),
 			AddressBytes: nodeBytes(te),
 		})
@@ -2772,6 +2788,8 @@ type relayEndpoint struct {
 	authTokenID uint32
 	isFNA       bool
 	addresses   []relayAddress
+	rttMs       uint32 // how far it is from here, as the offer says (c2r_rtt); 0: it does not
+	crossRegion bool   // it signs with xtoken_id
 }
 
 type relayData struct {
@@ -2916,6 +2934,8 @@ func parseRelayData(node *waBinary.Node) *relayData {
 			tokenID:     relayTokenID(child),
 			authTokenID: attrUint(child, "auth_token_id"),
 			isFNA:       child.AttrGetter().String("is_fna") == "1",
+			rttMs:       attrUint(child, "c2r_rtt"),
+			crossRegion: isCrossRegionRelay(child),
 			addresses: []relayAddress{{
 				ipv4: fmt.Sprintf("%d.%d.%d.%d", ab[0], ab[1], ab[2], ab[3]),
 				port: binary.BigEndian.Uint16(ab[4:6]),

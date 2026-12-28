@@ -278,6 +278,10 @@ type relayInitialSetup struct {
 
 func (e *engine) connectAndAllocate(ctx context.Context, rd *relayData, streamSsrcs [9]uint32, inbound, group bool) (relayInitialSetup, error) {
 	candidates := mediaRelayCandidates(rd, inbound, group)
+	if !group {
+		logRelays(e.c.log, rd)
+		candidates = e.likelyRelaysFirst(rd, inbound, candidates)
+	}
 	return tryRelayCandidates(ctx, candidates, func(ep *relayEndpoint, timeout time.Duration) (relayInitialSetup, error) {
 		return e.connectAndAllocateEndpoint(ctx, rd, streamSsrcs, ep, group, timeout)
 	}, func(attempt int, ep *relayEndpoint, err error) {
@@ -1006,6 +1010,51 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		}
 	}
 
+	// HomeSuite: a direct call goes on through another relay (relay_search.go)
+	var heard atomic.Bool
+	hears := func() {
+		if heard.CompareAndSwap(false, true) {
+			ep := ch.Endpoint()
+			e.heardThrough(inbound, ep)
+			log.Info().Str("relay_name", ep.relayName).Bool("fna", ep.isFNA).Msg("the other side is heard through this relay")
+		}
+	}
+	moveRelay := func(ep *relayEndpoint) error {
+		next, err := e.connectAndAllocateEndpoint(ctx, rd, streamSsrcs, ep, false, relaySearchDial)
+		if err != nil {
+			return err
+		}
+		if heard.Load() || groupMode.Load() || ctx.Err() != nil {
+			_ = next.channel.Abort()
+			return nil
+		}
+		var retired relayChannel
+		err = allocateState.replace(next.allocation, func() (err error) {
+			retired, err = ch.installWithRegistration(next.channel, ep, func(generation uint64) {
+				if next.pingTx != nil {
+					consent.remember(*next.pingTx, generation, time.Now())
+				}
+			})
+			return err
+		})
+		if err != nil {
+			_ = next.channel.Abort()
+			return err
+		}
+		ch.retire(retired)
+		e.mu.Lock()
+		var video *videoSender
+		if m := e.mediaCallLocked(callID, call); m != nil {
+			video = m.videoTx
+		}
+		e.mu.Unlock()
+		video.relayReconnected()
+		if inbound {
+			e.sayOwnRelay(callID, owner, ep)
+		}
+		return nil
+	}
+
 	// Send loop: frame-paced from connect, NOT gated on the Player. WhatsApp starts media
 	// on relay connection and the relay learns our SSRC from our FIRST RTP — it won't
 	// bridge the peer's media until it sees our stream. So we send silence frames until the
@@ -1288,6 +1337,12 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		})
 	})
 	go runRelayKeepalive()
+	if !group {
+		relays := nextRelays(rd, ch.Endpoint())
+		go searchRelay(ctx, relaySearchWait, relays, func() bool {
+			return heard.Load() || groupMode.Load()
+		}, moveRelay, log)
+	}
 	encoderOwnedBySender = true
 	go runAudioSender()
 
@@ -1474,6 +1529,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			if call != nil {
 				call.markRelayReady()
 			}
+			hears()
 			if rtcpIn++; rtcpIn == 1 {
 				log.Info().Uint32("ssrc", senderSsrc).Uint32("index", index).Msg("first authenticated peer SRTCP received")
 			}
@@ -1632,6 +1688,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				e.c.diag.Emit("video", map[string]any{"event": "unprotect_failed", "ssrc": vh.Ssrc, "seq": vh.SequenceNumber})
 				continue
 			}
+			hears()
 			vh = media.Header
 			var cameraRevision uint64
 			directCameraScoped := call != nil && !media.Epoch.Valid && !groupMode.Load()
@@ -1789,6 +1846,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			e.c.diag.Emit("srtp", map[string]any{"event": "audio_rejected", "ssrc": vh.Ssrc, "bytes": n})
 			continue
 		}
+		hears()
 		audioReception.Observe(audio.SSRC, vh.SequenceNumber, audio.Timestamp, uint64(time.Now().UnixMilli()), audioConfig.clockRate())
 		e.c.diag.Emit("rtp", map[string]any{
 			"event": "in", "ssrc": audio.SSRC, "seq": vh.SequenceNumber,

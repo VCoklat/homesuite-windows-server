@@ -247,6 +247,7 @@ type RelayLatencyParams struct {
 	RelayName    string
 	AddressBytes []byte
 	Devices      []types.JID // omit for inbound callee
+	CrossRegion  bool        // the latency is said as xlatency: a relay of another region
 }
 
 // BuildRelayLatency builds <relaylatency> with a <te latency relay_name> and an
@@ -261,9 +262,13 @@ func BuildRelayLatency(p *RelayLatencyParams, log ...zerolog.Logger) waBinary.No
 		Int("address_bytes", len(p.AddressBytes)).
 		Int("devices", len(p.Devices)).
 		Msg("building relaylatency stanza")
+	latency := "latency"
+	if p.CrossRegion {
+		latency = "xlatency"
+	}
 	children := []waBinary.Node{{
 		Tag:     "te",
-		Attrs:   waBinary.Attrs{"latency": EncodeLatency(p.LatencyMs), "relay_name": p.RelayName},
+		Attrs:   waBinary.Attrs{latency: EncodeLatency(p.LatencyMs), "relay_name": p.RelayName},
 		Content: p.AddressBytes,
 	}}
 	if len(p.Devices) > 0 {
