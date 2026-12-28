@@ -439,9 +439,12 @@ fn pack(a: &[String]) -> i32 {
         full(dir).join("mesin.log"),
         9428,
     );
-    if let Err(why) = e.fetch(id) {
-        println!("not fetched: {why}");
-        return 1;
+    // "file:<name>": a model that is not one of ours yet, already in the folder
+    if !id.starts_with("file:") {
+        if let Err(why) = e.fetch(id) {
+            println!("not fetched: {why}");
+            return 1;
+        }
     }
     for (name, size, sum) in e.sums(id) {
         println!("FILE {name} {size} {sum}");

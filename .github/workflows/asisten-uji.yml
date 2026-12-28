@@ -28,7 +28,11 @@ jobs:
           python3 - <<'PY' | tee -a "$GITHUB_OUTPUT"
           import json, re
           print("engine=" + re.search(r"^LLAMACPP=(\S+)", open("UPSTREAM.env").read(), re.M)[1])
-          print("models=" + json.dumps([l.split()[0] for l in open("build/asisten/uji.txt", encoding="utf-8") if l.strip() and not l.startswith("#")]))
+          l = [x.split() for x in open("build/asisten/uji.txt", encoding="utf-8") if x.strip() and not x.startswith("#")]
+          # "luar <name> <repository> <file> [<repository> <mmproj>]": a model from Hugging Face that is not one of ours
+          m = [dict(zip(("nama", "repo", "file", "mata_repo", "mata"), x[1:])) if x[0] == "luar" else {"nama": x[0]} for x in l]
+          # twice each: the answers differ a little from one time to the next
+          print("models=" + json.dumps([{**x, "kali": k} for x in m for k in (1, 2)]))
           PY
       - name: The launcher, for its trial
         working-directory: launcher
@@ -74,7 +78,7 @@ jobs:
       fail-fast: false
       matrix:
         model: ${{ fromJson(needs.siapkan.outputs.models) }}
-    name: ${{ matrix.model }}
+    name: ${{ matrix.model.nama }} (${{ matrix.model.kali }})
     steps:
       - uses: actions/download-artifact@v6
         with:
@@ -87,7 +91,21 @@ jobs:
           curl -sSfL --retry 5 "https://github.com/ggml-org/llama.cpp/releases/download/$ENGINE/llama-$ENGINE-bin-ubuntu-x64.tar.gz" | tar xz
           mkdir -p bin/llama model; cp -a "$(dirname "$(find . -name llama-server -type f | head -1)")"/. bin/llama/
       - name: From the download to the answers
-        run: chmod +x HomeSuite-Server; ./HomeSuite-Server --asisten-uji pak . model ${{ matrix.model }} kasus.json tanya.json poster.jpg klip
+        env:
+          NAMA: ${{ matrix.model.nama }}
+          REPO: ${{ matrix.model.repo }}
+          BERKAS: ${{ matrix.model.file }}
+          MATA_REPO: ${{ matrix.model.mata_repo }}
+          MATA: ${{ matrix.model.mata }}
+        run: |
+          chmod +x HomeSuite-Server; id=$NAMA
+          if [ -n "$REPO" ]; then
+            hf() { curl -sSfL --retry 5 "https://huggingface.co/$1/resolve/main/$2" -o "model/$3" || { echo "$1 has:"; curl -s "https://huggingface.co/api/models/$1/tree/main" | grep -oE '"path":"[^"]*"'; exit 1; }; }
+            hf "$REPO" "$BERKAS" "$NAMA.gguf"
+            [ -z "$MATA" ] || hf "$MATA_REPO" "$MATA" "mmproj-$NAMA.gguf"
+            ls -l model; id="file:$NAMA.gguf"
+          fi
+          ./HomeSuite-Server --asisten-uji pak . model "$id" kasus.json tanya.json poster.jpg klip
       - name: What the engine said
         if: always()
         run: grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log
