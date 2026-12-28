@@ -450,6 +450,8 @@ export default class Calls {
 		}
 	}
 
+	#looked?: RTCPeerConnection
+
 	#say(msg: { t: string, on?: boolean, sdp?: string, who?: string }) {
 		if (this.#ws?.readyState === WebSocket.OPEN) {
 			this.#ws.send(JSON.stringify(msg))
@@ -527,6 +529,9 @@ export default class Calls {
 				return
 			}
 			this.#set({ group: msg.group, people: msg.people })
+			if (msg.people?.some(person => person.slot)) {
+				this.#lookAtPictures()
+			}
 			const before = this.current.current?.state
 			if (msg.state === before) {
 				return
@@ -539,6 +544,34 @@ export default class Calls {
 			}
 			this.#keep()
 		}
+	}
+
+	/** tells the PC's log whether the browser draws what it is sent: once per connection */
+	#lookAtPictures() {
+		const pc = this.#pc
+		if (!pc || this.#looked === pc) {
+			return
+		}
+		this.#looked = pc
+		const look = async (last: boolean) => {
+			if (pc !== this.#pc || this.current.current?.state === "ended") {
+				return
+			}
+			let drawn = 0
+			const told: string[] = []
+			;(await pc.getStats()).forEach(stat => {
+				if (stat.type === "inbound-rtp" && stat.kind === "video" && stat.packetsReceived) {
+					drawn += stat.framesDecoded ?? 0
+					told.push(`${stat.packetsReceived} packets, ${stat.framesDecoded ?? 0} drawn, ${stat.frameWidth ?? 0}x${stat.frameHeight ?? 0}, ${stat.pliCount ?? 0} asked, ${stat.decoderImplementation ?? "?"}`)
+				}
+			})
+			if (drawn || last) {
+				this.#say({ t: "seen", on: drawn > 0, who: told.join("; ") || "nothing came" })
+			} else {
+				setTimeout(() => look(true).catch(console.error), 6000)
+			}
+		}
+		setTimeout(() => look(false).catch(console.error), 4000)
 	}
 
 	#keep() {

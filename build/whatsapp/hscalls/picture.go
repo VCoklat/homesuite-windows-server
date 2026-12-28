@@ -72,6 +72,8 @@ type gallery struct {
 	failed bool // a frame could not be given to the page, and the log knows
 	places [slots]place
 	tracks []*webrtc.TrackLocalStaticSample
+	// how many came, and how many were given to the page
+	came, given int
 	// changed is told when somebody has a place, lost it or turned the phone
 	changed func()
 }
@@ -87,6 +89,7 @@ func (p *place) ask(now time.Time) {
 func (g *gallery) show(pic Picture) {
 	now := time.Now()
 	g.mu.Lock()
+	g.came++
 	at, free := -1, -1
 	for i := range g.places {
 		p := &g.places[i]
@@ -127,6 +130,7 @@ func (g *gallery) show(pic Picture) {
 	var track *webrtc.TrackLocalStaticSample
 	if p.open && at < len(g.tracks) {
 		track = g.tracks[at]
+		g.given++
 	}
 	lasts := time.Duration(int32(pic.Stamp-p.stamp)) * time.Second / h264Clock
 	if lasts <= 0 || lasts > time.Second {
@@ -203,6 +207,12 @@ func (g *gallery) to(tracks []*webrtc.TrackLocalStaticSample) {
 		g.places[i].open = false
 		g.places[i].ask(now)
 	}
+}
+
+func (g *gallery) told() (came, given int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.came, g.given
 }
 
 // want: the page lost something of this place.

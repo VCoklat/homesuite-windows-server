@@ -312,6 +312,13 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 			call.end("hangup", func(c Call) error { return c.HangUp() })
 		case "silent":
 			s.log.Warn().Str("call", call.id).Msg("The browser does not play the sound until something is pressed")
+		case "seen":
+			// what the page itself knows of the pictures: did the browser draw any?
+			line := s.log.Info()
+			if !msg.On {
+				line = s.log.Warn()
+			}
+			line.Str("call", call.id).Bool("drawn", msg.On).Str("told", msg.Who[:min(len(msg.Who), 200)]).Msg("The other side's picture on the page")
 		case "mute":
 			call.mute(msg.On)
 		case "camera":
@@ -650,6 +657,10 @@ func (c *session) over(reason string) {
 		// "I hear nothing": did nothing come, or was it not played?
 		came, sent, loudest := c.media.out.told()
 		line = line.Int("heard", came).Int("to_page", sent).Float32("loudest", loudest)
+		if g := c.media.gallery; g != nil {
+			frames, given := g.told()
+			line = line.Int("pictures", frames).Int("pictures_to_page", given)
+		}
 	}
 	line.Msg("Call over")
 	go c.media.close()

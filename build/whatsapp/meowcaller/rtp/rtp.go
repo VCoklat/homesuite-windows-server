@@ -238,7 +238,7 @@ func ParseWhatsappVideoExtension(data []byte) (*VideoRtpExtension, bool) {
 		return nil, false
 	}
 	parsed := &VideoRtpExtension{}
-	var hasFrameInfo, hasShortOffset bool
+	var hasFrameInfo bool
 	for offset := 0; offset < len(ext); {
 		header := ext[offset]
 		offset++
@@ -247,7 +247,11 @@ func ParseWhatsappVideoExtension(data []byte) (*VideoRtpExtension, bool) {
 		}
 		id := header >> 4
 		length := int(header&0x0f) + 1
-		if id == 15 || offset+length > len(ext) {
+		// HomeSuite: 15 ends the list (RFC 8285 4.2), and what stands before it counts
+		if id == 15 {
+			break
+		}
+		if offset+length > len(ext) {
 			return nil, false
 		}
 		value := ext[offset : offset+length]
@@ -273,7 +277,6 @@ func ParseWhatsappVideoExtension(data []byte) (*VideoRtpExtension, bool) {
 				return nil, false
 			}
 			parsed.ShortOffset = int16(binary.BigEndian.Uint16(value))
-			hasShortOffset = true
 		case 9:
 			if length != 2 {
 				return nil, false
@@ -281,7 +284,8 @@ func ParseWhatsappVideoExtension(data []byte) (*VideoRtpExtension, bool) {
 			parsed.TransportSequence = binary.BigEndian.Uint16(value)
 		}
 	}
-	if !hasFrameInfo || !hasShortOffset {
+	// HomeSuite: some phones leave the short offset out; how the picture is turned is known without it
+	if !hasFrameInfo {
 		return nil, false
 	}
 	return parsed, true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -55,6 +56,8 @@ type videoFeedbackQueue struct {
 	wake    chan struct{}
 	serial  uint64
 	closed  bool
+	// HomeSuite: how often a whole picture was asked for
+	sent atomic.Uint64
 }
 
 func newVideoFeedbackQueue() *videoFeedbackQueue {
@@ -215,7 +218,11 @@ func (q *videoFeedbackQueue) run(ctx context.Context, send func(videoFeedbackSco
 			// Do not send after cancellation, even when the wake and stop
 			// became ready at the same time.
 			if ctx.Err() == nil {
-				q.complete(ticket, revision, send(ticket.scope))
+				err := send(ticket.scope)
+				if err == nil {
+					q.sent.Add(1)
+				}
+				q.complete(ticket, revision, err)
 			}
 			continue
 		}

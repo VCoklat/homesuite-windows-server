@@ -1385,8 +1385,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					return
 				}
 				videoStats := txVideoPipe.SenderStats()
-				if videoStats.PacketsSent > 0 {
-					videoReports := videoReception.Reports(nowMs)
+				videoReports := videoReception.Reports(nowMs)
+				// HomeSuite: with our camera off, too: the other phone goes by them for how much it sends
+				if videoStats.PacketsSent > 0 || len(videoReports) > 0 {
 					_, err = sendMediaSrtcpReceptionReports(
 						videoRtcp,
 						videoStats,
@@ -1420,6 +1421,15 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	seen := seenPackets{}
 	buf := make([]byte, relayMessageBufferSize)
 	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoShut, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
+	unknownKinds := map[uint8]bool{}
+	var pictureParts, picturesWhole, pictureKeys uint64
+	defer func() {
+		if call != nil && (call.IsVideo() || pictureParts+videoUnprotectFail+videoShut > 0) {
+			log.Info().Uint64("packets", pictureParts).Uint64("not_unlocked", videoUnprotectFail).Uint64("while_off", videoShut).
+				Uint64("pictures", picturesWhole).Uint64("whole_ones", pictureKeys).Uint64("asked", videoFeedback.sent.Load()).
+				Msg("pictures of the other side")
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -1697,6 +1707,10 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			if directCameraScoped {
 				var open bool
 				cameraRevision, open = call.directCameraScope()
+				if !open && call.cameraRunsOn(time.Now()) {
+					log.Info().Msg("pictures of the other side go on: its camera counts as on again")
+					cameraRevision, open = call.directCameraScope()
+				}
 				if !open {
 					if videoShut++; videoShut == 1 {
 						log.Warn().Uint32("ssrc", vh.Ssrc).Msg("pictures of the other side come while its camera counts as off: they are left out")
@@ -1755,6 +1769,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				})
 			}
 			videoWirePacket++
+			pictureParts++
 			for _, ordered := range videoState.reorder.Push(rtp.VideoPacket{
 				Sequence: vh.SequenceNumber, Timestamp: vh.Timestamp, Marker: vh.Marker,
 				Orientation: orientation, Payload: media.Payload,
@@ -1764,6 +1779,10 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				}
 				frame, complete, _ := videoState.assembler.Push(ordered.Sequence, ordered.Timestamp, ordered.Marker, ordered.Payload)
 				if complete {
+					picturesWhole++
+					if rtp.AUHasIDR(frame) {
+						pictureKeys++
+					}
 					if e.c.diag != nil && videoWireFrame < videoWireFrameLimit {
 						e.c.diag.Emit("video_wire", map[string]any{
 							"event": "access_unit", "direction": "in", "call_id": callID,
@@ -1833,7 +1852,10 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			continue
 		}
 		if kind != mediaPayloadAudio {
-			log.Debug().Uint8("payload_type", vh.PayloadType).Uint32("ssrc", vh.Ssrc).Msg("dropping unknown RTP payload")
+			if !unknownKinds[vh.PayloadType] {
+				unknownKinds[vh.PayloadType] = true
+				log.Info().Uint8("payload_type", vh.PayloadType).Int("bytes", len(pkt)).Msg("packets of a kind that is not known here")
+			}
 			e.c.diag.Emit("rtp", map[string]any{
 				"event": "unknown_payload", "pt": vh.PayloadType, "ssrc": vh.Ssrc,
 				"seq": vh.SequenceNumber, "ts": vh.Timestamp,

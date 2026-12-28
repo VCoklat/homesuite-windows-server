@@ -2154,11 +2154,13 @@ func (e *engine) onVideoStanza(v *waBinary.Node, expected *engineCall, outer *wa
 	orientation := 0
 	if raw := ag.OptionalString("device_orientation"); raw != "" {
 		orientation, err = strconv.Atoi(raw)
-		if err != nil || orientation < 0 || orientation > 3 {
+		if err != nil || orientation < 0 {
 			return
 		}
+		// HomeSuite: phones say 4 at times. That the camera is on counts all the same; the picture itself says how it stands
+		orientation &= 3
 	}
-	e.c.log.Debug().Str("call_id", callID).Int("state", state).Int("orientation", orientation).Msg("inbound video state")
+	e.c.log.Info().Str("call_id", callID).Int("state", state).Int("orientation", orientation).Msg("inbound video state")
 	// A peer request or withdrawal must invalidate its generation even while
 	// a local decision is being transmitted. Other direct video states are
 	// serialized with local camera operations, including their sender effects.

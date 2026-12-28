@@ -17,25 +17,27 @@ type Call struct {
 	id   string
 	peer types.JID
 
-	mu                                              sync.Mutex
-	phase                                           CallPhase
-	player                                          *Player
-	sink                                            AudioSink
-	onReady                                         func()
-	mediaReady                                      bool
-	relayReady                                      bool
-	onEnd                                           func(reason string)
-	terminalReason                                  string
-	terminalCleanupComplete                         bool
-	onState                                         func(CallPhase)
-	onPeerAccept                                    func()
-	peerAccepted                                    bool
-	acceptNotified                                  bool
-	onMuteState                                     func(muted bool)
-	lastMute                                        *bool
-	lastVideoState                                  *VideoState
-	lastVideoControl                                *VideoState
-	directCameraRevision                            uint64
+	mu                      sync.Mutex
+	phase                   CallPhase
+	player                  *Player
+	sink                    AudioSink
+	onReady                 func()
+	mediaReady              bool
+	relayReady              bool
+	onEnd                   func(reason string)
+	terminalReason          string
+	terminalCleanupComplete bool
+	onState                 func(CallPhase)
+	onPeerAccept            func()
+	peerAccepted            bool
+	acceptNotified          bool
+	onMuteState             func(muted bool)
+	lastMute                *bool
+	lastVideoState          *VideoState
+	lastVideoControl        *VideoState
+	directCameraRevision    uint64
+	// HomeSuite: when the other side said that its camera stopped
+	cameraStoppedAt                                 time.Time
 	muteCallbackGeneration, videoCallbackGeneration uint64
 	videoSink                                       VideoSink
 	onVideoState                                    func(VideoState)
@@ -1301,6 +1303,24 @@ func (c *Call) directCameraStoppedLocked() bool {
 	return c.lastVideoControl != nil && c.lastVideoControl.Raw == 6
 }
 
+// cameraRunsOn: authentic pictures go on coming long after the other side said that its camera stopped. Then it was
+// turned on again without a word that is known here, and they are shown.
+func (c *Call) cameraRunsOn(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.phase == CallPhaseEnded || !c.directCameraStoppedLocked() || now.Sub(c.cameraStoppedAt) < cameraStopSettles {
+		return false
+	}
+	on := *c.lastVideoControl
+	on.Raw, on.Active = 1, true
+	c.lastVideoControl = &on
+	c.directCameraRevision++
+	return true
+}
+
+// packets that were on their way when the camera stopped have come by then
+const cameraStopSettles = 2 * time.Second
+
 func (c *Call) dispatchParticipantVideoFrame(frame ParticipantVideoFrame) bool {
 	c.mu.Lock()
 	fn := c.onParticipantVideoFrame
@@ -1360,6 +1380,9 @@ func (c *Call) recordVideoState(state VideoState) {
 	}
 	c.lastVideoState = &state
 	stopped := c.directCameraStoppedLocked()
+	if state.Raw == 6 {
+		c.cameraStoppedAt = time.Now()
+	}
 	if (state.Raw == 6 && !stopped) || (state.Raw == 1 && stopped) {
 		c.directCameraRevision++
 	}
