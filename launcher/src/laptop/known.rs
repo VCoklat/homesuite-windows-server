@@ -186,3 +186,54 @@ mod tests {
         assert!(is(&["mssql$"], "MSSQL$SQLEXPRESS") && !is(&["=lms"], "LMSomething"));
     }
 }
+
+/// Calls itself like a part of Windows, and does not lie in its folder: that is how harmful programs hide.
+pub fn is_disguised(path: &str) -> bool {
+    const OF_WINDOWS: &[&str] = &[
+        "dwm.exe",
+        "svchost.exe",
+        "csrss.exe",
+        "lsass.exe",
+        "winlogon.exe",
+        "services.exe",
+        "smss.exe",
+        "wininit.exe",
+        "explorer.exe",
+        "taskhostw.exe",
+        "runtimebroker.exe",
+        "sihost.exe",
+        "conhost.exe",
+        "fontdrvhost.exe",
+        "spoolsv.exe",
+    ];
+    let p = path.to_lowercase().replace('/', "\\");
+    let Some((folder, name)) = p.rsplit_once('\\') else {
+        return false;
+    };
+    let folder = folder.trim_start_matches(r"\\?\");
+    OF_WINDOWS.contains(&name)
+        && !folder.get(1..).is_some_and(|f| {
+            f == r":\windows" || f.starts_with(r":\windows\") && !f.contains(r"\temp")
+        })
+}
+
+#[test]
+fn who_hides() {
+    for ok in [
+        r"C:\Windows\System32\dwm.exe",
+        r"C:\Windows\explorer.exe",
+        r"D:\WINDOWS\SysWOW64\svchost.exe",
+        r"C:\Program Files\Python\pythonw.exe",
+        "",
+        "dwm.exe",
+    ] {
+        assert!(!is_disguised(ok), "{ok}");
+    }
+    for bad in [
+        r"C:\Users\a\AppData\Roaming\dwm.exe",
+        r"C:\Windows\Temp\svchost.exe",
+        r"C:\ProgramData\Microsoft\csrss.exe",
+    ] {
+        assert!(is_disguised(bad), "{bad}");
+    }
+}

@@ -80,6 +80,29 @@ pub fn turns(
     knows: bool,
     name: &dyn Fn(&str) -> String,
 ) -> Vec<Turn> {
+    let mut out: Vec<Turn> = vec![];
+    for t in messages(events, bot, owner, knows, name) {
+        match out.last_mut() {
+            Some(o) if o.mine == t.mine => {
+                o.text.push('\n');
+                o.text.push_str(&t.text);
+                o.files.extend(t.files);
+            }
+            None if t.mine => {}
+            _ => out.push(t),
+        }
+    }
+    out
+}
+
+/// each message by itself, the oldest first
+fn messages(
+    events: &[Value],
+    bot: &str,
+    owner: &str,
+    knows: bool,
+    name: &dyn Fn(&str) -> String,
+) -> Vec<Turn> {
     let mut edits: HashMap<&str, &Value> = HashMap::new();
     // what was heard in a voice message stands in the assistant's note under it
     let mut heard: HashMap<&str, &str> = HashMap::new();
@@ -180,19 +203,7 @@ pub fn turns(
         });
     }
     l.reverse();
-    let mut out: Vec<Turn> = vec![];
-    for t in l {
-        match out.last_mut() {
-            Some(o) if o.mine == t.mine => {
-                o.text.push('\n');
-                o.text.push_str(&t.text);
-                o.files.extend(t.files);
-            }
-            None if t.mine => {}
-            _ => out.push(t),
-        }
-    }
-    out
+    l
 }
 
 /// about how many tokens a text is, rather too many than too few
@@ -349,7 +360,7 @@ pub fn settle(said: &mut Said, tools: &[Value]) {
     said.text = without_times(&said.text);
 }
 
-fn without_times(t: &str) -> String {
+pub(super) fn without_times(t: &str) -> String {
     static AT: OnceLock<Regex> = OnceLock::new();
     AT.get_or_init(|| {
         Regex::new(r"(?m)^\[(?:[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} |\d{4}-\d\d-\d\d )?\d{1,2}[:.]\d\d\][ :]*")
@@ -615,6 +626,38 @@ pub fn says_sent(text: &str, asked: &str) -> bool {
                 Regex::new(r"(?i)\b(?:sudah|udah|telah|berhasil)\s+(?:saya\s+|aku\s+)?(?:di|ter|me)?(?:kirim|ngirim|balas)\w*\b").unwrap()
             })
             .is_match(text)
+}
+
+/// the last thing that the assistant wrote and that is worth sending on
+fn answer_in(l: &[Turn]) -> Option<String> {
+    for t in l.iter().rev() {
+        if !t.mine {
+            if !t.files.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        let x = t.text.trim();
+        if x.chars().count() >= 25 && !super::send::about_sending(x) {
+            return Some(x.to_string());
+        }
+    }
+    None
+}
+
+/// is this answer the message itself that was to be sent, and no question or excuse?
+fn is_a_message(text: &str, asked: &str) -> bool {
+    static NO: OnceLock<Regex> = OnceLock::new();
+    let t = text.trim();
+    t.chars().count() >= 40
+        && !t.ends_with('?')
+        && !says_sent(t, asked)
+        && !super::send::about_sending(t)
+        && !NO
+            .get_or_init(|| {
+                Regex::new(r"(?i)^\W*(?:maaf|mohon maaf,? (?:saya|aku)|saya (?:tidak|belum|akan)|aku (?:tidak|belum|akan)|belum|tidak (?:ada|bisa|ketemu)|sebentar)\b|\b(?:tidak|belum) (?:bisa|dapat) (?:saya |aku )?(?:di|me|mem)?(?:kirim|baca|buka|temukan)\w*|\bkirim_chat\b").unwrap()
+            })
+            .is_match(t)
 }
 
 /// the web page that a person names, "tokopedia.com" or a whole address
@@ -2019,7 +2062,7 @@ impl Asisten {
             return;
         };
         for id in half_said(&v, &bot) {
-            let t = "*(Terputus: HomeSuite dimulai ulang sebelum saya selesai menjawab. Tanyakan sekali lagi.)*";
+            let t = "*(Terputus: VH Suite dimulai ulang sebelum saya selesai menjawab. Tanyakan sekali lagi.)*";
             let c = json!({"msgtype": "m.text", "body": t, "format": "org.matrix.custom.html", "formatted_body": docs::html(t), OWN: {"text": false}});
             let c = json!({"msgtype": "m.text", "body": "…", "m.new_content": c, "m.relates_to": {"rel_type": "m.replace", "event_id": id}, OWN: {"text": false}});
             let token = crate::util::random_token(12);
@@ -2204,6 +2247,9 @@ impl Asisten {
         // who and what stand in the words themselves: no model is needed for it
         if !group {
             if let Some(t) = self.send_straight(room, asked, draft).await {
+                return Ok((t, "langsung, tanpa model AI".into()));
+            }
+            if let Some(t) = self.send_above(room, asked, draft).await {
                 return Ok((t, "langsung, tanpa model AI".into()));
             }
         }
@@ -2687,6 +2733,23 @@ impl Asisten {
         } else if last.cut {
             text.push_str(" …\n\n*(terpotong karena terlalu panjang; tulis \"lanjutkan\")*");
         }
+        // it wrote the message as its answer, and did not send it: that is the message
+        if !group
+            && sends
+            && !sent
+            && !kept_back
+            && unsent.is_empty()
+            && !last.cut
+            && !last.looped
+            && matches!(needs_tool(asked), Some(["kirim_chat"]))
+            && is_a_message(&text, asked)
+        {
+            let l = self.whom(asked);
+            if !l.is_empty() {
+                let t = self.send_text(room, l, &text, draft).await;
+                return Ok((t, mind.model.clone()));
+            }
+        }
         if sends && !sent {
             if says_sent(&text, asked) {
                 text = "⚠️ Pesannya BELUM terkirim. Balas *kirim* untuk mencoba lagi; sebelum terkirim saya tampilkan dulu isinya.".into();
@@ -2844,6 +2907,23 @@ impl Asisten {
     }
 
     /// the talk so far, as the model takes it
+    /// The last answer that says something, for whoever wants it sent on. None as well where a file came after it: that
+    /// was not looked at yet.
+    pub(super) async fn last_answer(self: &Arc<Self>, room: &str) -> Option<String> {
+        let (bot, owner) = (self.bot(), self.owner());
+        let p = format!(
+            "/_matrix/client/v3/rooms/{}/messages?dir=b&limit=100",
+            enc(room)
+        );
+        let v = self
+            .mx
+            .call(As::Ours(&bot), Method::GET, &p, None)
+            .await
+            .ok()?;
+        let l = messages(v["chunk"].as_array()?, &bot, &owner, false, &|u| u.into());
+        answer_in(&l)
+    }
+
     async fn said(
         self: &Arc<Self>,
         room: &str,
@@ -3163,6 +3243,62 @@ fn sources(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_answer_that_goes_on() {
+        let t = |mine, text: &str, file: bool| Turn {
+            mine,
+            text: text.into(),
+            files: if file {
+                file_in(&json!({"msgtype": "m.file", "url": "mxc://a/b", "body": "Paper.pdf"}))
+                    .into_iter()
+                    .collect()
+            } else {
+                vec![]
+            },
+        };
+        let sum = "PZ, ini rangkuman 5 poin dari paper \"Addressing Data Scarcity\"";
+        let mut l = vec![
+            t(
+                true,
+                "Proposal untuk JnJ Dental Group bertujuan otomasi",
+                false,
+            ),
+            t(
+                false,
+                "kirim chat ke PZ (WA) 5 kalimat summary pdf ini",
+                true,
+            ),
+            t(true, sum, false),
+            t(false, "kirim ke PZ", false),
+            t(
+                true,
+                "Boleh saya kirim ini atas nama Anda ke **PZ** (WhatsApp)?",
+                false,
+            ),
+            t(false, "tidak", false),
+            t(true, "Baik, tidak jadi saya kirim.", false),
+            t(false, "kirim rangkuman ini ke PZ (WA)", false),
+        ];
+        assert_eq!(answer_in(&l).as_deref(), Some(sum));
+        // a new file is not summed up yet
+        l.push(t(false, "", true));
+        assert_eq!(answer_in(&l), None);
+        assert!(is_a_message(
+            sum,
+            "kirim chat ke PZ (WA) 5 kalimat summary pdf ini"
+        ));
+        for no in [
+            "Maaf, saya tidak bisa membuka file pdf itu sekarang.",
+            "Apakah pesan ini sudah benar dan boleh saya kirimkan?",
+            "Pesannya sudah saya kirim ke PZ lewat WhatsApp tadi.",
+        ] {
+            assert!(
+                !is_a_message(no, "kirim chat ke PZ: summary pdf ini"),
+                "{no}"
+            );
+        }
+    }
+
     use super::*;
 
     fn say(id: &str, who: &str, body: &str) -> Value {

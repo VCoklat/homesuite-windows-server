@@ -22,6 +22,79 @@ pub const FAST: f64 = 15.0;
 /// a graphics card with less room than this (MB) is an old or a small one
 const SMALL: u32 = 5500;
 
+/// The ways to run a mixture of experts that does not fit on the graphics card. Which one is the fastest depends on the
+/// card, its slot and the PC's memory, so they are tried (`tune`); the first is taken until then.
+/// Measured by others on a GTX 1070: the cache of experts made it slower, guessing words with the model's own head faster.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Way {
+    id: &'static str,
+    /// the busiest experts are copied to the card as they are needed
+    cache: bool,
+    /// what of that the processor works out instead of copying it
+    share: &'static str,
+    /// the model's own head guesses the next word (only where it has one)
+    guess: bool,
+}
+
+const WAYS: &[Way] = &[
+    Way {
+        id: "tebak",
+        cache: false,
+        share: "",
+        guess: true,
+    },
+    Way {
+        id: "polos",
+        cache: false,
+        share: "",
+        guess: false,
+    },
+    Way {
+        id: "bagi",
+        cache: true,
+        share: "0.9",
+        guess: true,
+    },
+    Way {
+        id: "cache",
+        cache: true,
+        share: "",
+        guess: false,
+    },
+];
+
+/// "Qwen4-35B-A3B": of its 35 billion numbers 3 billion work on each word
+fn is_mixture(name: &str) -> bool {
+    static A: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
+    A.get_or_init(|| regex_lite::Regex::new(r"(?i)-a\d+(?:\.\d+)?b\b").unwrap())
+        .is_match(name)
+}
+
+/// does it carry a head that guesses words in its own file?
+fn guesses(name: &str) -> bool {
+    name.to_lowercase().starts_with("qwen4-")
+}
+
+/// what the engine is told for a way; `spare`: the card gave up once
+fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
+    // each piece of a prompt takes the experts along to the card once: larger ones cost less
+    let mut l = if spare {
+        vec!["-b", "512", "-ub", "320"]
+    } else {
+        vec!["-b", "1024", "-ub", "1024"]
+    };
+    if w.cache {
+        l.push("--moe-cache-fit");
+        if !w.share.is_empty() {
+            l.extend(["--moe-cache-cpu-share", w.share]);
+        }
+    }
+    if w.guess {
+        l.extend(["--spec-type", "draft-mtp", "--spec-draft-n-max", "1"]);
+    }
+    l
+}
+
 const TRYING: &str = "Saya sedang mencoba model mana yang paling cocok untuk laptop ini, jadi belum bisa menjawab. Beberapa menit lagi saya kabari di sini";
 
 /// what counts as fast enough here; build/asisten/nyata.py asks for less where there is no graphics card
@@ -154,6 +227,12 @@ fn sum_of(file: &Path) -> Result<String, String> {
         }
         h.update(&b[..n]);
     }
+}
+
+/// how long an ordinary answer takes, in seconds: 1500 tokens to read, 150 to write
+fn waits(speed: f64, reads: f64) -> f64 {
+    let read = if reads > 0.0 { 1500.0 / reads } else { 15.0 };
+    read + 150.0 / speed.max(0.01)
 }
 
 /// the graphics card and its memory (MB), from what the engine lists; not that of the one inside the processor, which is
@@ -291,6 +370,8 @@ pub struct State {
     pub speeds: BTreeMap<String, f64>,
     /// models that are faster here without their helper
     pub alone: Vec<String>,
+    /// how a mixture of experts runs best here, by model (`WAYS`)
+    pub ways: BTreeMap<String, String>,
     /// how many tokens a second it reads, as last seen; 0: not known yet
     pub reads: f64,
     /// its memory was too full once: more of it is left free
@@ -361,6 +442,7 @@ impl Engine {
             st: Mutex::new(State {
                 speeds: serde_json::from_value(known["speeds"].clone()).unwrap_or_default(),
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
+                ways: serde_json::from_value(known["ways"].clone()).unwrap_or_default(),
                 reads: known["reads"].as_f64().unwrap_or(0.0),
                 spare: known["spare"].as_bool().unwrap_or(false),
                 no_card: known["no_card"].as_str().unwrap_or("").into(),
@@ -463,13 +545,13 @@ impl Engine {
             .iter()
             .map(|p| {
                 json!({"id": p.id, "name": p.name, "about": p.about, "here": self.has(p.id), "asked": p.asked,
-                       "size": p.size(), "speed": st.speeds.get(p.id)})
+                       "size": p.size(), "speed": st.speeds.get(p.id), "ways": self.ways_for(p.id).len()})
             })
             .collect();
         for f in self.own() {
             let id = format!("file:{f}");
             l.push(json!({"id": id, "name": f.trim_end_matches(".gguf"), "about": "file Anda sendiri", "here": true, "own": true,
-                          "size": fs::metadata(self.dir.join(&f)).map_or(0, |m| m.len()), "speed": st.speeds.get(&id)}));
+                          "size": fs::metadata(self.dir.join(&f)).map_or(0, |m| m.len()), "speed": st.speeds.get(&id), "ways": self.ways_for(&id).len()}));
         }
         l
     }
@@ -669,6 +751,7 @@ impl Engine {
             s.no_card = why.chars().take(200).collect();
             s.speeds.clear();
             s.alone.clear();
+            s.ways.clear();
             s.room = Some(0);
         });
         self.note();
@@ -680,10 +763,39 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
+    }
+
+    /// the ways that there are for a model; none where all goes on the card or to the processor
+    fn ways_for(&self, model: &str) -> Vec<Way> {
+        let Some(main) = self.main_file(model).filter(|m| is_mixture(m)) else {
+            return vec![];
+        };
+        WAYS.iter()
+            .filter(|w| !w.guess || guesses(&main))
+            .copied()
+            .collect()
+    }
+
+    fn main_file(&self, model: &str) -> Option<String> {
+        match self.packs.iter().find(|p| p.id == model) {
+            Some(p) => Engine::files_of(p)
+                .into_iter()
+                .map(|f| name_of(&f.0))
+                .find(|n| !helper(n)),
+            None => Some(name_of(Path::new(model.trim_start_matches("file:")))),
+        }
+    }
+
+    fn way_of(&self, model: &str, file: &str) -> Way {
+        let best = self.state().ways.get(model).cloned().unwrap_or_default();
+        let l = || WAYS.iter().filter(|w| !w.guess || guesses(file));
+        *l().find(|w| w.id == best)
+            .or(l().next())
+            .unwrap_or(&WAYS[1])
     }
 
     /// starts a model, on the processor alone if it does not run on the graphics card
@@ -691,10 +803,27 @@ impl Engine {
         if !self.on_card() {
             return self.start_on(model, false);
         }
-        let why = match self.start_on(model, true) {
+        let mut why = match self.start_on(model, true) {
             Err(e) if self.has(model) => e,
             r => return r,
         };
+        // a mixture of experts: another way may take less of the card
+        for w in self.ways_for(model) {
+            if self.state().ways.get(model).is_some_and(|x| x == w.id) || w.guess && !w.cache {
+                continue;
+            }
+            println!("{model}: {why}; now as \"{}\"", w.id);
+            self.set(|s| {
+                s.ways.insert(model.into(), w.id.into());
+            });
+            match self.start_on(model, true) {
+                Ok(()) => {
+                    self.note();
+                    return Ok(());
+                }
+                Err(e) => why = e,
+            }
+        }
         println!("{model} does not run on the graphics card: {why}");
         self.start_on(model, false)?;
         self.without_card(&why);
@@ -746,7 +875,21 @@ impl Engine {
             c.args(["-c", "4096", "--device", "none", "--no-mmproj-offload"])
                 .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
         } else {
-            if card {
+            let mixed = is_mixture(&file(main));
+            if card && mixed {
+                let w = self.way_of(model, &file(main));
+                let spare = self.state().spare;
+                if self.room() < SMALL {
+                    c.env(
+                        "GGML_VK_MAX_NODES_PER_SUBMIT",
+                        if spare { "10" } else { "30" },
+                    );
+                }
+                let free = if spare { "1000" } else { "400" };
+                // what does not fit stays in the PC's memory, the experts first
+                c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"])
+                    .args(way_args(&w, spare));
+            } else if card {
                 let small = self.room() < SMALL;
                 let free = match (self.state().spare, small) {
                     (true, _) => "1000",
@@ -762,9 +905,7 @@ impl Engine {
                         .args(["-b", "512", "-ub", "320"]);
                 }
                 // as much on the graphics card as fits, leaving a little for the screen
-                c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"])
-                    // a mixture of experts: they stay in the PC's memory, the busiest ones on the card as well
-                    .arg("--moe-cache-fit");
+                c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"]);
             } else {
                 c.args(["--device", "none", "--no-mmproj-offload"]);
             }
@@ -1147,6 +1288,9 @@ impl Engine {
                 }
             }
         }
+        if self.on_card() {
+            speed = self.tune(id, speed)?;
+        }
         self.set(|s| {
             s.speeds.insert(id.into(), (speed * 10.0).round() / 10.0);
         });
@@ -1154,8 +1298,82 @@ impl Engine {
         Ok(speed)
     }
 
+    /// tries a model that the person picked; questions that come meanwhile are told so
+    pub fn try_out(&self, id: &str) -> Result<f64, String> {
+        self.trying.store(true, Ordering::SeqCst);
+        let r = self.measure(id);
+        self.trying.store(false, Ordering::SeqCst);
+        r
+    }
+
+    /// Tries the other ways to run a mixture of experts, and stays with the one that answers soonest. `speed`: of the one
+    /// that it runs in now.
+    fn tune(&self, id: &str, speed: f64) -> Result<f64, String> {
+        let ways = self.ways_for(id);
+        if ways.len() < 2 {
+            return Ok(speed);
+        }
+        let file = self.main_file(id).unwrap_or_default();
+        let now = self.way_of(id, &file);
+        let mut best = (now, speed, self.state().reads);
+        println!("{id} as \"{}\": {speed:.1}, reads {:.0}", now.id, best.2);
+        for w in ways.into_iter().filter(|w| *w != now) {
+            self.stop();
+            self.set(|s| {
+                s.ways.insert(id.into(), w.id.into());
+            });
+            let _one = self.turn.lock().unwrap();
+            let r = self.start_on(id, true);
+            drop(_one);
+            let r = r.and_then(|_| self.measured_once(id));
+            match r {
+                Ok((s, reads)) => {
+                    println!("{id} as \"{}\": {s:.1}, reads {reads:.0}", w.id);
+                    if waits(s, reads) < waits(best.1, best.2) {
+                        best = (w, s, reads);
+                    }
+                }
+                Err(e) => println!("{id} as \"{}\": {e}", w.id),
+            }
+        }
+        self.stop();
+        self.set(|s| {
+            s.ways.insert(id.into(), best.0.id.into());
+            s.reads = best.2;
+            s.phase = Phase::Loading;
+        });
+        self.note();
+        self.run(id)?;
+        Ok(best.1)
+    }
+
     fn measured(&self, id: &str) -> Result<f64, String> {
         let mind = self.run(id)?;
+        match self.asked_twice(&mind) {
+            Err(e) if self.on_card() => {
+                // it starts there, but does not get through
+                self.stop();
+                if !self.leave_more() {
+                    self.without_card(&e);
+                }
+                self.measured(id)
+            }
+            r => {
+                let (speed, reading) = r?;
+                println!("{id}: {speed:.1} tokens a second, reads {reading:.0}");
+                self.read_at(reading);
+                Ok(speed)
+            }
+        }
+    }
+
+    /// the same, of what runs right now, and nothing is changed where it does not get through
+    fn measured_once(&self, id: &str) -> Result<(f64, f64), String> {
+        let mind = self.mind();
+        self.asked_twice(&mind).map_err(|e| format!("{id}: {e}"))
+    }
+
+    fn asked_twice(&self, mind: &Mind) -> Result<(f64, f64), String> {
         self.set(|s| s.phase = Phase::Measuring);
         // (a tiny model, as in the trials, takes less at once)
         let ctx = self.state().ctx;
@@ -1167,7 +1385,7 @@ impl Engine {
         };
         let ask = |most: u32| {
             llm::ask(
-                &mind,
+                mind,
                 json!({"messages": [
                     {"role": "system", "content": rules},
                     {"role": "user", "content": "Ceritakan dengan rinci cara menyiapkan rapat dengan klien, dari undangan sampai tindak lanjut."}],
@@ -1179,20 +1397,7 @@ impl Engine {
         // the first time some of it is still being put together (shaders)
         let r = ask(24).and_then(|a| ask(160).map(|b| (a.reading, b)));
         self.set(|s| s.phase = Phase::Ready);
-        let (reading, r) = match r {
-            Err(e) if self.on_card() => {
-                // it starts there, but does not get through
-                self.stop();
-                if !self.leave_more() {
-                    self.without_card(&e);
-                }
-                return self.measured(id);
-            }
-            r => r?,
-        };
-        println!("{id}: {:.1} tokens a second, reads {reading:.0}", r.speed);
-        self.read_at(reading);
-        Ok(r.speed)
+        r.map(|(reading, r)| (r.speed, reading))
     }
 
     /// the first of its models that is on the disk
@@ -1432,6 +1637,30 @@ impl Drop for Talking<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ways_of_a_mixture() {
+        for m in [
+            "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf",
+            "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+        ] {
+            assert!(is_mixture(m), "{m}");
+        }
+        assert!(!is_mixture("gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"));
+        assert!(guesses("Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"));
+        assert!(!guesses("gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"));
+        assert_eq!(
+            way_args(&WAYS[0], false).join(" "),
+            "-b 1024 -ub 1024 --spec-type draft-mtp --spec-draft-n-max 1"
+        );
+        assert_eq!(
+            way_args(&WAYS[2], true).join(" "),
+            "-b 512 -ub 320 --moe-cache-fit --moe-cache-cpu-share 0.9 --spec-type draft-mtp --spec-draft-n-max 1"
+        );
+        // reading counts as well: what writes a little slower and reads twice as fast wins
+        assert!(waits(9.0, 200.0) < waits(10.0, 60.0));
+        assert!(waits(12.0, 80.0) < waits(6.0, 90.0));
+    }
 
     const fn pack(card: u32, reads: u32) -> Pack {
         Pack {

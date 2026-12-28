@@ -163,7 +163,7 @@ function nothing() {
   const says = {
     memuat: ['Memuat…'],
     masuk: ['Masuk dulu di Chat, lalu kembali ke sini.', h('a', { class: 'btn main', href: '/' }, 'Buka Chat')],
-    mati: ['Asisten dimatikan di homesuite.env (ASISTEN_ENABLE=0), atau HomeSuite belum diperbarui.'],
+    mati: ['Asisten dimatikan di homesuite.env (ASISTEN_ENABLE=0), atau VH Suite belum diperbarui.'],
     menyala: ['Asisten sedang menyala…'],
   }[state] ?? ['PC tidak menjawab: mati, atau perangkat ini di luar jaringannya.'];
   return h('div', { class: 'empty' }, h('p', {}, says[0]), says[1]);
@@ -228,12 +228,22 @@ function todayView() {
     if (l.length) out.push(h('h2', {}, name), card(l, plain));
     else if (name === 'Hari ini') out.push(h('h2', {}, name), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Tidak ada jadwal hari ini.')));
   }
-  const y = iso(new Date(today() - 864e5 / 2)), work = D.work.filter((w) => w.day >= y);
+  const y = iso(new Date(today() - 864e5 / 2)), work = D.work.filter((w) => w.day >= y && !w.state);
   if (work.length) out.push(h('h2', {}, 'Kerjaan'), workCard(work));
   return out;
 }
 
-const workCard = (l) => h('div', { class: 'card' }, l.map((w) => h('div', { class: 'in' }, h('b', {}, w.client), ' ', h('span', { class: 'note' }, short(day(w.day))), h('div', {}, w.text))));
+/** a day's work with somebody: to be ticked off, like everything else that is noted */
+function workRow(w, named) {
+  const done = !!w.state, was = { client: w.client, day: w.day, text: w.text.trim().slice(0, 400) };
+  const to = (state) => send('kerja', { ...was, state });
+  return h('div', { class: `item work${done ? ' done' : ''}` },
+    h('button', { class: 'do', type: 'button', disabled: !!off, 'aria-label': `${done ? 'Kembalikan' : 'Selesai'}: ${w.client} ${short(day(w.day))}`,
+      onclick: async () => { if (await to(done ? 'buka' : 'selesai')) toast(done ? 'Dikembalikan' : 'Selesai 👍', 'Batalkan', () => to(done ? 'selesai' : 'buka')); } }, h('i', {}, done && icon('check'))),
+    h('div', { class: 'body' }, h('span', { class: 'm' }, named && h('b', {}, w.client), h('span', {}, short(day(w.day)))), h('span', { class: 't' }, w.text),
+      done && h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: () => { if (confirm('Hapus ringkasan ini?')) to('hapus'); } }, 'Hapus')));
+}
+const workCard = (l) => h('div', { class: 'card' }, l.map((w) => workRow(w, true)));
 
 function notesView() {
   const kind = at() in KINDS ? at() : lastKind;
@@ -243,10 +253,13 @@ function notesView() {
   if (kind === 'kerja') {
     if (!D.work.length) return [chips, h('p', { class: 'empty' }, 'Belum ada ringkasan. Tandai sebuah chat sebagai ', h('b', {}, 'Kerja'), ' di bagian ', h('a', { href: '#chat' }, 'Chat'), ', lalu tiap hari asisten menulis satu dua kalimat tentang apa yang dibahas di sana.')];
     const by = Map.groupBy ? Map.groupBy(D.work, (w) => w.client) : D.work.reduce((m, w) => m.set(w.client, [...(m.get(w.client) ?? []), w]), new Map());
-    return [chips, ...[...by].flatMap(([client, l]) => {
-      const tasks = open.filter((i) => i.client === client).sort(byDay);
-      return [h('h2', {}, client), h('div', { class: 'card' }, tasks.map((i) => row(i)), l.map((w) => h('div', { class: 'in' }, h('span', { class: 'note' }, short(day(w.day))), h('div', {}, w.text))))];
-    })];
+    const past = D.work.filter((w) => w.state);
+    const cards = [...by].flatMap(([client, l]) => {
+      const tasks = open.filter((i) => i.client === client).sort(byDay), work = l.filter((w) => !w.state);
+      return tasks.length + work.length ? [h('h2', {}, client), h('div', { class: 'card' }, tasks.map((i) => row(i)), work.map((w) => workRow(w)))] : [];
+    });
+    return [chips, ...cards.length ? cards : [h('p', { class: 'empty' }, 'Semua kerjaan sudah selesai.')],
+      ...past.length ? [h('p', {}, h('button', { class: 'btn', type: 'button', onclick: () => { showDone = !showDone; draw(true); } }, showDone ? 'Sembunyikan yang selesai' : `Yang selesai (${past.length})`)), showDone && workCard(past)].filter(Boolean) : []];
   }
   const mine = open.filter((i) => i.kind === kind), out = [chips];
   const now = mine.filter((i) => kind !== 'jadwal' || !over(i)).sort(byDay), past = kind === 'jadwal' ? mine.filter(over).sort(byDay).reverse() : [];
@@ -376,12 +389,13 @@ function kindOf(c, kind) {
 }
 
 // ----------------------------------------------------------------------------------------- the PC itself
-let L = null, lapAsked = 0, lapDoing = '';
+let L = null, lapAsked = 0, lapSeen = 0, lapDoing = '';
 async function lookAtPC(anew) {
   lapAsked = Date.now();
   if (anew) lapDoing = 'baru';
   try {
     L = await api(anew ? 'laptop?baru' : 'laptop');
+    lapSeen = Date.now();
   } catch (e) {
     if (!(e instanceof Problem)) toast(e.message);
   }
@@ -394,6 +408,7 @@ async function onPC(body, key, said) {
   draw(true);
   try {
     L = await api('laptop', body);
+    lapSeen = Date.now();
     if (said) toast(said);
   } catch (e) {
     toast(e instanceof Problem ? 'Perlu sambungan ke PC. Coba lagi sebentar lagi.' : e.message);
@@ -404,13 +419,24 @@ async function onPC(body, key, said) {
 const comma = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 const TO = { mati: 'Matikan', manual: 'Hanya saat perlu', nyala: 'Nyalakan', otomatis: 'Nyalakan' };
 
+// programs whose names tell nothing
+const IS = { 'dwm.exe': 'Tampilan layar Windows', 'pythonw.exe': 'Program Python di latar belakang', 'python.exe': 'Program Python', 'msedgewebview2.exe': 'Mesin web Edge, dipakai aplikasi lain', 'explorer.exe': 'File Explorer dan taskbar', 'msmpeng.exe': 'Microsoft Defender', 'calc.exe': 'Kalkulator' };
+
 function laptopView() {
-  if (!off && Date.now() - lapAsked > 55_000 && !lapDoing) lookAtPC();
+  if (!off && Date.now() - lapAsked > 20_000 && !lapDoing) lookAtPC();
   if (!L) return [h('p', { class: 'big' }, 'Laptop'), h('p', { class: 'empty' }, off ? 'Perlu sambungan ke PC.' : 'Memeriksa apa saja yang jalan… beberapa detik.')];
   const f = L.facts, busy = !!lapDoing || !!off, asks = L.windows && !L.admin;
   const out = [h('p', { class: 'big' }, f.os), h('p', { class: 'sub' }, [
     f.battery && `Baterai masih ${f.battery.health}% dari waktu baru${f.battery.cycles ? `, ${f.battery.cycles} siklus` : ''}`, f.plan_name && `rencana daya: ${f.plan_name}`,
   ].filter(Boolean).join(' · '))];
+  const most = Math.max(200, ...L.rows.map((r) => r.ram)), gigs = (mb) => comma(mb / 1024);
+  out.push(h('h2', {}, 'Yang jalan sekarang'), h('p', { class: 'note' }, [
+    L.used && L.ram && `Program memakai sekitar ${gigs(L.used)} dari ${gigs(L.ram)} GB RAM`, `dilihat ${clock(new Date(lapSeen).toTimeString().slice(0, 5))}`, 'yang sudah ditutup tidak ditampilkan',
+  ].filter(Boolean).join(' · ')), h('div', { class: 'card' }, L.rows.slice(0, 8).map((r) => h('div', { class: 'use' },
+    h('div', { class: 'top' }, h('span', {}, r.key === 'HomeSuite' ? 'VH Suite' : IS[r.title.toLowerCase()] ?? r.title), h('span', { class: 'note' }, `${L.timed ? `${comma(r.cpu)}% · ` : ''}${r.ram} MB`)),
+    IS[r.title.toLowerCase()] && h('div', { class: 'note' }, r.title),
+    r.odd && h('div', { class: 'note', style: 'color:var(--bad)' }, `Namanya seperti bagian Windows, tapi letaknya di ${r.odd}. Bisa jadi program jahat: periksa dengan Windows Security.`),
+    h('i', { style: `width:${Math.max(1, Math.round(100 * r.ram / most))}%` })))));
   const can = L.advice.filter((a) => !a.told), told = L.advice.filter((a) => a.told);
   const one = (a) => h('div', { class: 'in tip' },
     h('div', { class: 'top' }, h('b', {}, a.title), a.cost && h('span', { class: 'note' }, a.cost)),
@@ -425,10 +451,6 @@ function laptopView() {
   if (told.length) out.push(h('h2', {}, 'Perlu dilihat'), h('div', { class: 'card' }, told.map(one)));
   if (!can.length && !told.length) out.push(h('div', { class: 'card' }, h('p', { class: 'note' }, 'Tidak ada yang perlu dimatikan.')));
   else if (asks) out.push(h('p', { class: 'note' }, 'Untuk layanan, Windows meminta izin di layar laptop: tekan Ya di sana.'));
-  const long = L.days < 0.05 ? 'baru mulai diamati, besok lebih berarti' : `rata-rata ${L.days < 1 ? `${Math.max(1, Math.round(L.days * 24))} jam` : `${comma(L.days)} hari`} terakhir`;
-  const most = Math.max(200, ...L.rows.map((r) => r.ram));
-  out.push(h('h2', {}, `Yang paling banyak memakai (${long})`), h('div', { class: 'card' }, L.rows.slice(0, 12).map((r) => h('div', { class: 'use' },
-    h('div', { class: 'top' }, h('span', {}, r.title), h('span', { class: 'note' }, `${comma(r.cpu)}% · ${r.ram} MB`)), h('i', { style: `width:${Math.max(1, Math.round(100 * r.ram / most))}%` })))));
   if (L.starters.length) out.push(h('h2', {}, L.windows ? 'Ikut menyala bersama Windows' : 'Ikut menyala bersama desktop'), h('div', { class: 'card' }, L.starters.map((s) => h('div', { class: 'row' },
     h('div', { class: 'g' }, h('b', {}, s.title), h('small', {}, [s.keep && 'dilindungi', s.opened && `terakhir dibuka ${ago(s.opened * 1000)}`].filter(Boolean).join(' · '))),
     h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', 'aria-label': `${s.title} ikut menyala`, checked: s.on, disabled: busy || s.keep && s.on, onchange: (e) => onPC({ do: 'ubah', id: s.id, to: e.target.checked ? 'nyala' : 'mati' }, s.id) }), h('i'))))));
@@ -436,7 +458,7 @@ function laptopView() {
     h('div', { class: 'g' }, h('b', {}, c.title), h('small', {}, `${ago(c.at * 1000)} · ${c.id.startsWith('daya:') ? 'rencana daya diganti' : `${c.was} → ${c.now}`}`)),
     c.undone ? h('span', { class: 'note' }, 'dikembalikan') : h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => onPC({ do: 'kembalikan', id: c.id, at: c.at }, `k${c.at}${c.id}`, 'Dikembalikan') }, lapDoing === `k${c.at}${c.id}` ? 'Sebentar…' : 'Kembalikan')))));
   out.push(h('div', { class: 'acts', style: 'margin:18px auto 0' }, h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => { lookAtPC(true); draw(true); } }, lapDoing === 'baru' ? 'Memeriksa…' : 'Periksa ulang'), h('a', { class: 'btn', href: '/' }, 'Tanya asisten')),
-    h('p', { class: 'note' }, 'Diamati di laptop ini saja dan disimpan 14 hari. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan HomeSuite dilindungi. Tidak ada yang berubah sebelum Anda menekan tombolnya.'));
+    h('p', { class: 'note' }, 'Pemakaian diamati di laptop ini saja. Catatan 14 hari hanya dipakai untuk memberi saran, tidak ditampilkan. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan VH Suite dilindungi. Tidak ada yang berubah sebelum Anda menekan tombolnya.'));
   return out;
 }
 
@@ -509,7 +531,7 @@ function settingsView() {
       m.down && h('div', { class: 'note', role: 'status', style: 'color:var(--bad)' }, 'AI-nya berhenti. Tekan "Jalankan ulang AI", atau tulis pesan di obrolan: ia menyala lagi sendiri.'),
       st.why && h('div', { class: 'note', style: 'color:var(--bad)' }, st.why),
       m.state.no_card && h('div', { class: 'note' }, `Kartu grafis tidak dipakai (${m.state.no_card}), jadi lebih lambat. Sesudah memperbarui driver kartu grafis, tekan "Pilihkan otomatis" untuk mencobanya lagi.`),
-      h('div', { class: 'acts', style: 'margin-top:12px' }, use && h('button', { class: `btn${m.down ? ' main' : ''}`, type: 'button', disabled: !!off, onclick: async (e) => { const b = e.target; b.disabled = true; b.textContent = 'Menjalankan ulang…'; const r = await send('model', { do: 'ulang' }); if (r) toast(r.said); b.disabled = false; b.textContent = 'Jalankan ulang AI'; } }, 'Jalankan ulang AI'), h('button', { class: `btn${use ? '' : ' main'}`, type: 'button', disabled: !!off, onclick: () => send('model', { do: 'cari' }, 'Baik, saya periksa laptopnya.') }, 'Pilihkan otomatis'))));
+      h('div', { class: 'acts', style: 'margin-top:12px' }, use && h('button', { class: `btn${m.down ? ' main' : ''}`, type: 'button', disabled: !!off, onclick: async (e) => { const b = e.target; b.disabled = true; b.textContent = 'Menjalankan ulang…'; const r = await send('model', { do: 'ulang' }); if (r) toast(r.said); b.disabled = false; b.textContent = 'Jalankan ulang AI'; } }, 'Jalankan ulang AI'), use?.ways > 1 && !m.state.no_card && h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => send('model', { do: 'pakai', id: use.id }, 'Baik, saya coba beberapa setelan. Bisa belasan menit.') }, 'Cari setelan tercepat'), h('button', { class: `btn${use ? '' : ' main'}`, type: 'button', disabled: !!off, onclick: () => send('model', { do: 'cari' }, 'Baik, saya periksa laptopnya.') }, 'Pilihkan otomatis'))));
   }
   for (const c of m.there ? m.choices : []) {
     rows.push(h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, c.name), h('small', {}, [c.about, c.size && size(c.size), c.speed && `${String(c.speed).replace('.', ',')} token/dtk di sini`].filter(Boolean).join(' · '))),
@@ -535,7 +557,7 @@ function settingsView() {
     D.online.length > 0 && h('div', { class: 'in' }, field('Yang membantu AI lokal', h('select', { disabled: !!off, onchange: (e) => send('bantuan', { helper: e.target.value }, 'Disimpan') }, h('option', { value: '', selected: !helps }, 'Tidak ada'), D.online.map((o) => h('option', { value: o.id, selected: o.id === D.helper }, o.name))))),
     helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Pertanyaan umum dijawab AI online'), h('small', {}, 'Jawabannya diberikan apa adanya, tidak ditulis ulang oleh AI kecil di laptop. Kalau mati, AI online hanya ditanya saat AI lokal ragu.')), toggle('Pertanyaan umum dijawab AI online', D.direct, (on) => send('bantuan', { direct: on }))),
     helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Mencari di web lewat AI online'), h('small', {}, helps.searches ? 'Google AI Studio mencari dengan Google. Kalau gagal atau jatahnya habis, dipakai pencarian biasa.' : `${helps.name} tidak bisa mencari di web. Pakai Google AI Studio atau OpenRouter.`)), toggle('Mencari di web lewat AI online', D.web_online && helps.searches, (on) => send('bantuan', { web: on }))),
-    helps?.searches && D.web_online && D.no_search && h('div', { class: 'in' }, h('p', { class: 'note', role: 'status' }, h('b', {}, `${helps.name} menolak pencarian terakhir, jadi dipakai mesin pencari HomeSuite. `), D.no_search)),
+    helps?.searches && D.web_online && D.no_search && h('div', { class: 'in' }, h('p', { class: 'note', role: 'status' }, h('b', {}, `${helps.name} menolak pencarian terakhir, jadi dipakai mesin pencari VH Suite. `), D.no_search)),
     helps && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'Simpan yang dipelajari'), h('small', {}, 'Jawaban AI online untuk soal sulit disimpan di PC ini dan dipakai lagi. Daftarnya di Ingatan.')), toggle('Simpan yang dipelajari', D.learns, (on) => send('bantuan', { learns: on }))),
     D.online.map((o) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, o.name), h('small', {}, `${o.model} · ${o.knows ? 'boleh melihat catatan dan ingatan' : 'tidak tahu catatan dan ingatan'}`)), h('button', { class: 'btn', type: 'button', onclick: () => online(o) }, 'Ubah'), h('button', { class: 'btn bad', type: 'button', disabled: !!off, onclick: () => { if (confirm(`Hapus ${o.name}? Kunci API-nya ikut terhapus dari PC ini.`)) send('online', { id: o.id, hapus: true }, 'Dihapus'); } }, 'Hapus'))),
     h('div', { class: 'in' }, h('button', { class: 'btn', type: 'button', disabled: !!off, onclick: () => online({}) }, '+ Tambah AI online'))));
@@ -593,7 +615,7 @@ function link(l) {
     if (r?.ready) { dlg.close(); toast(`Tersambung (${r.tools} alat)`); }
     // the address comes from the service: only a web page is opened
     if (r?.open && /^https?:\/\//.test(r.open)) next.replaceChildren(h('p', {}, h('a', { class: 'btn main', href: r.open, target: '_blank', rel: 'noopener noreferrer' }, `Masuk ke ${v.name}`)),
-      h('p', { class: 'note' }, 'Buka di browser PC HomeSuite, lalu tutup jendela ini sesudah tertulis tersambung. Dari HP atau PC lain, halaman terakhirnya tidak akan terbuka: salin alamatnya ke sini.'),
+      h('p', { class: 'note' }, 'Buka di browser PC VH Suite, lalu tutup jendela ini sesudah tertulis tersambung. Dari HP atau PC lain, halaman terakhirnya tidak akan terbuka: salin alamatnya ke sini.'),
       h('div', { class: 'two', style: 'grid-template-columns:1fr auto;gap:8px' }, paste, h('button', { class: 'btn', type: 'button', onclick: async () => { const x = await send('koneksi', { do: 'kode', path: paste.value }); if (x) { dlg.close(); toast(x.said); } } }, 'Kirim')));
   } }, h('h2', {}, l.id ? 'Sambungkan ulang' : 'Sambungkan layanan'),
     !l.id && field('Layanan', h('select', { onchange: (e) => { const p = PLACES[e.target.value]; url.value = p.url; name.value = p.name; pick(p); } }, PLACES.map((p, n) => h('option', { value: String(n) }, p.name || 'Lainnya (server MCP)')))),

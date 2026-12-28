@@ -452,6 +452,12 @@ impl Asisten {
                 .await
                 .map_err(|e| e.to_string())?
             }
+            "kerja" => {
+                let text = s("text");
+                self.with(|d| d.mark_work(&s("client"), &s("day"), &text, &s("state")))?;
+                self.save();
+                Ok(json!({}))
+            }
             "catatan" => {
                 let id = s("id");
                 if ["selesai", "batal", "hapus", "buka"].contains(&s("state").as_str())
@@ -803,9 +809,11 @@ impl Asisten {
                     Some(format!("Mengunduh {}…", me.engine.name_of(&m)));
                 me.engine.fetch(&m)?;
             }
-            *me.choosing.lock().unwrap() =
-                Some(format!("Mencoba {} di laptop ini…", me.engine.name_of(&m)));
-            me.engine.measure(&m)
+            *me.choosing.lock().unwrap() = Some(format!(
+                "Mencoba {}… (bisa belasan menit)",
+                me.engine.name_of(&m)
+            ));
+            me.engine.try_out(&m)
         })
         .await
         .unwrap_or_else(|e| Err(e.to_string()));

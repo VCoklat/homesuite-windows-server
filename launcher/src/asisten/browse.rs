@@ -184,6 +184,9 @@ impl Asisten {
             return Err(format!("tidak ada chat dengan nama \"{who}\". Chat yang belum pernah dimulai harus dibuka dulu di halaman Chat"));
         }
         let c = self.one_of(room, l, draft).await?;
+        // small models copy the time in front of what they were told, and write bold words the way it is done here
+        let text = super::talk::without_times(&text);
+        let text = super::send::as_message(&text, &self.kind_of(&c.0));
         self.deliver(room, &c, &text, draft).await
     }
 

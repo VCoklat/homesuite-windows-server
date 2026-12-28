@@ -53,6 +53,8 @@ main h2:first-child { margin-top:4px; }
 .item.nodo .body { padding-left:16px; }
 .item .t { display:block; font-weight:600; overflow-wrap:anywhere; }
 .item.done .t { text-decoration:line-through; font-weight:400; color:var(--muted); }
+.item.work .t { font-weight:400; margin-top:2px; }
+.item.work .btn { margin-top:8px; }
 .item .m { display:flex; flex-wrap:wrap; gap:2px 12px; font-size:14px; color:var(--muted); margin-top:2px; }
 .item .m b { font-weight:600; color:var(--accent); }
 .item .m .late { color:var(--bad); font-weight:600; }

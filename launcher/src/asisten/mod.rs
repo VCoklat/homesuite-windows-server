@@ -1138,25 +1138,7 @@ impl Asisten {
                     b.client.clone()
                 };
                 let day = crate::util::date_of(At::ms(b.new[0].at).day);
-                match d
-                    .work
-                    .iter_mut()
-                    .find(|w| w.client == client && w.day == day)
-                {
-                    Some(w) if w.text.len() < 1500 => {
-                        w.text.push(' ');
-                        w.text.push_str(&work);
-                    }
-                    Some(_) => {}
-                    None => d.work.push(Work {
-                        client,
-                        day,
-                        text: work,
-                        room: id.into(),
-                    }),
-                }
-                let n = d.work.len().saturating_sub(2000);
-                d.work.drain(..n);
+                d.add_work(client, day, work, id.into());
             }
         });
         self.save();
@@ -1382,7 +1364,7 @@ fn morning(d: &Data, today: i64) -> Option<String> {
     let work: String = d
         .work
         .iter()
-        .filter(|w| w.day == y)
+        .filter(|w| w.day == y && w.state.is_empty())
         .map(|w| format!("- **{}**: {}\n", w.client, w.text))
         .collect();
     if !work.is_empty() {

@@ -360,6 +360,9 @@ pub struct Work {
     pub day: String,
     pub text: String,
     pub room: String,
+    /// "", "selesai"
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub state: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -415,6 +418,52 @@ impl Data {
             std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
         }
         std::fs::rename(&tmp, file)
+    }
+
+    /// The person is done with a day's work, or wants it back, or gone. `text`: as the page showed it; more may stand
+    /// there by now.
+    pub fn mark_work(
+        &mut self,
+        client: &str,
+        day: &str,
+        text: &str,
+        to: &str,
+    ) -> Result<(), String> {
+        let at = self
+            .work
+            .iter()
+            .position(|w| w.client == client && w.day == day && w.text.trim().starts_with(text))
+            .ok_or("ringkasannya sudah tidak ada")?;
+        match to {
+            "selesai" => self.work[at].state = to.into(),
+            "buka" => self.work[at].state.clear(),
+            "hapus" => {
+                self.work.remove(at);
+            }
+            _ => return Err("tidak dikenal".into()),
+        }
+        Ok(())
+    }
+
+    /// what was talked about with a client: added to that day, or anew where the person was done with it already
+    pub fn add_work(&mut self, client: String, day: String, text: String, room: String) {
+        let same = |w: &&mut Work| w.client == client && w.day == day && w.state.is_empty();
+        match self.work.iter_mut().find(same) {
+            Some(w) if w.text.len() < 1500 => {
+                w.text.push(' ');
+                w.text.push_str(&text);
+            }
+            Some(_) => {}
+            None => self.work.push(Work {
+                client,
+                day,
+                text,
+                room,
+                state: String::new(),
+            }),
+        }
+        let n = self.work.len().saturating_sub(2000);
+        self.work.drain(..n);
     }
 
     pub fn new_id(&self) -> String {
@@ -577,6 +626,33 @@ impl Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn work_that_is_done() {
+        let mut d = Data::default();
+        let add = |d: &mut Data, t: &str| {
+            d.add_work("PZ".into(), "2026-12-28".into(), t.into(), "!a".into())
+        };
+        add(&mut d, "HDD dicek.");
+        add(&mut d, "Bertemu di KFC.");
+        assert_eq!(d.work.len(), 1);
+        assert!(d.mark_work("PZ", "2026-12-28", "lain", "selesai").is_err());
+        // the page shows an older one: it is the same day's all the same
+        d.mark_work("PZ", "2026-12-28", "HDD dicek.", "selesai")
+            .unwrap();
+        // what comes after that is new
+        add(&mut d, "Proposal dikirim.");
+        assert_eq!(
+            (d.work.len(), d.work[1].text.as_str()),
+            (2, "Proposal dikirim.")
+        );
+        d.mark_work("PZ", "2026-12-28", "HDD dicek.", "buka")
+            .unwrap();
+        assert!(d.work[0].state.is_empty());
+        d.mark_work("PZ", "2026-12-28", "HDD dicek.", "hapus")
+            .unwrap();
+        assert_eq!(d.work.len(), 1);
+    }
 
     fn found(kind: Kind, title: &str, date: &str, time: &str) -> Found {
         Found {

@@ -202,6 +202,8 @@ Privasi:
     halaman Asisten > Atur dengan kunci API sendiri, lalu mengalihkan satu obrolan dengan /online. Jawabannya bertanda awan.
     Catatan dan ingatan tidak ikut dikirim kecuali Anda mengizinkannya. Kembali: /lokal.
 Model lain: di Atur bisa dipilih model yang lebih besar dan lebih pandai menjawab (Qwen4 35B, unduhan 24 GB, perlu RAM 24 GB).
+  Model besar seperti itu dicoba dengan beberapa setelan, lalu yang tercepat di laptop ini yang dipakai. Tombolnya:
+  Atur > AI di laptop ini > Cari setelan tercepat (bisa belasan menit; tutup dulu program lain yang besar).
 Model yang Anda unduh sendiri (.gguf): di Atur > Model yang Anda unduh sendiri, tulis foldernya, misalnya D:\Model, lalu
 tekan Pakai di modelnya. Filenya tidak disalin. File mmproj di sebelahnya membuat model bisa melihat gambar.
 System prompt: di Atur, tulis gaya dan peran yang Anda mau. Tertulis di bawah tiap jawaban: GPU atau CPU. Model yang diunduh tidak ikut backup (diunduh
@@ -234,7 +236,7 @@ dikenali sendiri kalau sedang jalan; atau tulis foldernya di halaman Asisten > A
 
 PERIKSA LAPTOP
 Halaman Asisten > Laptop (atau tulis  cek laptop  ke asisten) menunjukkan apa yang jalan di PC ini, berapa prosesor dan RAM
-yang dipakai rata-rata beberapa hari, dan apa yang bisa dimatikan beserta akibatnya. Tidak ada yang berubah sebelum Anda
+yang dipakai saat ini, dan apa yang bisa dimatikan beserta akibatnya. Tidak ada yang berubah sebelum Anda
 menekan tombolnya. Tiap perubahan dicatat dan bisa dikembalikan di halaman yang sama. Untuk layanan Windows, izin
 administrator diminta di layar laptop. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan HomeSuite dilindungi.
 

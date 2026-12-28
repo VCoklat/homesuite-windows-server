@@ -174,6 +174,9 @@ pub struct Row {
     pub disk: u32,
     /// how much of the time it ran, percent
     pub time: u32,
+    /// it calls itself like a part of Windows, and lies somewhere else: where
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub odd: String,
 }
 
 /// something that could go
@@ -197,6 +200,8 @@ pub struct Advice {
 #[derive(Default)]
 struct Seen {
     key: String,
+    /// where it lies, if it hides behind a name of Windows
+    odd: String,
     cpu_ms: u64,
     disk: u64,
 }
@@ -206,6 +211,10 @@ struct Watch {
     last: HashMap<(u32, u64), Seen>,
     at: Option<Instant>,
     saved: Option<Instant>,
+    /// what ran at the last look, and what it used since the one before
+    now: Vec<Row>,
+    /// did the look before that lie long enough back for the processor's part to mean something?
+    timed: bool,
 }
 
 /// all that was asked of the system, which takes a few seconds
@@ -298,6 +307,24 @@ impl Laptop {
             .to_string()
     }
 
+    /// What runs right now. Whoever opens the page does not wait for the next look, two minutes away.
+    fn now(&self) -> (Vec<Row>, bool) {
+        let ago = |l: &Laptop| l.watch.lock().unwrap().at.map(|a| a.elapsed());
+        if ago(self).is_none() {
+            self.look();
+        }
+        if ago(self).is_some_and(|a| a < Duration::from_millis(900)) {
+            std::thread::sleep(Duration::from_millis(1000));
+        }
+        if ago(self).map_or(true, |a| a > Duration::from_secs(5))
+            || self.watch.lock().unwrap().now.is_empty()
+        {
+            self.look();
+        }
+        let w = self.watch.lock().unwrap();
+        (w.now.clone(), w.timed)
+    }
+
     /// One look at everything that runs. A few milliseconds.
     pub fn look(&self) {
         let now = os::processes();
@@ -310,17 +337,30 @@ impl Laptop {
         let units = if anew { os::units() } else { HashMap::new() };
         let mut last = HashMap::with_capacity(now.len());
         let mut sums: HashMap<String, Used> = HashMap::new();
+        let mut odds: HashMap<String, String> = HashMap::new();
         for p in now {
             let old = w.last.remove(&(p.pid, p.born));
+            let mut odd = String::new();
             let (key, cpu, disk) = match old {
-                Some(o) => (
-                    o.key,
-                    p.cpu_ms.saturating_sub(o.cpu_ms),
-                    p.disk.saturating_sub(o.disk),
-                ),
+                Some(o) => {
+                    odd = o.odd;
+                    (
+                        o.key,
+                        p.cpu_ms.saturating_sub(o.cpu_ms),
+                        p.disk.saturating_sub(o.disk),
+                    )
+                }
                 // began since the last look; at the very first look nobody knows when it used what
                 None => {
                     let k = self.key_of(&p, &units);
+                    let path = if p.path.is_empty() {
+                        os::path_of(p.pid)
+                    } else {
+                        p.path.clone()
+                    };
+                    if known::is_disguised(&path) {
+                        odd = path;
+                    }
                     if begun.is_some() {
                         (k, p.cpu_ms, p.disk)
                     } else {
@@ -332,18 +372,41 @@ impl Laptop {
             s.cpu_ms += cpu;
             s.ram += p.ram >> 20;
             s.disk_kb += disk >> 10;
+            if !odd.is_empty() {
+                odds.insert(key.clone(), odd.clone());
+            }
             last.insert(
                 (p.pid, p.born),
                 Seen {
                     key,
+                    odd,
                     cpu_ms: p.cpu_ms,
                     disk: p.disk,
                 },
             );
         }
         w.last = last;
-        let Some(begun) = begun else { return };
-        let ms = begun.elapsed().as_millis() as u64;
+        let ms = begun.map_or(0, |b| b.elapsed().as_millis() as u64);
+        w.timed = (500..=6 * EVERY.as_millis() as u64).contains(&ms);
+        w.now = sums
+            .iter()
+            .map(|(k, u)| Row {
+                key: k.clone(),
+                title: k.trim_start_matches("layanan:").replace('+', ", "),
+                service: k.starts_with("layanan:"),
+                cpu: if w.timed {
+                    (100.0 * u.cpu_ms as f64 / (ms * cores()) as f64).min(100.0)
+                } else {
+                    0.0
+                },
+                ram: u.ram as u32,
+                odd: odds.get(k).cloned().unwrap_or_default(),
+                ..Default::default()
+            })
+            .collect();
+        if begun.is_none() {
+            return;
+        }
         // it slept meanwhile: what was used then is not known by the minute
         if ms > 6 * EVERY.as_millis() as u64 {
             return;
@@ -417,6 +480,7 @@ impl Laptop {
                     0
                 },
                 time: 100 * u.looks / looks.max(1),
+                odd: String::new(),
             })
             .collect();
         (l, days)
@@ -454,14 +518,20 @@ impl Laptop {
     /// everything for the page. Blocks.
     pub fn state(&self, anew: bool) -> Value {
         let f = self.found(anew);
-        let (mut rows, days) = self.rows();
+        // what to advise is told from all days, what is shown from this moment: a program that was closed or thrown
+        // out is gone from the list at once
+        let (rows, days) = self.rows();
         let advice = self.advice(&f, &rows, days);
-        rows.retain(|r| r.cpu >= 0.05 || r.ram >= 40);
+        let (mut rows, timed) = self.now();
+        rows.retain(|r| r.cpu >= 0.3 || r.ram >= 40 || !r.odd.is_empty());
         rows.sort_by(|a, b| {
-            let w = |r: &Row| r.cpu * 60.0 + f64::from(r.ram) * f64::from(r.time) / 100.0;
+            let w = |r: &Row| r.cpu * 60.0 + f64::from(r.ram);
             w(b).total_cmp(&w(a))
         });
         rows.truncate(20);
+        let ram = |of: &[Row]| of.iter().map(|r| u64::from(r.ram)).sum::<u64>();
+        let all = crate::util::memory().map_or(0, |m| m >> 20);
+        let used = ram(&self.watch.lock().unwrap().now);
         let names: HashMap<&str, &str> = f
             .services
             .iter()
@@ -479,7 +549,7 @@ impl Laptop {
         }
         let d = self.diary.lock().unwrap();
         json!({
-            "facts": f.facts, "days": (days * 10.0).round() / 10.0, "rows": rows, "advice": advice,
+            "facts": f.facts, "days": (days * 10.0).round() / 10.0, "rows": rows, "timed": timed, "used": used, "ram": all, "advice": advice,
             "starters": f.starters.iter().map(|s| json!({"id": format!("mulai:{}", s.id), "title": s.title, "on": s.on,
                 "keep": known::is_starter_kept(&s.title, &s.command), "opened": f.opened.get(&exe_in(&s.command)).map(|o| o.0)})).collect::<Vec<_>>(),
             "changes": d.changes.iter().rev().take(40).collect::<Vec<_>>(),
@@ -1276,6 +1346,34 @@ mod tests {
         };
         assert!(set(keep, "mati").is_err() && allowed(keep, "otomatis").is_ok());
         assert!(set("apa saja", "mati").is_err() && set("layanan:x", "jungkir balik").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_runs_now() {
+        let dir = std::env::temp_dir().join(format!("hs-laptop-{}", crate::util::random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = Laptop::new(dir.clone(), dir.join("laptop.json"));
+        let mut c = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let has = |l: &Laptop| {
+            l.look();
+            l.watch
+                .lock()
+                .unwrap()
+                .now
+                .iter()
+                .any(|r| r.title.contains("sleep") || r.title.contains("coreutils"))
+        };
+        assert!(has(&l));
+        c.kill().unwrap();
+        c.wait().unwrap();
+        // still in the diary, and no more in the list
+        assert!(!has(&l));
+        assert!(!l.now().0.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
