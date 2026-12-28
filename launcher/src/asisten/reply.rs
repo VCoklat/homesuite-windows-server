@@ -299,6 +299,14 @@ pub fn only_the_message(t: &str) -> String {
     t.to_string()
 }
 
+/// what shops send to everybody: nobody waits for an answer to it
+fn an_ad(t: &str) -> bool {
+    static SELLS: OnceLock<Regex> = OnceLock::new();
+    static ALL: OnceLock<Regex> = OnceLock::new();
+    re(&SELLS, r"(?i)\b(?:promo\w*|diskon|disc|cashback|voucher|flash\s*sale|gratis\s+ongkir|sale)\b").is_match(t)
+        && re(&ALL, r"(?i)\b(?:klik|link\s+di\s+bio|ketik|balas\s+stop|berhenti\s+berlangganan|unsubscribe|s&k|syarat\s+dan\s+ketentuan|order\s+sekarang|beli\s+sekarang|buruan)\b|https?://").is_match(t)
+}
+
 pub const IDEAS_FORM: &str = r#"{"type":"object","properties":{"perlu":{"type":"boolean"},"saran":{"type":"array","items":{"type":"string","maxLength":400},"minItems":3,"maxItems":3}},"required":["perlu","saran"],"additionalProperties":false}"#;
 
 /// three different answers to what was written last. `perlu`: does it want one at all?
@@ -695,6 +703,7 @@ impl Asisten {
             || last.file.is_some() && last.text.trim().len() < 3
             || super::tools::ends_it(&last.text)
             || super::read::a_code(&last.text)
+            || an_ad(&last.text)
         {
             return;
         }
@@ -887,6 +896,12 @@ mod tests {
             );
         }
         assert!(wants_ideas("balas Rina tentang saran menu").is_empty());
+    }
+
+    #[test]
+    fn ads_get_no_answer() {
+        assert!(an_ad("PROMO AKHIR TAHUN! Diskon 50% semua produk. Klik link di bio. Balas STOP untuk berhenti."));
+        assert!(!an_ad("Mas, diskon yang kemarin masih berlaku?"));
     }
 
     #[test]
