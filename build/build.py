@@ -204,13 +204,27 @@ def part_python(out, v, args, record):
     record["yt-dlp"] = ver[0][7:-10] if ver else args.ytdlp_spec
 
 
+def ffmpeg_archive(kind):
+    """The newest build. Its files are gone for some minutes each day while they are replaced: the newest dated
+    release has the same ones under another name."""
+    try:
+        return fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-" + kind)
+    except Exception as e:
+        print(f"  ffmpeg: the newest is not there ({e}), so a dated one", flush=True)
+    for r in json.loads(fetch("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=10")):
+        for a in r["assets"]:
+            if r["tag_name"].startswith("autobuild-") and a["name"].startswith("ffmpeg-N-") and a["name"].endswith("-" + kind):
+                return fetch(a["browser_download_url"])
+    raise SystemExit("no ffmpeg build found")
+
+
 def part_ffmpeg(out, record, args):
     """ffmpeg: TubeHaus' HD saves, FileBrowser's previews and the player's conversions. The "shared" build keeps
     the codecs in DLLs that ffmpeg.exe and ffprobe.exe share (150 MB less than two static exes)."""
     bindir = os.path.join(out, "bin")
     if args.platform != "windows":
         import tarfile
-        blob = fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz")
+        blob = ffmpeg_archive("linux64-gpl.tar.xz")
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:xz") as t:
             for m in t.getmembers():
                 if m.isfile() and m.name.split("/")[-2:-1] == ["bin"] and os.path.basename(m.name) in ("ffmpeg", "ffprobe"):
@@ -219,7 +233,7 @@ def part_ffmpeg(out, record, args):
                     chmod_x(os.path.join(bindir, os.path.basename(m.name)))
         record["ffmpeg"] = "BtbN master-latest linux64-gpl"
         return
-    with zipfile.ZipFile(io.BytesIO(fetch("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"))) as z:
+    with zipfile.ZipFile(io.BytesIO(ffmpeg_archive("win64-gpl-shared.zip"))) as z:
         got = set()
         for m in z.infolist():
             parts = m.filename.split("/")
