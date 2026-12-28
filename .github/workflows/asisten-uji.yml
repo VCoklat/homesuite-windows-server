@@ -99,6 +99,9 @@ jobs:
           MATA: ${{ matrix.model.mata }}
         run: |
           chmod +x HomeSuite-Server; id=$NAMA
+          # large models need more than the 16 GB of these machines
+          sudo fallocate -l 12G /mnt/tukar && sudo chmod 600 /mnt/tukar && sudo mkswap -q /mnt/tukar && sudo swapon /mnt/tukar; free -g; df -h . /mnt
+          (while sleep 60; do free -m | awk 'NR>1' > ram.txt; done) &
           if [ -n "$REPO" ]; then
             hf() { curl -sSfL --retry 5 "https://huggingface.co/$1/resolve/main/$2" -o "model/$3" || { echo "$1 has:"; curl -s "https://huggingface.co/api/models/$1/tree/main" | grep -oE '"path":"[^"]*"'; exit 1; }; }
             hf "$REPO" "$BERKAS" "$NAMA.gguf"
@@ -108,4 +111,4 @@ jobs:
           ./HomeSuite-Server --asisten-uji pak . model "$id" kasus.json tanya.json poster.jpg klip
       - name: What the engine said
         if: always()
-        run: grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log
+        run: cat ram.txt; grep -iE "error|warn|KV|n_ctx|buffer size|draft|accept" model/mesin.log | tail -60; tail -20 model/mesin.log

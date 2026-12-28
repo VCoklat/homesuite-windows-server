@@ -466,13 +466,14 @@ fn pack(a: &[String]) -> i32 {
             return 1;
         }
     };
-    reading(&mind, cases, true);
     questions(&mind, tanya);
     let want = std::fs::read(tanya)
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .unwrap_or_default();
     poster(&mind, pic, &want["poster"]);
+    // last but one, because it takes longest
+    reading(&mind, cases, true);
     if e.state().ears {
         hearing(&e, id, clips);
     }

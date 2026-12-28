@@ -1,9 +1,9 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
-gemma4-e4b
-luar bonsai-8b prism-ml/Bonsai-8B-gguf Bonsai-8B-Q1_0.gguf
-luar nemotron-bolt-e4b unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
-luar sealion-v5-e4b mradermacher/Nemotron-SEA-LION-v5-E4B-GGUF Nemotron-SEA-LION-v5-E4B.Q4_K_M.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
+# gemma4-e4b
+# luar bonsai-8b prism-ml/Bonsai-8B-gguf Bonsai-8B-Q1_0.gguf
+# luar nemotron-bolt-e4b unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
+# luar sealion-v5-e4b mradermacher/Nemotron-SEA-LION-v5-E4B-GGUF Nemotron-SEA-LION-v5-E4B.Q4_K_M.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
 luar gemma4-26b unsloth/gemma-4-26B-A4B-it-qat-GGUF gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf unsloth/gemma-4-26B-A4B-it-qat-GGUF mmproj-F16.gguf
 # gemma4-e2b
 # qwen4-35b
