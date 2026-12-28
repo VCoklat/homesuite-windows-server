@@ -202,7 +202,7 @@ pub fn doing(name: &str, a: &Value) -> String {
 }
 
 /// "oke, makasih ya": the talk is over, and nobody waits
-fn ends_it(text: &str) -> bool {
+pub(super) fn ends_it(text: &str) -> bool {
     static END: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
     END.get_or_init(|| regex_lite::Regex::new(r"(?i)^\W*(?:(?:ok|oke|okay|okey|okee+|sip|siap|siapp+|baik|noted|iya|ya|yup|sama-sama|sama2|makasih|makasi|terima ?kasih|trims|thanks|thx|tq|mantap|aman|amin|aamiin|haha\w*|wkwk\w*|kak|pak|bu|mas|mbak|bang|dok|banyak|juga|deh|dong|nanti|besok)\b\W*)+$|^\W*$|^\[stiker\]$").unwrap())
         .is_match(text)

@@ -24,7 +24,7 @@ fn re(cell: &'static OnceLock<Regex>, s: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(s).unwrap())
 }
 
-const POLITE: &str = r"(?:(?:hai|halo|hei|hey|asisten|tolong|tlg|plis|please|coba|dong|bisa|bisakah|boleh|minta|mohon|(?:aku|saya|gue|gw)\s+(?:mau|ingin|pengen))[\s,:!]+)*";
+pub(super) const POLITE: &str = r"(?:(?:hai|halo|hei|hey|asisten|tolong|tlg|tlong|tolongin|plis|pls|please|coba|dong|bisa|bisakah|bisa\s+ga|bisa\s+gak|boleh|minta|mohon|bantu|bantuin|langsung|sekarang|terus|lalu|oke|ok|sip|nah|sekalian|(?:aku|saya|gue|gw)\s+(?:mau|ingin|pengen))[\s,:!]+)*";
 
 /// The part of a wish that says what is to be done, before the words that go out: "foto" in the message itself does not
 /// make it a wish for a picture.
@@ -45,7 +45,7 @@ pub fn wants(a: &str) -> bool {
     let send = re(
         &SEND,
         &format!(
-            r"^\W*{POLITE}(?:kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin)\b(?s:.*)(?:\bke\b|\bkepada\b|\bbilang\b|:)"
+            r"^\W*{POLITE}(?:reply|replay|jawab|jawabin|jawabkan|respon|respons|send|kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin)\b(?s:.*)(?:\bke\b|\bkepada\b|\bbilang\b|:)"
         ),
     )
     .is_match(a);
@@ -81,7 +81,7 @@ pub fn wishes(asked: &str) -> Vec<Wish> {
     let verb = re(
         &VERB,
         &format!(
-            r"(?i)^\W*{POLITE}(?:kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin|sampaikan|sampein|sampaiin|bilang|bilangin|kabari|kabarin|beritahu|beri\s+tahu|kasih\s+(?:tahu|tau))\s+"
+            r"(?i)^\W*{POLITE}(?:reply|replay|jawab|jawabin|jawabkan|respon|respons|send|kirim|kirimin|kirimkan|balas|balasin|balaskan|bales|balesin|sampaikan|sampein|sampaiin|bilang|bilangin|kabari|kabarin|beritahu|beri\s+tahu|kasih\s+(?:tahu|tau))\s+"
         ),
     );
     let Some(v) = verb.find(asked) else {
@@ -193,49 +193,83 @@ pub fn above(asked: &str) -> Option<String> {
     meant_above(asked, true)
 }
 
+/// what stands above, in the words that people have for it
+const THAT: &str = r"(?:(?:(?:hasil|isi|semua|teks|seluruh)\s+)*(?:(?:rangkuman|rangkum|ringkasan|resume|resum|summary|rekap|rekapan|jawaban|balasan|tulisan|teks|pesan|draf|draft|terjemahan|analisis|analisa|penjelasan|kesimpulan|simpulan|ulasan|review|daftar|list|poin|poin-poin|hasil|catatan|notulen|laporan|materi|info|informasi|saran|rekomendasi|kalimat|paragraf|versi|resep|jadwal|tabel|ide)(?:nya|mu)?)(?:\s+(?:pdf|paper|jurnal|file|dokumen|berkas|artikel|berita|video|rapat|poin|singkat|lengkap|terakhir|kamu|anda|ai|asisten))*\s+(?:yang\s+)?(?:ini|itu|tadi|barusan|tersebut|di\s*atas|terakhir|(?:sudah\s+)?(?:kamu|anda|lu)\s+(?:buat|tulis|bikin|kasih|rangkum))(?:\s+(?:ini|itu|tadi|barusan|di\s*atas))*|(?:rangkuman|ringkasan|resume|rekap|jawaban|terjemahan|hasil|kesimpulan|penjelasan|poin|analisis|daftar|teks|isi)nya|(?:(?:pesan|chat|jawaban|yang)\s+)?(?:yang\s+)?(?:ini|itu|tadi|barusan|di\s*atas|tersebut)(?:\s+(?:tadi|di\s*atas|itu|ini))*|(?:semuanya|semua\s+ini|yang\s+(?:sudah\s+)?(?:kamu|anda)\s+(?:buat|tulis|rangkum)(?:\s+(?:ini|itu|tadi|barusan))?))";
+
 /// `bare`: also where nothing is said of what goes out
 fn meant_above(asked: &str, bare_too: bool) -> Option<String> {
     static FRONT: OnceLock<Regex> = OnceLock::new();
     static BACK: OnceLock<Regex> = OnceLock::new();
+    static FIRST: OnceLock<Regex> = OnceLock::new();
     static BARE: OnceLock<Regex> = OnceLock::new();
-    const VERB: &str = r"(?:kirim|kirimin|kirimkan|teruskan|terusin|forward|share|bagikan)";
-    const NET: &str = r"(?:(?:lewat|via|pesan|chat|wa|whatsapp|dm|ig|instagram)\s+)*";
-    const THAT: &str = r"(?:(?:(?:hasil|isi|semua)\s+)?(?:(?:rangkuman|ringkasan|summary|jawaban|tulisan|teks|pesan|draf|draft|terjemahan|analisis|analisa|penjelasan|kesimpulan|daftar|poin|hasil)(?:nya|mu)?)(?:\s+(?:pdf|paper|jurnal|file|dokumen|berkas|artikel|poin|kamu|anda))*\s+(?:yang\s+)?(?:ini|itu|tadi|barusan|tersebut|di\s*atas)(?:\s+(?:ini|itu|tadi|di\s*atas))?|(?:rangkuman|ringkasan|jawaban|terjemahan|hasil|kesimpulan)nya|(?:yang\s+)?(?:ini|itu|tadi|barusan|di\s*atas)(?:\s+(?:tadi|di\s*atas))?)";
-    const TAIL: &str = r"(?:\s+(?:ya|dong|sekarang|aja|saja|lewat\s+\w+|via\s+\w+))*\W*$";
+    const VERB: &str = r"(?:di)?(?:kirim|kirimin|kirimkan|krm|krim|send|teruskan|terusin|forward|forwardin|fwd|share|sharing|shareing|shere|bagikan|bagiin|sampaikan|sampein|sampaiin|oper|operin|lempar|lemparin|kasih|kasihkan|kasihin|berikan|copas|copaskan|copasin|infokan|wa|wain|wakan|chatkan)";
+    const NET: &str =
+        r"(?:(?:lewat|via|pakai|pesan|chat|wa|whatsapp|dm|ig|instagram|juga|dong|langsung)\s+)*";
+    const TO: &str = r"(?:ke|kepada|buat|untuk|sama)\s+(?:(?:chat|wa|whatsapp|nomor|nomer|kontak|si|dm|ig)(?:nya)?\s+)*";
+    const TAIL: &str = r"(?:\s+(?:ya|yah|yuk|dong|deh|sekarang|aja|saja|juga|segera|langsung|please|plis|tolong|makasih|terima\s+kasih|(?:lewat|via|di|pakai)\s+\w+))*\W*$";
     let a = asked.trim();
     let front = re(
         &FRONT,
-        &format!(
-            r"(?i)^\W*{POLITE}{VERB}\s+{NET}{THAT}\s+(?:ke|kepada|buat|untuk)\s+([^:\n\x22,]{{1,60}}?){TAIL}"
-        ),
+        &format!(r"(?i)^\W*{POLITE}{VERB}\s+{NET}{THAT}\s+{NET}{TO}([^:\n\x22,]{{1,60}}?){TAIL}"),
     );
     let back = re(
         &BACK,
+        &format!(r"(?i)^\W*{POLITE}{VERB}\s+{NET}{TO}([^:\n\x22,]{{1,60}}?)\s*,?\s+{THAT}{TAIL}"),
+    );
+    // "rangkuman ini kirim ke Rina"
+    let first = re(
+        &FIRST,
         &format!(
-            r"(?i)^\W*{POLITE}{VERB}\s+{NET}(?:ke|kepada)\s+([^:\n\x22,]{{1,60}}?)\s*,?\s+{THAT}{TAIL}"
+            r"(?i)^\W*{POLITE}{THAT}\s*,?\s+(?:(?:tolong|bisa|mau|coba|langsung|juga)\s+)*{VERB}\s+{NET}{TO}([^:\n\x22,]{{1,60}}?){TAIL}"
         ),
     );
     let bare = re(
         &BARE,
-        &format!(r"(?i)^\W*{POLITE}{VERB}\s+{NET}(?:ke|kepada)\s+([^:\n\x22,]{{1,60}}?){TAIL}"),
+        &format!(
+            r"(?i)^\W*{POLITE}(?:kirim|kirimin|kirimkan|teruskan|terusin|forward|fwd|share|bagikan|send)\s+{NET}(?:ke|kepada)\s+([^:\n\x22,]{{1,60}}?){TAIL}"
+        ),
     );
-    [Some(front), Some(back), Some(bare).filter(|_| bare_too)]
-        .iter()
-        .flatten()
-        .find_map(|r| r.captures(a))
-        .map(|c| {
-            // the closing bracket of "PZ (WA)" went with the marks at the end
-            let who = c[1].trim().to_string();
-            if who.contains('(') && !who.contains(')') {
-                who + ")"
-            } else {
-                who
-            }
-        })
+    [
+        Some(front),
+        Some(back),
+        Some(first),
+        Some(bare).filter(|_| bare_too),
+    ]
+    .iter()
+    .flatten()
+    .find_map(|r| r.captures(a))
+    .map(|c| {
+        // the closing bracket of "PZ (WA)" went with the marks at the end
+        let who = c[1].trim().to_string();
+        if who.contains('(') && !who.contains(')') {
+            who + ")"
+        } else {
+            who
+        }
+    })
+}
+
+/// "kirim rangkuman ini ke PZ, tapi lebih singkat": to whom, and how it is to be before
+pub fn above_but(asked: &str) -> Option<(String, String)> {
+    static BUT: OnceLock<Regex> = OnceLock::new();
+    let but = re(
+        &BUT,
+        r"(?is)^(.+?)\s*,?\s+((?:tapi|tp|namun|dan\s+(?:tambah|sebut|sertakan)\w*|tambah\w*|dalam\s+(?:bahasa|bentuk|versi)|dengan\s+(?:bahasa|gaya|nada|tambahan|kalimat)|pakai\s+(?:bahasa|gaya)|versi|yang\s+lebih|lebih|jangan|tanpa)\s+.+)$",
+    );
+    let c = but.captures(asked.trim())?;
+    Some((meant_above(&c[1], false)?, c[2].trim().to_string()))
+}
+
+/// which kind of chat a name says
+pub(super) fn net_in_name(who: &str) -> &'static str {
+    net_in(&who.to_lowercase())
 }
 
 /// what the assistant only says around a message, and nobody wants to have sent on
 pub fn about_sending(t: &str) -> bool {
+    if t.contains("\n\nSaran balasan:\n") {
+        return true;
+    }
     let t = t.trim_start_matches(|c: char| !c.is_alphanumeric());
     [
         "Boleh saya kirim",
@@ -294,7 +328,7 @@ fn to_be_written(t: &str) -> bool {
     static THAT: OnceLock<Regex> = OnceLock::new();
     re(&THAT, r"(?i)^\W*(?:yang\s+)?(?:ini|itu|tadi|barusan)(?:\s+(?:ini|itu|tadi))?\W*$").is_match(t)
         || re(&FIND, r"(?i)\b(?:ucapan|ucapin|ucapkan|kalimat|kata-kata|buatkan|buatin|bikinin|ringkasan|rangkuman|rangkumannya|hasilnya|jawabannya|tersebut|di atas|yang tadi|itu tadi|dia|mereka|beliau|yang (?:sopan|bagus|romantis|lucu|formal|singkat|panjang)|dengan (?:sopan|bahasa|nada|gaya)|dalam bahasa|lalu catat|terus catat|dan catat|dan ingatkan|sekalian)\b").is_match(t)
-        || re(&ASK, r"(?i)^\W*(?:tanya|tanyain|tanyakan|minta|mintain|suruh|ajak|ajakin|ingatkan|ingetin|jangan|dengan|yang|isi|pesan|balasan|soal|tentang)\b").is_match(t)
+        || re(&ASK, r"(?i)^\W*(?:tanya|tanyain|tanyakan|minta|mintain|suruh|ajak|ajakin|ingatkan|ingetin|jangan|dengan|yang|isi|pesan|balasan|soal|tentang|ttg|mengenai|terkait|perihal|seputar|bahas|membahas)\b").is_match(t)
 }
 
 /// what the person picks out of a list: "2", "yang WA", "Rina Kantor"
@@ -351,7 +385,7 @@ impl Asisten {
     }
 
     /// the chats that all of this name fits
-    fn chats_meant(&self, who: &str) -> Vec<(String, String)> {
+    pub(super) fn chats_meant(&self, who: &str) -> Vec<(String, String)> {
         let low = who.to_lowercase();
         self.chats_named(who)
             .into_iter()
@@ -507,6 +541,12 @@ impl Asisten {
             Some(text),
         )
         .await?;
+        self.post(id, name, text).await
+    }
+
+    /// A message in the person's name, who saw it and said yes.
+    pub(super) async fn post(&self, id: &str, name: &str, text: &str) -> Result<String, String> {
+        let kind = self.kind_of(id);
         let owner = self.owner();
         // what goes to an encrypted chat has to be written in the chat page itself
         let locked = format!(
@@ -627,6 +667,8 @@ mod tests {
                 "siap, aku ambil sore ini",
             ),
             ("tolong balesin Rina: oke jam 4", "Rina", "oke jam 4"),
+            ("reply ke Rina: oke jam 4", "Rina", "oke jam 4"),
+            ("jawab Rina bilang aku setuju", "Rina", "aku setuju"),
             (
                 "bisa kirim DM ke studio.lensa \"fotonya bagus\"",
                 "studio.lensa (Instagram)",
@@ -684,6 +726,30 @@ mod tests {
             ("kirim ke PZ (WA) rangkuman di atas", "PZ (WA)"),
             ("teruskan jawabannya ke Budi", "Budi"),
             ("kirim ke PZ (WA)", "PZ (WA)"),
+            ("tolong share ringkasannya ke Rina", "Rina"),
+            (
+                "forward rangkuman yang kamu buat tadi ke Pak Andi",
+                "Pak Andi",
+            ),
+            ("rangkuman ini kirim ke Rina ya", "Rina"),
+            ("yang tadi tolong kirimin ke Rina dong", "Rina"),
+            ("rangkuman pdf ini dikirim ke PZ (WA)", "PZ (WA)"),
+            (
+                "bisa tolong kirimkan hasil ringkasan paper di atas lewat wa ke Ko Max?",
+                "Ko Max",
+            ),
+            ("kirim ke wa Rina rangkuman pdf tadi", "Rina"),
+            ("kasih ke Rina rangkumannya", "Rina"),
+            ("sampaikan penjelasan di atas ke Budi", "Budi"),
+            ("oke kirimkan poin-poin tadi ke Rina sekarang", "Rina"),
+            ("copas jawaban itu ke Rina", "Rina"),
+            ("send summary ini ke Rina", "Rina"),
+            (
+                "kirim resume jurnal tersebut ke dosen saya via wa",
+                "dosen saya",
+            ),
+            ("teruskan ke Budi juga", "Budi"),
+            ("kirim semuanya ke Rina", "Rina"),
         ] {
             assert_eq!(above(t).as_deref(), Some(who), "{t}");
         }
@@ -696,6 +762,11 @@ mod tests {
             assert_eq!(above(t), None, "{t}");
         }
         assert_eq!(above("kirim rangkuman chat Rina tadi ke Budi"), None);
+        assert_eq!(
+            above_but("kirim rangkuman ini ke PZ (WA) tapi lebih singkat"),
+            Some(("PZ (WA)".into(), "tapi lebih singkat".into()))
+        );
+        assert_eq!(above_but("kirim ke Rina: tapi jangan lama"), None);
         // "ini" is no message
         for t in ["kirim ini ke Rina", "kirim teks ini ke Rina"] {
             assert!(wishes(t).is_empty(), "{t}");
@@ -704,6 +775,9 @@ mod tests {
             "Boleh saya kirim ini atas nama Anda ke **PZ**?"
         ));
         assert!(!about_sending("PZ, ini rangkuman 5 poin"));
+        assert!(about_sending(
+            "💬 **Rina** (WhatsApp): jadi?\n\nSaran balasan:\n\n1. Ya"
+        ));
     }
 
     #[test]

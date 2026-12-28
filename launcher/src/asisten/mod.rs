@@ -21,6 +21,7 @@ mod orders;
 pub mod page;
 mod papers;
 mod read;
+mod reply;
 mod search;
 mod send;
 mod senses;
@@ -45,7 +46,7 @@ use tokio::sync::Notify;
 use crate::email::matrix::{enc, As, Matrix};
 use dates::At;
 use engine::Engine;
-use lists::{Change, Data, Kind, Source, Work};
+use lists::{Change, Data, Kind, Source};
 use read::{Batch, Line};
 
 pub const BOT: &str = "asisten";
@@ -81,6 +82,8 @@ struct Room {
     tries: u8,
     /// its people were asked for
     asked: bool,
+    /// since when somebody waits for an answer in it
+    waits: Option<Instant>,
 }
 
 pub struct Asisten {
@@ -106,6 +109,12 @@ pub struct Asisten {
     to_send: Mutex<HashMap<String, String>>,
     /// chats in which the next answer picks one out of a list
     picks: Mutex<std::collections::HashSet<String>>,
+    /// chats in which a message is shown that may still be changed
+    edits: Mutex<std::collections::HashSet<String>>,
+    /// answers that were proposed
+    offers: Mutex<Vec<reply::Offer>>,
+    /// the one that the person just took, by the talk in which they did
+    taken: Mutex<HashMap<String, ((String, String), String)>>,
     /// what an online model was asked last, and said, by chat: a question that goes on from there
     thread: Mutex<HashMap<String, (String, String, Instant)>>,
     /// talks with connected services; a sign-in that waits for the browser, and the port at which it comes back
@@ -221,6 +230,9 @@ async fn serve(
         unfinished: Default::default(),
         to_send: Default::default(),
         picks: Default::default(),
+        edits: Default::default(),
+        offers: Default::default(),
+        taken: Default::default(),
         thread: Default::default(),
         sessions: Default::default(),
         to_learn: Default::default(),
@@ -828,6 +840,8 @@ impl Asisten {
                         }
                         continue;
                     }
+                    // the last one who wrote is waited for, or waits
+                    room.waits = (who != owner && now - at < 600_000).then(Instant::now);
                     room.fresh.push(l);
                     room.first.get_or_insert_with(Instant::now);
                     room.latest = Some(Instant::now());
@@ -987,6 +1001,10 @@ impl Asisten {
             let Some(model) = self.model() else { continue };
             // what can wait waits until the laptop is plugged in again
             if crate::util::on_battery() {
+                continue;
+            }
+            if let Some(id) = self.who_wants_one() {
+                self.propose(&model, &id).await;
                 continue;
             }
             let Some((id, b)) = self.next() else { continue };
@@ -1413,6 +1431,7 @@ fn text_of(c: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::lists::Work;
     use super::*;
 
     #[test]

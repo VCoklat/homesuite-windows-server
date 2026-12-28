@@ -1399,9 +1399,11 @@ impl Asisten {
         let asks = self.asks.lock().unwrap().remove(&room);
         if let Some(a) = asks {
             let picks = self.picks.lock().unwrap().remove(&room);
+            let edits = self.edits.lock().unwrap().remove(&room);
             let answer = super::browse::yes(&text)
                 || super::browse::no(&text)
-                || picks && text.split_whitespace().count() <= 6 && !text.contains('?');
+                || picks && text.split_whitespace().count() <= 6 && !text.contains('?')
+                || edits && super::reply::a_change(&text);
             let _ = a.send(text.clone());
             // a word about something else is a no, and is answered in its turn
             if answer && orders::read(&text, At::now()) != Some(Order::Stop) {
@@ -1420,6 +1422,13 @@ impl Asisten {
                 self.say(&room, &say, json!({"text": false})).await;
                 return;
             }
+        }
+        if said && !group {
+            if let Some(o) = self.offer_meant(&text, to.as_deref()) {
+                self.taken.lock().unwrap().insert(room.clone(), o);
+                return self.talk(&room, group, &id, &text).await;
+            }
+            self.offers_passed();
         }
         if said {
             if let Some(o) = orders::read(&text, At::now()) {
@@ -1629,6 +1638,7 @@ impl Asisten {
                      - *jadwal minggu ini*, *besok ada apa*, *tugas*, *wishlist*, *lomba*\n\
                      - *ingat ya, aku tidak suka kopi asam*\n\
                      - *Pak Andi bilang apa soal harga?*, *rangkum chat Ko Max minggu ini*\n\
+                     - *balas Rina tentang jam ketemu, tempat, dan kuenya*, *saran balasan untuk Rina*, *kirim rangkuman ini ke Rina*\n\
                      - *cari harga emas hari ini*, *buatkan surat izin dalam Word*, atau kirim foto, video, dan dokumen lalu tanya isinya\n\
                      - semuanya bisa juga diucapkan: tekan tombol mikrofon\n\n\
                      Balas catatan saya dengan *selesai*, *batal*, atau *hapus*.\n\n\
@@ -2026,7 +2036,7 @@ impl Asisten {
             self.say(room, t, json!({"text": t})).await;
             return true;
         }
-        if !self.can_send(text) {
+        if self.brief_for(text).is_some() || !self.can_send(text) {
             return false;
         }
         self.unfinished.lock().unwrap().remove(room);
@@ -2246,6 +2256,17 @@ impl Asisten {
         let hush = self.with(|d| d.chat(room).secret);
         // who and what stand in the words themselves: no model is needed for it
         if !group {
+            let taken = self.taken.lock().unwrap().remove(room);
+            if let Some(o) = taken {
+                let t = self.send_offer(room, o, stop, draft).await?;
+                return Ok((t, "saran balasan".into()));
+            }
+            if let Some(r) = self.ideas_for(room, asked, stop, draft).await {
+                return r.map(|t| (t, "saran balasan".into()));
+            }
+            if let Some(r) = self.reply_about(room, asked, stop, draft).await {
+                return r.map(|t| (t, "ditulis model AI, dikirim sesudah Anda setuju".into()));
+            }
             if let Some(t) = self.send_straight(room, asked, draft).await {
                 return Ok((t, "langsung, tanpa model AI".into()));
             }
@@ -2863,7 +2884,7 @@ impl Asisten {
     }
 
     /// asks the model; what it writes is shown meanwhile
-    async fn stream(
+    pub(super) async fn stream(
         self: &Arc<Self>,
         mind: &Mind,
         body: Value,

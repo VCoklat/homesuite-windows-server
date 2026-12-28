@@ -176,7 +176,7 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "papers": s.papers, "meanings": s.meanings},
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "suggests": s.suggests, "papers": s.papers, "meanings": s.meanings},
                 "items": items, "memory": d.memory, "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
                 "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "direct": s.direct, "lessons": d.lessons,
@@ -606,6 +606,9 @@ impl Asisten {
                     }
                     if let Some(b) = v["waits"].as_bool() {
                         o.waits = b;
+                    }
+                    if let Some(b) = v["suggests"].as_bool() {
+                        o.suggests = b;
                     }
                 });
                 self.save();

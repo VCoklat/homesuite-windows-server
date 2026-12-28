@@ -1,0 +1,187 @@
+[
+ {
+  "siapa": "Rina",
+  "chat": [
+   [
+    "08:00",
+    "Saya",
+    "oke rin, nanti aku kabarin ya"
+   ],
+   [
+    "09:01",
+    "Rina",
+    "Kak, besok jadi ketemu?"
+   ],
+   [
+    "09:02",
+    "Rina",
+    "aku bisa jam 4 atau jam 5 sore"
+   ]
+  ],
+  "minta": "balas Rina tentang setuju jam 4, tempatnya di Kopi Senja, dan aku yang bawa kue",
+  "harus": [
+   "(?i)(jam|pukul) ?4",
+   "(?i)kopi senja",
+   "(?i)kue"
+  ],
+  "jangan": "(?i)jam 5|berikut|pesan(nya)? ?:"
+ },
+ {
+  "siapa": "Pak Andi",
+  "chat": [
+   [
+    "08:00",
+    "Pak Andi",
+    "Selamat pagi Mas Dedy, bagaimana progres websitenya?"
+   ]
+  ],
+  "minta": "reply ke Pak Andi tentang progres sudah 80 persen, sisa halaman kontak, minta logo resolusi tinggi",
+  "harus": [
+   "80",
+   "(?i)kontak",
+   "(?i)logo"
+  ],
+  "jangan": "(?i)berikut|100"
+ },
+ {
+  "siapa": "Budi",
+  "chat": [],
+  "minta": "kirim ke Budi minta maaf karena telat kirim laporan, janji kirim besok pagi",
+  "harus": [
+   "(?i)maaf",
+   "(?i)laporan",
+   "(?i)besok pagi"
+  ],
+  "jangan": "(?i)berikut|sakit|macet"
+ },
+ {
+  "siapa": "Sari",
+  "chat": [
+   [
+    "10:00",
+    "Sari",
+    "Mas, stok kaos hitam ukuran L masih ada?"
+   ]
+  ],
+  "minta": "balas Sari tanya mau berapa potong dan alamat kirimnya",
+  "harus": [
+   "(?i)berapa",
+   "(?i)alamat"
+  ],
+  "jangan": "(?i)rp|harga(nya)? \\d"
+ },
+ {
+  "siapa": "PZ",
+  "chat": [
+   [
+    "08:00",
+    "PZ",
+    "udah baca papernya?"
+   ]
+  ],
+  "bahan": "Rangkuman paper: 1. Masalah: data few-shot kurang. 2. Metode: prompt ganda untuk CLIP. 3. Hasil: akurasi naik 4,2 persen di 11 dataset. 4. Batas: belum diuji pada video.",
+  "minta": "kirim rangkuman ini ke PZ tapi lebih singkat, dua kalimat saja",
+  "harus": [
+   "(?i)clip|prompt",
+   "4,2|akurasi"
+  ],
+  "jangan": "(?i)^berikut (adalah )?pesan"
+ },
+ {
+  "siapa": "Rina",
+  "chat": [
+   [
+    "09:01",
+    "Rina",
+    "Kak, besok jadi ketemu?"
+   ],
+   [
+    "09:02",
+    "Rina",
+    "aku bisa jam 4 atau jam 5 sore"
+   ]
+  ],
+  "minta": "balas Rina tentang setuju jam 4 di Kopi Senja",
+  "ubah": "tambahkan tanya apakah Budi ikut",
+  "harus": [
+   "(?i)budi",
+   "(?i)kopi senja",
+   "\\?"
+  ],
+  "jangan": "(?i)ubah|berikut"
+ },
+ {
+  "siapa": "Rina",
+  "chat": [
+   [
+    "09:01",
+    "Rina",
+    "Kak, besok jadi ketemu?"
+   ],
+   [
+    "09:02",
+    "Rina",
+    "aku bisa jam 4 atau jam 5 sore"
+   ]
+  ],
+  "perlu": true,
+  "harus": [
+   "(?i)jam"
+  ]
+ },
+ {
+  "siapa": "Pak Andi",
+  "chat": [
+   [
+    "08:00",
+    "Pak Andi",
+    "Mas, invoice bulan ini tolong dikirim ulang ya, yang kemarin tidak bisa dibuka"
+   ]
+  ],
+  "perlu": true,
+  "harus": [
+   "(?i)invoice|kirim"
+  ]
+ },
+ {
+  "siapa": "Maya",
+  "chat": [
+   [
+    "19:00",
+    "Maya",
+    "mau nonton malam minggu ini? aku yang traktir"
+   ]
+  ],
+  "perlu": true,
+  "harus": [
+   "(?i)nonton|malam minggu|traktir|boleh|mau"
+  ]
+ },
+ {
+  "siapa": "Rina",
+  "chat": [
+   [
+    "09:00",
+    "Saya",
+    "jam 4 ya di Kopi Senja"
+   ],
+   [
+    "09:01",
+    "Rina",
+    "siap kak, sampai ketemu besok 🙏"
+   ]
+  ],
+  "perlu": false
+ },
+ {
+  "siapa": "Toko Jaya",
+  "chat": [
+   [
+    "09:00",
+    "Toko Jaya",
+    "PROMO AKHIR TAHUN! Diskon 50% semua produk. Klik link di bio. Balas STOP untuk berhenti."
+   ]
+  ],
+  "perlu": false
+ }
+]

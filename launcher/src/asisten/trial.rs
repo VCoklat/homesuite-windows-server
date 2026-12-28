@@ -420,6 +420,82 @@ fn poster(mind: &Mind, file: &str, wanted: &Value) {
 
 /// `pak <HomeSuite folder> <folder for models> <id> <cases.json> <tanya.json> <poster.jpg> <clips>`: one of our models,
 /// from the download to its answers, with the very options and words of every day
+/// Messages that are written from a few words, and answers that are proposed: is all in it that was asked for, and is
+/// nothing made up? What it wrote stands in the log, to be read
+fn replies(mind: &Mind) -> i32 {
+    use super::reply;
+    let v: Value = serde_json::from_str(include_str!("balas-uji.json")).unwrap_or_default();
+    let stop = AtomicBool::new(false);
+    let is = |re: &Value, t: &str| {
+        re.as_str()
+            .map(|r| regex_lite::Regex::new(r).unwrap().is_match(t))
+    };
+    let (mut right, mut all) = (0, 0);
+    for q in v.as_array().into_iter().flatten() {
+        let s = |k: &str| q[k].as_str().unwrap_or("");
+        let l = lines(&q["chat"], "2026-12-28");
+        let t = std::time::Instant::now();
+        let (out, ok) = if s("minta").is_empty() {
+            match llm::fill(
+                mind,
+                reply::ask_for_ideas("Dedy", s("siapa"), &l),
+                "saran",
+                reply::IDEAS_FORM,
+                700,
+                &stop,
+            ) {
+                Err(e) => (e, false),
+                Ok((v, _)) => {
+                    let l = reply::ideas_in(&v);
+                    let ok = v["perlu"] == q["perlu"] && (v["perlu"] == false || l.len() == 3);
+                    (format!("perlu: {}\n- {}", v["perlu"], l.join("\n- ")), ok)
+                }
+            }
+        } else {
+            let Some(b) = reply::briefs(s("minta")).into_iter().next() else {
+                println!("### BAD {}: not understood", s("minta"));
+                all += 1;
+                continue;
+            };
+            let mut msgs = reply::ask_for("Dedy", s("siapa"), &l, s("bahan"), &b);
+            let mut out = String::new();
+            for change in ["", s("ubah")] {
+                if !change.is_empty() {
+                    msgs.push(json!({"role": "assistant", "content": out}));
+                    msgs.push(json!({"role": "user", "content": reply::change(change)}));
+                } else if !out.is_empty() {
+                    break;
+                }
+                let b = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": false}, "temperature": 0.5, "top_p": 0.9, "max_tokens": 900});
+                out = match llm::ask(mind, b, &stop, &mut |_| {}) {
+                    Ok(s) => reply::only_the_message(&s.text),
+                    Err(e) => e,
+                };
+            }
+            (out, true)
+        };
+        let ok = ok
+            && q["harus"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|r| is(r, &out).unwrap_or(true))
+            && !is(&q["jangan"], &out).unwrap_or(false)
+            && !out.contains(['[', '{']);
+        all += 1;
+        right += i32::from(ok);
+        println!(
+            "\n### {} {} {}  ({:.0} s)\n{out}",
+            if ok { "ok " } else { "BAD" },
+            s("siapa"),
+            s("minta"),
+            t.elapsed().as_secs_f64()
+        );
+    }
+    println!("\nNILAI BALAS {right}/{all}");
+    i32::from(right == 0)
+}
+
 fn pack(a: &[String]) -> i32 {
     let [root, dir, id, cases, tanya, pic, clips] = a else {
         eprintln!("pak: seven things are needed");
@@ -466,6 +542,7 @@ fn pack(a: &[String]) -> i32 {
             return 1;
         }
     };
+    replies(&mind);
     questions(&mind, tanya);
     let want = std::fs::read(tanya)
         .ok()
@@ -551,6 +628,9 @@ pub fn main(args: &[String]) -> i32 {
         model: std::env::var("ASISTEN_MODEL").unwrap_or_default(),
         local: std::env::var("ASISTEN_KEY").is_err(),
     };
+    if args.get(2).is_some_and(|a| a == "--balas") {
+        return replies(&mind);
+    }
     if args.get(2).is_some_and(|a| a == "--tanya") {
         return questions(&mind, file);
     }

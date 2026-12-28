@@ -320,6 +320,8 @@ pub struct Settings {
     pub checks: bool,
     /// in the morning, too: who waits for an answer
     pub waits: bool,
+    /// proposes answers to messages that came in
+    pub suggests: bool,
 }
 
 impl Default for Settings {
@@ -348,6 +350,7 @@ impl Default for Settings {
             meanings: false,
             checks: true,
             waits: true,
+            suggests: true,
         }
     }
 }

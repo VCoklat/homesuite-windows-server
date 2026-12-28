@@ -11,3 +11,4 @@ gemma4-e4b
 # pendengaran-besar
 # 28 December 2026, tasks with tools (of 30) / notes from chats (of 38), twice each: gemma4-e4b 25 27 / 36 36, nemotron-bolt-e4b
 # 28 28 / 36 38, sealion-v5-e4b 26 27 / 36 35, gemma4-26b 28 29 / 36 35, bonsai-8b 13 15 / 12 12 (and no eyes)
+# "NILAI BALAS": messages written from a few words, and proposed answers (launcher/src/asisten/balas-uji.json)

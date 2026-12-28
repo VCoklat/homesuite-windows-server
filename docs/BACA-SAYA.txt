@@ -172,6 +172,10 @@ Yang bisa ditulis atau diucapkan (tombol mikrofon):
   - "apa chat terakhir dari Ko Max?", "siapa saja yang mengirim pesan hari ini?"
   - "Pak Andi bilang apa soal harga?", "rangkum chat Ko Max minggu ini"
   - "kirim WA ke Ko Max: mockupnya sudah jadi" (Anda melihat pesannya dulu dan membalas  ya  sebelum terkirim)
+  - "balas Rina tentang jam ketemu, tempat, dan kuenya" (AI menulis pesannya dari isi chat; sebelum menjawab  ya
+    tulis "lebih santai" atau "tambahkan salam" untuk mengubahnya)
+  - "kirim rangkuman ini ke Rina", "saran balasan untuk Rina". Pesan masuk di chat yang dibaca asisten mendapat tiga saran
+    balasan: jawab 1, 2, atau 3. Matikan di halaman Asisten, bagian Atur.
   - "rangkum email hari ini", "masukkan jadwal di email minggu ini", "kirim email ke budi@contoh.com: proposalnya siap"
     (email harus sudah tersambung, lihat EMAIL DI CHAT; Anda melihat isinya dulu dan membalas  ya  sebelum terkirim)
   - "cari harga emas hari ini" (lewat aplikasi Cari di PC ini, dengan sumbernya; kalau Cari sedang ditolak Google,
