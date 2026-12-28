@@ -23,6 +23,8 @@ type relayLink struct {
 	endpoint *relayEndpoint
 	swaps    uint64
 	closed   bool
+	// the further relays of a direct call (relay_sides.go)
+	sides relaySides
 }
 
 func newRelayLink(ch relayChannel, endpoint *relayEndpoint) *relayLink {
@@ -102,15 +104,27 @@ func (l *relayLink) enqueueVideoFeedback(generation uint64, packet func() ([]byt
 		return errRelayControlCongested
 	}
 	_, err = l.ch.Send(data)
+	l.sides.send(data, relayControlQueueLimit)
 	return err
 }
 
 func (l *relayLink) sendAudio(packet []byte) (int, error) {
+	l.sides.send(packet, relayAudioQueueLimit)
 	return l.write(packet, nil, relayAudioQueueLimit, errRelayMediaCongested)
 }
 
+// sendReport is Send for what the other side reads: an allocation or a consent is for one relay only.
+func (l *relayLink) sendReport(packet []byte) (int, error) {
+	l.sides.send(packet, relayControlQueueLimit)
+	return l.Send(packet)
+}
+
 func (l *relayLink) sendVideoForGeneration(packet []byte, generation uint64) (int, error) {
-	return l.write(packet, &generation, relayVideoQueueLimit, errRelayMediaCongested)
+	n, err := l.write(packet, &generation, relayVideoQueueLimit, errRelayMediaCongested)
+	if err == nil {
+		l.sides.send(packet, relayVideoQueueLimit)
+	}
+	return n, err
 }
 
 // Recv reads from the current channel, moving on to the replacement when the
@@ -166,6 +180,7 @@ func (l *relayLink) Close() error {
 	l.closed = true
 	ch := l.ch
 	l.mu.Unlock()
+	l.sides.close()
 	return abortRelayChannel(ch)
 }
 
@@ -203,17 +218,6 @@ func (l *relayLink) installWithRegistration(ch relayChannel, endpoint *relayEndp
 		register(l.swaps)
 	}
 	return retired, nil
-}
-
-// retire closes a channel that was replaced, once a packet that was just being given to it has left: its sender would
-// take the error for the end of the call.
-func (l *relayLink) retire(ch relayChannel) {
-	if ch == nil {
-		return
-	}
-	l.sendMu.Lock()
-	defer l.sendMu.Unlock()
-	_ = abortRelayChannel(ch)
 }
 
 func (l *relayLink) generation() uint64 {

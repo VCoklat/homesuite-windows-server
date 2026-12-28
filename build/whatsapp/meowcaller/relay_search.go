@@ -14,20 +14,11 @@ import (
 )
 
 // HomeSuite: which relay carries the other side's sound is not to be read from the offer. One line of the library says
-// the one marked is_fna, another says never that one; it depends on the networks of the two. So a direct call that hears
-// nothing goes on to the next relay of the offer, and the kind that worked is the first choice for the next call.
+// the one marked is_fna, another says never that one; it depends on the networks of the two. So a direct call is at all of
+// them (relay_sides.go), and the kind that worked is the first choice for the next call.
 //
 // The caller is told which relay that is: until 0.12.5 its own list was sent back to it, and where this side joined a
 // relay that is not on it, nobody brought the two together (after https://github.com/purpshell/meowcaller/pull/74).
-
-const (
-	// so long nothing is heard before the next relay is tried
-	relaySearchWait = 4 * time.Second
-	// how long it may take to connect to one
-	relaySearchDial = 6 * time.Second
-	// every relay is tried so often: the other side may have begun later
-	relaySearchRounds = 2
-)
 
 // usableRelays are the endpoints of an offer that can be connected to, each once.
 func usableRelays(rd *relayData) []*relayEndpoint {
@@ -59,30 +50,19 @@ func sameRelay(a, b *relayEndpoint) bool {
 		a.addresses[0].ipv4 == b.addresses[0].ipv4 && a.tokenID == b.tokenID
 }
 
-// nextRelays is the order in which the others are tried: first those of the other kind, then the rest, and the one that
-// was silent last. One host with several ports counts once: the port says nothing about whose sound it carries.
-func nextRelays(rd *relayData, silent *relayEndpoint) []*relayEndpoint {
-	if silent == nil {
-		return nil
-	}
-	var other, same []*relayEndpoint
+// otherRelays are those that a call is at beside the first. One host with several ports counts once: the port says
+// nothing about whose sound it carries.
+func otherRelays(rd *relayData, first *relayEndpoint) (out []*relayEndpoint) {
 	for _, ep := range usableRelays(rd) {
-		known := sameRelay(ep, silent)
-		for _, had := range append(append([]*relayEndpoint{}, other...), same...) {
+		known := sameRelay(ep, first)
+		for _, had := range out {
 			known = known || sameRelay(ep, had)
 		}
-		switch {
-		case known:
-		case ep.isFNA != silent.isFNA:
-			other = append(other, ep)
-		default:
-			same = append(same, ep)
+		if !known {
+			out = append(out, ep)
 		}
 	}
-	if len(other)+len(same) == 0 {
-		return nil
-	}
-	return append(append(other, same...), silent)
+	return
 }
 
 // relayKind remembers which kind of relay was heard, for each direction of a call.
@@ -121,31 +101,6 @@ func logRelays(log zerolog.Logger, rd *relayData) {
 	for _, ep := range usableRelays(rd) {
 		log.Info().Str("relay_name", ep.relayName).Bool("fna", ep.isFNA).Uint32("auth_token", ep.authTokenID).
 			Uint16("port", ep.addresses[0].port).Msg("relay offered")
-	}
-}
-
-// searchRelay goes through the relays until heard says so. move connects to one and hands the call over to it.
-func searchRelay(ctx context.Context, wait time.Duration, relays []*relayEndpoint, heard func() bool, move func(*relayEndpoint) error, log zerolog.Logger) {
-	quiet := func() bool {
-		t := time.NewTimer(wait)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return false
-		case <-t.C:
-			return !heard()
-		}
-	}
-	for round := 0; round < relaySearchRounds; round++ {
-		for _, ep := range relays {
-			if !quiet() {
-				return
-			}
-			log.Info().Str("relay_name", ep.relayName).Bool("fna", ep.isFNA).Msg("nothing was heard: trying another relay")
-			if err := move(ep); err != nil && ctx.Err() == nil {
-				log.Warn().Err(err).Str("relay_name", ep.relayName).Msg("the call could not go on through that relay")
-			}
-		}
 	}
 }
 

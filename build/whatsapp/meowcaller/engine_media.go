@@ -1010,49 +1010,43 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		}
 	}
 
-	// HomeSuite: a direct call goes on through another relay (relay_search.go)
-	var heard atomic.Bool
-	hears := func() {
-		if heard.CompareAndSwap(false, true) {
-			ep := ch.Endpoint()
-			e.heardThrough(inbound, ep)
-			log.Info().Str("relay_name", ep.relayName).Bool("fna", ep.isFNA).Msg("the other side is heard through this relay")
+	// HomeSuite: a direct call is at every relay of its offer (relay_sides.go)
+	var heard relaysHeard
+	hears := func(from *relayEndpoint) {
+		if heard.through(from) {
+			e.heardThrough(inbound, from)
+			if heard.said <= 10 {
+				log.Info().Str("relay_name", from.relayName).Bool("fna", from.isFNA).Int("change", heard.said).Msg("the other side is heard through this relay")
+			}
 		}
 	}
-	moveRelay := func(ep *relayEndpoint) error {
-		next, err := e.connectAndAllocateEndpoint(ctx, rd, streamSsrcs, ep, false, relaySearchDial)
-		if err != nil {
-			return err
-		}
-		if heard.Load() || groupMode.Load() || ctx.Err() != nil {
-			_ = next.channel.Abort()
-			return nil
-		}
-		var retired relayChannel
-		err = allocateState.replace(next.allocation, func() (err error) {
-			retired, err = ch.installWithRegistration(next.channel, ep, func(generation uint64) {
-				if next.pingTx != nil {
-					consent.remember(*next.pingTx, generation, time.Now())
+	inbox := make(chan relayPacket, relayInboxSize)
+	joinRelaySides := func() {
+		sidesCtx, stop := context.WithCancel(ctx)
+		others := otherRelays(rd, ch.Endpoint())
+		for _, ep := range others {
+			go joinRelaySide(sidesCtx, ch, ep, rd.relayKeyASCII, inbox, func(ctx context.Context) (relayChannel, []byte, [][]byte, error) {
+				setup, err := e.connectAndAllocateEndpoint(ctx, rd, streamSsrcs, ep, false, relaySideDial)
+				if err != nil {
+					return nil, nil, nil, err
 				}
-			})
-			return err
-		})
-		if err != nil {
-			_ = next.channel.Abort()
-			return err
+				return setup.channel, setup.allocation, setup.firstPackets, nil
+			}, relaySideWait, time.Second, log)
 		}
-		ch.retire(retired)
-		e.mu.Lock()
-		var video *videoSender
-		if m := e.mediaCallLocked(callID, call); m != nil {
-			video = m.videoTx
-		}
-		e.mu.Unlock()
-		video.relayReconnected()
-		if inbound {
-			e.sayOwnRelay(callID, owner, ep)
-		}
-		return nil
+		go func() {
+			defer stop()
+			t := time.NewTicker(time.Second)
+			defer t.Stop()
+			for !groupMode.Load() {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+			// a call that became one of a group has one relay, and the group's own way to change it
+			ch.sides.close()
+		}()
 	}
 
 	// Send loop: frame-paced from connect, NOT gated on the Player. WhatsApp starts media
@@ -1215,7 +1209,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				"ts": header.Timestamp, "pt": header.PayloadType, "bytes": len(packet),
 			})
 		}
-		return sendMediaTaskPacket(ctx, cancelMedia, "app-data RTP sender", ch.Send, packet)
+		return sendMediaTaskPacket(ctx, cancelMedia, "app-data RTP sender", ch.sendReport, packet)
 	})
 	// The senders are private until the final startup snapshot is reconciled.
 	// Cleanup also covers failures before publication.
@@ -1338,10 +1332,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	})
 	go runRelayKeepalive()
 	if !group {
-		relays := nextRelays(rd, ch.Endpoint())
-		go searchRelay(ctx, relaySearchWait, relays, func() bool {
-			return heard.Load() || groupMode.Load()
-		}, moveRelay, log)
+		joinRelaySides()
 	}
 	encoderOwnedBySender = true
 	go runAudioSender()
@@ -1385,7 +1376,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					audioReports,
 					groupMode.Load() && audioReceivers.HasCommittedGroupUpdate(),
 					func(packet []byte) error {
-						_, sendErr := sendMediaTaskPacket(ctx, cancelMedia, "audio SRTCP sender", ch.Send, packet)
+						_, sendErr := sendMediaTaskPacket(ctx, cancelMedia, "audio SRTCP sender", ch.sendReport, packet)
 						return sendErr
 					},
 				)
@@ -1403,7 +1394,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 						videoReports,
 						groupMode.Load() && audioReceivers.HasCommittedGroupUpdate(),
 						func(packet []byte) error {
-							_, sendErr := sendMediaTaskPacket(ctx, cancelMedia, "video SRTCP sender", ch.Send, packet)
+							_, sendErr := sendMediaTaskPacket(ctx, cancelMedia, "video SRTCP sender", ch.sendReport, packet)
 							return sendErr
 						},
 					)
@@ -1425,6 +1416,8 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		}
 	})
 
+	go readRelay(ctx, ch, inbox)
+	seen := seenPackets{}
 	buf := make([]byte, relayMessageBufferSize)
 	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoShut, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
 	for {
@@ -1434,6 +1427,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		var n int
 		var packetGeneration uint64
 		var err error
+		from := ch.Endpoint()
 		if len(setup.firstPackets) != 0 {
 			packet := setup.firstPackets[0]
 			if len(packet) > len(buf) {
@@ -1443,7 +1437,12 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			setup.firstPackets[0] = nil
 			setup.firstPackets = setup.firstPackets[1:]
 		} else {
-			n, packetGeneration, err = ch.recvGeneration(buf)
+			select {
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case p := <-inbox:
+				n, packetGeneration, from, err = copy(buf, p.data), p.generation, p.from, p.err
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1529,7 +1528,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			if call != nil {
 				call.markRelayReady()
 			}
-			hears()
+			hears(from)
 			if rtcpIn++; rtcpIn == 1 {
 				log.Info().Uint32("ssrc", senderSsrc).Uint32("index", index).Msg("first authenticated peer SRTCP received")
 			}
@@ -1638,6 +1637,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		if !vok {
 			continue
 		}
+		if !groupMode.Load() && seen.again(vh.Ssrc, vh.SequenceNumber) {
+			continue
+		}
 		kind := classifyMediaPayload(vh)
 		if kind == mediaPayloadAppData {
 			media, ok := audioReceivers.UnprotectAppData(pkt)
@@ -1688,7 +1690,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				e.c.diag.Emit("video", map[string]any{"event": "unprotect_failed", "ssrc": vh.Ssrc, "seq": vh.SequenceNumber})
 				continue
 			}
-			hears()
+			hears(from)
 			vh = media.Header
 			var cameraRevision uint64
 			directCameraScoped := call != nil && !media.Epoch.Valid && !groupMode.Load()
@@ -1846,7 +1848,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			e.c.diag.Emit("srtp", map[string]any{"event": "audio_rejected", "ssrc": vh.Ssrc, "bytes": n})
 			continue
 		}
-		hears()
+		hears(from)
 		audioReception.Observe(audio.SSRC, vh.SequenceNumber, audio.Timestamp, uint64(time.Now().UnixMilli()), audioConfig.clockRate())
 		e.c.diag.Emit("rtp", map[string]any{
 			"event": "in", "ssrc": audio.SSRC, "seq": vh.SequenceNumber,

@@ -1358,14 +1358,12 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
+        // by its number: on a server the program stands under the service that it belongs to
+        let pid = c.id();
         let has = |l: &Laptop| {
             l.look();
-            l.watch
-                .lock()
-                .unwrap()
-                .now
-                .iter()
-                .any(|r| r.title.contains("sleep") || r.title.contains("coreutils"))
+            let w = l.watch.lock().unwrap();
+            w.last.keys().any(|k| k.0 as u32 == pid)
         };
         assert!(has(&l));
         c.kill().unwrap();

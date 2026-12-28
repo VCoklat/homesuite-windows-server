@@ -78,17 +78,6 @@ func (s *groupRelayAllocateState) currentTransaction() ([12]byte, bool) {
 	return [12]byte(tx), true
 }
 
-// replace takes the allocation of another relay of a direct call, once install has handed the call over to it.
-func (s *groupRelayAllocateState) replace(packet []byte, install func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := install(); err != nil {
-		return err
-	}
-	s.packet = bytes.Clone(packet)
-	return nil
-}
-
 func (s *groupRelayAllocateState) SendCurrent(send func([]byte) error) error {
 	// Source of truth: https://github.com/purpshell/meowcaller/blob/bcfb7f0c076b131422c22f024dfff080448e70f4/datasheets/group-media-relay-refresh.md#L59-L67
 	if send == nil {

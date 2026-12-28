@@ -3,12 +3,10 @@ package meowcaller
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"go.mau.fi/whatsmeow"
 	waBinary "go.mau.fi/whatsmeow/binary"
 	"go.mau.fi/whatsmeow/types"
@@ -35,7 +33,7 @@ func names(l []*relayEndpoint) (out string) {
 func TestTheOrderOfRelays(t *testing.T) {
 	rd, e := relaysForTest(), &engine{}
 	usual := mediaRelayCandidates(rd, true, false)
-	if got := names(nextRelays(rd, usual[0])); got != "sin kul fsub fcgk " {
+	if got := names(otherRelays(rd, usual[0])); got != "sin kul fsub " {
 		t.Fatal(got)
 	}
 	if got := names(e.likelyRelaysFirst(rd, true, usual)); got != names(usual) {
@@ -52,32 +50,8 @@ func TestTheOrderOfRelays(t *testing.T) {
 		t.Fatal(got)
 	}
 	one := &relayData{relayKeyASCII: rd.relayKeyASCII, relayTokens: rd.relayTokens, endpoints: rd.endpoints[:2]}
-	if got := nextRelays(one, &one.endpoints[0]); got != nil {
+	if got := otherRelays(one, &one.endpoints[0]); got != nil {
 		t.Fatal(names(got))
-	}
-}
-
-func TestSearchingEndsWithTheFirstSound(t *testing.T) {
-	rd := relaysForTest()
-	var heard bool
-	var tried string
-	searchRelay(context.Background(), time.Millisecond, nextRelays(rd, &rd.endpoints[0]), func() bool { return heard }, func(ep *relayEndpoint) error {
-		tried += ep.relayName + " "
-		heard = ep.relayName == "kul"
-		return errors.New("said, and gone on")
-	}, zerolog.Nop())
-	if tried != "sin kul " {
-		t.Fatal(tried)
-	}
-	tried, heard = "", false
-	ctx, stop := context.WithCancel(context.Background())
-	searchRelay(ctx, time.Millisecond, nextRelays(rd, &rd.endpoints[0]), func() bool { return false }, func(ep *relayEndpoint) error {
-		tried += ep.relayName + " "
-		stop()
-		return nil
-	}, zerolog.Nop())
-	if tried != "sin " {
-		t.Fatal(tried)
 	}
 }
 
@@ -97,56 +71,6 @@ func (c *channelForTest) Send(p []byte) (int, error) {
 func (c *channelForTest) Recv([]byte) (int, error) { select {} }
 func (c *channelForTest) BufferedAmount() uint64   { return 0 }
 func (c *channelForTest) Close() error             { c.closed.Store(true); return nil }
-
-// The microphone goes on while the relay changes: none of its packets may fail, or the call would end.
-func TestNoPacketFailsWhileTheRelayChanges(t *testing.T) {
-	link := newRelayLink(&channelForTest{}, &relayEndpoint{})
-	allocation := newGroupRelayAllocateStateWithHBHFEC([]byte("first"), []byte("k"), [2]uint32{})
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				if _, err := link.sendAudio([]byte("sound")); err != nil {
-					t.Error(err)
-					return
-				}
-				if err := allocation.SendCurrent(func(p []byte) error { _, err := link.Send(p); return err }); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		}()
-	}
-	var last *channelForTest
-	for range 50 {
-		last = &channelForTest{}
-		var retired relayChannel
-		if err := allocation.replace([]byte("next"), func() (err error) {
-			retired, err = link.install(last, &relayEndpoint{})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		link.retire(retired)
-		if !retired.(*channelForTest).closed.Load() {
-			t.Fatal("the old one stays open")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	close(stop)
-	wg.Wait()
-	if last.sent.Load() == 0 || string(allocation.Current()) != "next" {
-		t.Fatal("nothing went through the last one")
-	}
-}
 
 func incomingForTest(t *testing.T) (*engine, *engineCall, *[]waBinary.Node) {
 	t.Helper()
