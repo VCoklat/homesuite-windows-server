@@ -313,6 +313,21 @@ pub fn as_message(t: &str, net: &str) -> String {
     l.join("\n")
 }
 
+/// stands under every WhatsApp message that the assistant sends
+pub const SIGN: &str = "dikirim oleh VHAI assistant";
+
+pub fn signed(t: &str, net: &str) -> String {
+    if !net.starts_with("WhatsApp") || t.trim_end().ends_with(SIGN) {
+        return t.into();
+    }
+    format!("{}\n\n{SIGN}", t.trim_end())
+}
+
+/// without that line: what was said, for the notes and for the next answer
+pub fn unsigned(t: &str) -> &str {
+    t.trim_end().strip_suffix(SIGN).map_or(t, str::trim_end)
+}
+
 /// *leaning* words: _leaning_ in WhatsApp, and legible everywhere else
 fn one_star(l: &str) -> String {
     static LEAN: OnceLock<Regex> = OnceLock::new();
@@ -538,15 +553,25 @@ impl Asisten {
                 "Boleh saya kirim ini atas nama Anda ke **{}** ({kind})?",
                 super::browse::calm(name)
             ),
-            Some(text),
+            Some(&self.as_sent(id, text)),
         )
         .await?;
         self.post(id, name, text).await
     }
 
+    /// how a message reads for whoever gets it
+    pub(super) fn as_sent(&self, id: &str, text: &str) -> String {
+        if self.with(|d| d.settings.signs) {
+            signed(text, &self.kind_of(id))
+        } else {
+            text.into()
+        }
+    }
+
     /// A message in the person's name, who saw it and said yes.
     pub(super) async fn post(&self, id: &str, name: &str, text: &str) -> Result<String, String> {
         let kind = self.kind_of(id);
+        let text = self.as_sent(id, text);
         let owner = self.owner();
         // what goes to an encrypted chat has to be written in the chat page itself
         let locked = format!(
@@ -840,5 +865,15 @@ mod tests {
         assert_eq!(refusal(&v, "$1").unwrap(), "you're not logged in");
         assert_eq!(refusal(&v, "$2"), None);
         assert!(not_sent(&format!("{REFUSED}. Jawabannya: tidak")).starts_with("Baik"));
+    }
+
+    #[test]
+    fn whatsapp_messages_say_who_sent_them() {
+        let t = signed("Oke, jam 4 ya.\n", "WhatsApp");
+        assert_eq!(t, "Oke, jam 4 ya.\n\ndikirim oleh VHAI assistant");
+        assert_eq!(signed(&t, "WhatsApp"), t, "once is enough");
+        assert_eq!(unsigned(&t), "Oke, jam 4 ya.");
+        assert_eq!(signed("Oke", "Instagram"), "Oke");
+        assert_eq!(unsigned("Oke "), "Oke ");
     }
 }

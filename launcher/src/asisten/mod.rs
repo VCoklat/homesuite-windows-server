@@ -912,6 +912,9 @@ impl Asisten {
             c
         };
         let mut text = text_of(c)?;
+        if who == owner {
+            text = send::unsigned(&text).to_string();
+        }
         // what the sender's app showed of a link
         for p in c["com.beeper.linkpreviews"]
             .as_array()

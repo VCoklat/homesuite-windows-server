@@ -543,9 +543,10 @@ impl Asisten {
                 "Boleh saya kirim ini atas nama Anda ke **{}** ({kind})?",
                 calm(&chat.1)
             );
-            let e = crate::email::text::escape(&text).replace('\n', "<br>");
+            let seen = self.as_sent(&chat.0, &text);
+            let e = crate::email::text::escape(&seen).replace('\n', "<br>");
             let how = "Balas *ya* atau *tidak*, atau tulis yang mau diubah (contoh: *lebih santai*, *tambahkan salam*).";
-            let body = format!("{q}\n\n> {}\n\n{how}", text.replace('\n', "\n> "));
+            let body = format!("{q}\n\n> {}\n\n{how}", seen.replace('\n', "\n> "));
             let html = format!(
                 "<p>{}</p><blockquote>{e}</blockquote><p>{}</p>",
                 docs::html(&q),

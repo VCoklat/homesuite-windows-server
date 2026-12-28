@@ -322,6 +322,8 @@ pub struct Settings {
     pub waits: bool,
     /// proposes answers to messages that came in
     pub suggests: bool,
+    /// says under a WhatsApp message that the assistant sent it
+    pub signs: bool,
 }
 
 impl Default for Settings {
@@ -351,6 +353,7 @@ impl Default for Settings {
             checks: true,
             waits: true,
             suggests: true,
+            signs: true,
         }
     }
 }
