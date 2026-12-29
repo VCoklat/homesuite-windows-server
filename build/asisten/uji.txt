@@ -1,9 +1,9 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
 gemma4-e4b
-luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
-luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
-luar qwen35-4b unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-UD-Q4_K_XL.gguf
+# luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+# luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
+# luar qwen35-4b unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-UD-Q4_K_XL.gguf
 # luar bonsai-8b prism-ml/Bonsai-8B-gguf Bonsai-8B-Q1_0.gguf
 # luar nemotron-bolt-e4b unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
 # luar sealion-v5-e4b mradermacher/Nemotron-SEA-LION-v5-E4B-GGUF Nemotron-SEA-LION-v5-E4B.Q4_K_M.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
@@ -14,4 +14,6 @@ luar qwen35-4b unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-UD-Q4_K_XL.gguf
 # pendengaran-besar
 # 28 December 2026, tasks with tools (of 30) / notes from chats (of 38), twice each: gemma4-e4b 25 27 / 36 36, nemotron-bolt-e4b
 # 28 28 / 36 38, sealion-v5-e4b 26 27 / 36 35, gemma4-26b 28 29 / 36 35, bonsai-8b 13 15 / 12 12 (and no eyes)
+# 29 December 2026, the same / replies (of 12): ministral3-8b 26 / 34 / 9 (once), ministral3-3b 25 26 / 21 20 / 7 7,
+# qwen35-4b 25 24 / 30 31 / 10 11; gemma4-e4b beside them in the run of 6a2675d
 # "NILAI BALAS": messages written from a few words, and proposed answers (launcher/src/asisten/balas-uji.json)
