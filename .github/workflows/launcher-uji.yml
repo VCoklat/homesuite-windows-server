@@ -3,9 +3,8 @@
 name: launcher-uji
 
 on:
-  push:
-    branches: [main]
-    paths: ["launcher/**", ".github/workflows/launcher-uji.yml"]
+  # every build: nothing is published unless this passes (build.yml)
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -35,7 +34,8 @@ jobs:
         run: mkdir -p uji && target/release/HomeSuite-Server --asisten-uji laptop uji
       # DuckDuckGo and Wikipedia, for when the search app brings nothing; some turn computers in data centres away
       - name: Searching the web
-        run: target/release/HomeSuite-Server --asisten-uji cari 0 "presiden Indonesia sekarang"
+        run: |
+          for i in 1 2 3; do target/release/HomeSuite-Server --asisten-uji cari 0 "presiden Indonesia sekarang" && exit 0; sleep 30; done; exit 1
       - name: The assistant's browser
         run: target/release/HomeSuite-Server --asisten-uji browser uji
       - uses: actions/upload-artifact@v6

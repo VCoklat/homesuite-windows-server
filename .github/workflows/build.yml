@@ -524,6 +524,9 @@ jobs:
             if (-not $ports.$k) { Write-Host "::error::$k is not served"; $ok = $false }
           }
           if ($ports.code) { Write-Host "::error::VS Code is still served"; $ok = $false }
+          $v = (Invoke-RestMethod http://127.0.0.1:9400/status.json).version
+          Write-Host "version on the start page: $v"
+          if ($v -ne "${{ needs.web.outputs.version }}") { Write-Host "::error::the start page names version '$v'"; $ok = $false }
           $ca = "$root/data/caddy/pki/authorities/local/root.crt"
           curl.exe -s -o portal-ca.crt http://127.0.0.1:9400/homesuite-ca.crt
           if ((Get-FileHash portal-ca.crt).Hash -ne (Get-FileHash $ca).Hash) { Write-Host "::error::the portal does not serve the CA"; $ok = $false }
@@ -702,25 +705,52 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-      # a release for each new RELEASE_VERSION on main (or a pushed v* tag) and for each weekly rebuild;
-      # an existing one is left alone
+      # what the job `release` publishes
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rilis
+          path: |
+            dist/HomeSuite-Server-win64.zip
+            dist/HomeSuite-Server-win64-lite.zip
+            dist/components/
+            dist/HomeSuite-Server/VERSIONS.txt
+          compression-level: 0
+          retention-days: 3
+
+  # The strict tests, on every build. The launcher's own tests on Windows and Linux, and a call taken in Chrome.
+  uji-launcher:
+    uses: ./.github/workflows/launcher-uji.yml
+  uji-telepon:
+    uses: ./.github/workflows/telepon-uji.yml
+
+  # a release for each new RELEASE_VERSION on main (or a pushed v* tag) and for each weekly rebuild; an existing one is left
+  # alone. Only when the packaged program was started and used (windows) and the strict tests passed.
+  release:
+    needs: [web, windows, uji-launcher, uji-telepon]
+    if: needs.web.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: rilis
+          path: dist
       - name: Release
-        if: needs.web.outputs.publish == 'true'
-        shell: pwsh
         run: |
-          $tag = "${{ needs.web.outputs.release_tag }}"
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) { Write-Host "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0 }
-          $files = @("dist/HomeSuite-Server-win64.zip", "dist/HomeSuite-Server-win64-lite.zip") + (Get-ChildItem dist/components/* | ForEach-Object { $_.FullName })
-          $about = @("--latest", "--title", "VH Suite Server for Windows $tag", "--notes-file", "dist/HomeSuite-Server/VERSIONS.txt")
-          gh release create $tag @files @about --target "${{ github.sha }}"
-          if ($LASTEXITCODE -eq 0) { exit 0 }
+          tag="${{ needs.web.outputs.release_tag }}"
+          find dist -type f | sort
+          if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0; fi
+          files=(dist/HomeSuite-Server-win64.zip dist/HomeSuite-Server-win64-lite.zip dist/components/*)
+          notes=dist/HomeSuite-Server/VERSIONS.txt
+          for f in "${files[@]}" "$notes"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
+          about=(--latest --title "VH Suite Server for Windows $tag")
+          gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target "${{ github.sha }}" && exit 0
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
           # the tag goes to main as it is now, and the notes say what this was built from.
-          Copy-Item dist/HomeSuite-Server/VERSIONS.txt catatan.txt
-          Add-Content catatan.txt "`nBuilt from ${{ github.sha }}"
-          $about[-1] = "catatan.txt"
-          gh release create $tag @files @about --target main
+          printf '\nBuilt from %s\n' "${{ github.sha }}" >> "$notes"
+          gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target main
 
   # Linux: the same folder, built beside Windows and added to its release afterwards (linux-release).
   # It never holds Windows back: a failure here only leaves the Linux package out.
@@ -871,7 +901,7 @@ jobs:
         run: echo "packed=yes" >> "$GITHUB_OUTPUT"
 
   linux-release:
-    needs: [web, windows, linux]
+    needs: [web, release, linux]
     if: needs.web.outputs.publish == 'true' && needs.linux.outputs.packed == 'yes'
     runs-on: ubuntu-latest
     env:
