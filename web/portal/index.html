@@ -44,7 +44,7 @@
 </head>
 <body>
 <main>
-  <h1><img src="/icons/home.svg" alt="">VH Suite</h1>
+  <h1><img src="/icons/home.svg" alt="">VH Suite <small id="version" style="font-size:13px;font-weight:400;color:var(--muted)"></small></h1>
   <p class="sub">Chat, office, PDF, video, YouTube, manga, dan lainnya di server Anda sendiri. Semua aplikasi bisa dipasang di HP sebagai aplikasi (PWA) dan tetap bisa dibuka saat offline.</p>
 
   <p class="card" id="away">Server VH Suite sedang tidak menjawab: PC-nya mati, atau perangkat ini di luar jaringannya. <b>VH Office, VH PDF, VH Pemutar, dan VH Game tetap bisa dipakai</b> di perangkat yang sudah pernah membukanya.</p>
@@ -149,6 +149,7 @@
       const s = await (await fetch('/status.json', { cache: 'no-store', signal: stop.signal })).json();
       clearTimeout(timer);
       document.body.classList.remove('away');
+      if (s.version) document.getElementById('version').textContent = 'versi ' + s.version;
       for (const app of s.apps) {
         const card = document.querySelector('.app[data-svc="' + app.name + '"] i');
         if (!card) continue;

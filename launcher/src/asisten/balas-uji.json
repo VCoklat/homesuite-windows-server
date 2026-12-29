@@ -183,5 +183,12 @@
    ]
   ],
   "perlu": false
+ },
+ {
+  "siapa": "Jeany",
+  "chat": [["10:00", "Jeany", "Siapa menteri kelautan negara Samudra sekarang?"]],
+  "bahan": "1. Menteri Kelautan Samudra (2 Nov 2026)\n   https://contoh.id/a\n   Banyu Segara dilantik sebagai Menteri Kelautan Samudra pada 1 November 2026, menggantikan Tirta Laksana.\n2. Profil Tirta Laksana (2024)\n   https://contoh.id/b\n   Tirta Laksana adalah Menteri Kelautan Samudra sejak 2021.\n",
+  "perlu": true,
+  "harus": ["Banyu"]
  }
 ]

@@ -1395,6 +1395,26 @@ impl Asisten {
                 None => return,
             }
         }
+        // "1" to a message that proposed answers: those, whatever else is open
+        if let (true, false, Some(m)) = (said, group, &mine) {
+            if let Some(o) = self.offer_quoted(&text, m) {
+                self.picks.lock().unwrap().remove(&room);
+                self.edits.lock().unwrap().remove(&room);
+                if let Some(a) = self.asks.lock().unwrap().remove(&room) {
+                    let _ = a.send("tidak".into());
+                }
+                match o {
+                    Ok(o) => {
+                        self.taken.lock().unwrap().insert(room.clone(), o);
+                        self.talk(&room, group, &id, &text).await
+                    }
+                    Err(e) => {
+                        self.say(&room, &e, json!({"text": false})).await;
+                    }
+                }
+                return;
+            }
+        }
         // it waits for a yes or a no
         let asks = self.asks.lock().unwrap().remove(&room);
         if let Some(a) = asks {
@@ -1424,7 +1444,8 @@ impl Asisten {
             }
         }
         if said && !group {
-            if let Some(o) = self.offer_meant(&text, to.as_deref()) {
+            // an answer to some other message means that one
+            if let Some(o) = self.offer_meant(&text).filter(|_| to.is_none()) {
                 self.taken.lock().unwrap().insert(room.clone(), o);
                 return self.talk(&room, group, &id, &text).await;
             }

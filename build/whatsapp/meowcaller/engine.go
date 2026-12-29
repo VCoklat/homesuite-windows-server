@@ -675,9 +675,15 @@ func (e *engine) setVideoEnabledOwned(ctx context.Context, callID string, m *eng
 	if enabled {
 		state, dec = signaling.VideoStateEnabled, signaling.VideoStateDecH264
 	}
+	var orientation *int
+	if !enabled && !m.group {
+		// HomeSuite: "stopped" is what a phone says of its camera. 0 stands for no video in the call at all, and the
+		// other phone stopped its own pictures after the first one
+		state, orientation = signaling.VideoStateStopped, new(int)
+	}
 	node := signaling.BuildVideoStateWithParams(signaling.VideoStateParams{
 		CallID: callID, To: to, CallCreator: creator, WrapperID: e.nextCallNodeID(),
-		State: state, Dec: dec,
+		State: state, Dec: dec, DeviceOrientation: orientation,
 	})
 	e.mu.Lock()
 	current := e.calls[callID] == m && m.call.State() != CallPhaseEnded

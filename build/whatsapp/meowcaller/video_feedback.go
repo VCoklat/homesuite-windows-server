@@ -16,6 +16,8 @@ const (
 	// A newly authenticated packet can extend an outstanding assembly recovery.
 	videoFeedbackWindow     = 3 * videoPLIInterval
 	maxVideoFeedbackTargets = 64
+	// every 1.5 s, with the reports: for a minute
+	videoAskedAgain = 40
 )
 
 var errVideoFeedbackRetired = errors.New("meowcaller: video feedback target retired")
@@ -45,6 +47,9 @@ type videoFeedbackTicket struct {
 	scope                                videoFeedbackScope
 	seen, next, lossUntil, explicitUntil time.Time
 	explicitRevision                     uint64
+	// HomeSuite: a whole picture is still missing, and how often it was asked for again
+	missing bool
+	asked   int
 }
 
 // One worker per media loop; callers only publish recovery work. Idle
@@ -138,6 +143,9 @@ func (q *videoFeedbackQueue) observe(ticket *videoFeedbackTicket, needsKeyframe 
 		return
 	}
 	ticket.seen = now
+	if ticket.missing = needsKeyframe; !needsKeyframe {
+		ticket.asked = 0
+	}
 	pending := now.Before(ticket.lossUntil)
 	if needsKeyframe {
 		ticket.lossUntil = now.Add(videoFeedbackWindow)
@@ -146,6 +154,20 @@ func (q *videoFeedbackQueue) observe(ticket *videoFeedbackTicket, needsKeyframe 
 	}
 	if pending != needsKeyframe {
 		q.notify()
+	}
+}
+
+// again asks once more for each whole picture that is missing. A phone that heard none of the first three requests sent
+// nothing any more, and so nothing asked it: there was no picture for the rest of the call.
+func (q *videoFeedbackQueue) again(now time.Time) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, ticket := range q.targets {
+		if ticket.missing && ticket.asked < videoAskedAgain && !ticket.pending(now) {
+			ticket.asked++
+			ticket.lossUntil = now.Add(videoPLIInterval)
+			q.notify()
+		}
 	}
 }
 

@@ -1384,6 +1384,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					failMediaTask(cancelMedia, "audio SRTCP sender", err)
 					return
 				}
+				videoFeedback.again(now)
 				videoStats := txVideoPipe.SenderStats()
 				videoReports := videoReception.Reports(nowMs)
 				// HomeSuite: with our camera off, too: the other phone goes by them for how much it sends
@@ -1422,7 +1423,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	buf := make([]byte, relayMessageBufferSize)
 	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoShut, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
 	unknownKinds := map[uint8]bool{}
-	var pictureParts, picturesWhole, pictureKeys uint64
+	var pictureParts, picturesWhole, pictureKeys, notWhole uint64
 	defer func() {
 		if call != nil && (call.IsVideo() || pictureParts+videoUnprotectFail+videoShut > 0) {
 			log.Info().Uint64("packets", pictureParts).Uint64("not_unlocked", videoUnprotectFail).Uint64("while_off", videoShut).
@@ -1778,6 +1779,11 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 					videoState.orientation = ordered.Orientation
 				}
 				frame, complete, _ := videoState.assembler.Push(ordered.Sequence, ordered.Timestamp, ordered.Marker, ordered.Payload)
+				if ordered.Marker && !complete && picturesWhole == 0 && notWhole < 5 {
+					// the first bytes tell which kind of picture it is, and nothing of what is on it
+					notWhole++
+					log.Info().Hex("begins", ordered.Payload[:min(4, len(ordered.Payload))]).Uint16("seq", ordered.Sequence).Msg("a picture that cannot be shown")
+				}
 				if complete {
 					picturesWhole++
 					if rtp.AUHasIDR(frame) {

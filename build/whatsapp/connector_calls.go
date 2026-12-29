@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/purpshell/meowcaller"
@@ -111,7 +112,7 @@ func (l *callLine) Dial(ctx context.Context, room string, wish hscalls.Wish) (hs
 	if err != nil {
 		return nil, err
 	}
-	return &waCall{call, l}, nil
+	return &waCall{Call: call, line: l}, nil
 }
 
 // named is what the person who calls knows somebody as.
@@ -211,7 +212,7 @@ func (l *callLine) People(ctx context.Context, room string, all bool) ([]hscalls
 // incoming: the message in the chat (handleWACallStart) carries the same ID, so the page finds the call.
 func (l *callLine) incoming(call *meowcaller.Call) {
 	server := hscalls.Get(l.wa.Main.Bridge.Log)
-	if server == nil || !server.Ring(l, &waCall{call, l}) {
+	if server == nil || !server.Ring(l, &waCall{Call: call, line: l}) {
 		// no "no" to the caller: the phone goes on ringing
 		call.DismissUnanswered()
 	}
@@ -220,12 +221,15 @@ func (l *callLine) incoming(call *meowcaller.Call) {
 type waCall struct {
 	*meowcaller.Call
 	line *callLine
+	// the page said what the camera is to do
+	told atomic.Bool
 }
 
 func (c *waCall) Group() bool  { return c.IsGroup() }
 func (c *waCall) Peer() string { return c.Call.Peer().ToNonAD().String() }
 
 func (c *waCall) Camera(ctx context.Context, on bool) error {
+	c.told.Store(true)
 	return c.SetVideoEnabledContext(ctx, on)
 }
 
@@ -301,13 +305,24 @@ func (c *waCall) Accept(ctx context.Context) error {
 		return err
 	}
 	if c.IsSendingVideo() {
-		// the camera stays off until the page turns it on: the other phone is told so
-		if err := c.SetVideoEnabledContext(ctx, false); err != nil {
-			zerolog.Ctx(ctx).Debug().Err(err).Msg("The other side was not told of the camera")
-		}
+		// The camera stays off until the page turns it on, and the other phone is told so. Not at once: the page turns it
+		// on within a second as a rule, and "off" right after "taken" made the phone stop its own pictures.
+		log := c.line.wa.UserLogin.Log
+		time.AfterFunc(cameraComes, func() {
+			if c.told.Load() || c.State() == meowcaller.CallPhaseEnded {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := c.SetVideoEnabledContext(ctx, false); err != nil {
+				log.Debug().Err(err).Msg("The other side was not told of the camera")
+			}
+		})
 	}
 	return nil
 }
+
+const cameraComes = 4 * time.Second
 
 func (c *waCall) Leave() error {
 	c.DismissUnanswered()

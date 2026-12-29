@@ -438,7 +438,40 @@ fn replies(mind: &Mind) -> i32 {
         let (out, ok) = if s("minta").is_empty() {
             match llm::fill(
                 mind,
-                reply::ask_for_ideas("Dedy", s("siapa"), &l),
+                {
+                    // what it would look for on the web; the results stand in the test
+                    let look = if l.last().is_some_and(|l| reply::asks_a_fact(&l.text)) {
+                        llm::fill(
+                            mind,
+                            reply::ask_what_to_look_up(s("siapa"), &l, "Selasa, 29 Desember 2026"),
+                            "cari",
+                            reply::LOOK_FORM,
+                            80,
+                            &stop,
+                        )
+                        .ok()
+                        .and_then(|v| reply::look_up_in(&v.0, s("siapa")))
+                    } else {
+                        None
+                    };
+                    println!("looks for: {look:?}");
+                    if look.is_some() != q["bahan"].is_string() {
+                        println!(
+                            "### {} be looked up",
+                            if look.is_some() {
+                                "should not"
+                            } else {
+                                "should"
+                            }
+                        );
+                    }
+                    reply::ask_for_ideas(
+                        "Dedy",
+                        s("siapa"),
+                        &l,
+                        if look.is_some() { s("bahan") } else { "" },
+                    )
+                },
                 "saran",
                 reply::IDEAS_FORM,
                 700,

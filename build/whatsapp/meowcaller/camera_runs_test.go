@@ -45,3 +45,49 @@ func TestAnOddOrientationStillTurnsTheCameraOn(t *testing.T) {
 		t.Fatal("the camera is on")
 	}
 }
+
+// The phone of the other side took 0 for the end of all pictures, its own too.
+func TestACameraThatIsOffIsStopped(t *testing.T) {
+	e, m, sent := incomingForTest(t)
+	m.call.phase = CallPhaseActive
+	m.videoMode, m.localVideo = true, true
+	for _, on := range []bool{false, true} {
+		if err := e.setVideoEnabled(t.Context(), m.call, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var states []string
+	for _, node := range *sent {
+		if video := findChild(&node, "video"); video != nil {
+			states = append(states, video.AttrGetter().String("state"))
+		}
+	}
+	if len(states) != 2 || states[0] != "6" || states[1] != "1" {
+		t.Fatalf("said %v", states)
+	}
+}
+
+func TestAMissingPictureIsAskedForAgain(t *testing.T) {
+	q := newVideoFeedbackQueue()
+	r := &participantAudioReceiver{videoSSRC: 7}
+	now := time.Now()
+	ticket := q.bind(videoFeedbackScope{receiver: r, ssrc: 7}, now)
+	q.observe(ticket, true, now)
+	asked := func(at time.Time) bool { one, _, _ := q.claim(at); return one != nil }
+	for asked(now) {
+		now = now.Add(videoPLIInterval)
+	}
+	if asked(now.Add(5 * time.Second)) {
+		t.Fatal("still open")
+	}
+	now = now.Add(5 * time.Second)
+	q.again(now)
+	if !asked(now) {
+		t.Fatal("not asked for again")
+	}
+	q.observe(ticket, false, now)
+	q.again(now.Add(5 * time.Second))
+	if asked(now.Add(5 * time.Second)) {
+		t.Fatal("it is there")
+	}
+}
