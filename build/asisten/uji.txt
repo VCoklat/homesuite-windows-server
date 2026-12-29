@@ -1,6 +1,9 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
 gemma4-e4b
+luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
+luar qwen35-4b unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-UD-Q4_K_XL.gguf
 # luar bonsai-8b prism-ml/Bonsai-8B-gguf Bonsai-8B-Q1_0.gguf
 # luar nemotron-bolt-e4b unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
 # luar sealion-v5-e4b mradermacher/Nemotron-SEA-LION-v5-E4B-GGUF Nemotron-SEA-LION-v5-E4B.Q4_K_M.gguf unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-F16.gguf
