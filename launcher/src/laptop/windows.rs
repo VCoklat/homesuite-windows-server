@@ -801,7 +801,7 @@ pub fn lines() -> Vec<super::deep::Line> {
     l
 }
 
-fn reg(root: HKEY, path: &str, name: &str) -> Vec<u8> {
+fn reg_value(root: HKEY, path: &str, name: &str) -> Vec<u8> {
     let mut n = 0u32;
     let (p, v) = (wide(path), wide(name));
     unsafe {
@@ -837,7 +837,7 @@ fn reg(root: HKEY, path: &str, name: &str) -> Vec<u8> {
 }
 
 fn reg_text(root: HKEY, path: &str, name: &str) -> String {
-    let w: Vec<u16> = reg(root, path, name)
+    let w: Vec<u16> = reg_value(root, path, name)
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .take_while(|c| *c != 0)
@@ -897,7 +897,7 @@ fn gpus() -> Vec<super::deep::Gpu> {
         .filter_map(|k| {
             let p = format!(r"{AT}\{k}");
             let t = |n: &str| reg_text(HKEY_LOCAL_MACHINE, &p, n);
-            let mem = reg(HKEY_LOCAL_MACHINE, &p, "HardwareInformation.qwMemorySize");
+            let mem = reg_value(HKEY_LOCAL_MACHINE, &p, "HardwareInformation.qwMemorySize");
             let g = super::deep::Gpu {
                 name: t("DriverDesc"),
                 mb: mem.get(..8).map_or(0, |b| {
