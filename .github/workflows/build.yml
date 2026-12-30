@@ -733,6 +733,9 @@ jobs:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
+      # with every tag: the notes tell what is new since the last release (RELEASE_NOTES.md, else the changes themselves)
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v7
         with:
           name: rilis
@@ -741,10 +744,14 @@ jobs:
         run: |
           tag="${{ needs.web.outputs.release_tag }}"
           find dist -type f | sort
+          sh build/release-notes.sh
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0; fi
           files=(dist/HomeSuite-Server-win64.zip dist/HomeSuite-Server-win64-lite.zip dist/components/*)
-          notes=dist/HomeSuite-Server/VERSIONS.txt
-          for f in "${files[@]}" "$notes"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
+          versions=dist/HomeSuite-Server/VERSIONS.txt notes=notes.md
+          sh build/release-notes.sh > "$notes"
+          { echo; echo "<details><summary>Versi komponen</summary>"; echo; echo '```'; cat "$versions"; echo '```'; echo "</details>"; } >> "$notes"
+          cat "$notes"
+          for f in "${files[@]}" "$versions"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           about=(--latest --title "VH Suite Server for Windows $tag")
           gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target "${{ github.sha }}" && exit 0
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
