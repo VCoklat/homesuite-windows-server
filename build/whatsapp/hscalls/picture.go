@@ -39,6 +39,12 @@ type Picture struct {
 	Again func()
 }
 
+// Upright says how to turn a picture. WhatsApp counts how far the phone turned it, clockwise, and not how to turn it back:
+// a phone held upright says 1 and stood on its head here (a call of 2026-12-31).
+func Upright(orientation int) int {
+	return (4 - orientation&3) & 3
+}
+
 // whole: can this frame be shown without the ones before it?
 func whole(unit []byte) bool {
 	for i := 0; i+3 < len(unit); i++ {
@@ -109,7 +115,7 @@ func (g *gallery) show(pic Picture) {
 		}
 		at = free
 		g.places[at] = place{who: pic.Who, turn: pic.Turn, stamp: pic.Stamp, since: now}
-		g.log.Info().Int("place", at).Int("bytes", len(pic.Unit)).Msg("The first picture of somebody's camera came")
+		g.log.Info().Int("place", at).Int("turn", pic.Turn).Int("bytes", len(pic.Unit)).Msg("The first picture of somebody's camera came")
 		changed = true
 	}
 	p := &g.places[at]

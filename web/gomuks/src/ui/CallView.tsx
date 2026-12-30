@@ -68,9 +68,21 @@ function what(call: CallInfo): string {
 }
 
 /** one picture; WhatsApp sends it as the phone was held, and says how to turn it */
-const Picture = ({ track, name, turn = 0, own, mirrored }: {
-	track: MediaStreamTrack, name: string, turn?: number, own?: boolean, mirrored?: boolean,
+const Picture = ({ track, id, name, turn = 0, own, mirrored }: {
+	track: MediaStreamTrack, id?: string, name: string, turn?: number, own?: boolean, mirrored?: boolean,
 }) => {
+	// some phones say it wrongly: the person turns the picture, and it stays so for whoever it is
+	const key = `hs-turn-${id}`
+	const [more, setMore] = useState(() => id ? Number(localStorage[key]) || 0 : 0)
+	const turned = () => {
+		const next = (more + 1) % 4
+		setMore(next)
+		if (next) {
+			localStorage[key] = next
+		} else {
+			delete localStorage[key]
+		}
+	}
 	const video = useRef<HTMLVideoElement>(null)
 	useEffect(() => {
 		if (video.current) {
@@ -78,9 +90,10 @@ const Picture = ({ track, name, turn = 0, own, mirrored }: {
 			video.current.play().catch(() => {})
 		}
 	}, [track])
-	return <figure className={`turn${turn}${own ? " own" : ""}${mirrored ? " mirrored" : ""}`}>
+	return <figure className={`turn${(turn + more) % 4}${own ? " own" : ""}${mirrored ? " mirrored" : ""}`}>
 		<video ref={video} muted autoPlay playsInline/>
 		<figcaption>{name}</figcaption>
+		{id && <button className="turn" title="Putar gambar" onClick={turned}>Putar</button>}
 	</figure>
 }
 
@@ -110,7 +123,7 @@ const CallView = ({ client }: { client: Client }) => {
 		{choice && <CallPeople client={client} choice={choice}/>}
 		{pictures && <div className={`gallery of${seen.length}`}>
 			{seen.map(person => <Picture
-				key={person.id} track={calls.pictures[person.slot! - 1]} turn={person.turn}
+				key={person.id} id={person.id} track={calls.pictures[person.slot! - 1]} turn={person.turn}
 				name={person.name || (room?.name ?? "")}
 			/>)}
 			{call.camera && <Picture track={call.camera} name="Anda" own mirrored={calls.mirrored}/>}

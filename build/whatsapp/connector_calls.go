@@ -259,7 +259,7 @@ func (c *waCall) Pictures(show func(hscalls.Picture), gone func(string), wanted 
 			who = c.line.one(frame.Sender)
 		}
 		show(hscalls.Picture{
-			Who: who, Unit: frame.AccessUnit, Stamp: frame.Timestamp, Turn: frame.Orientation & 3, Again: frame.RequestKeyframe,
+			Who: who, Unit: frame.AccessUnit, Stamp: frame.Timestamp, Turn: hscalls.Upright(frame.Orientation), Again: frame.RequestKeyframe,
 		})
 	})
 	c.OnVideoKeyframeRequest(wanted)

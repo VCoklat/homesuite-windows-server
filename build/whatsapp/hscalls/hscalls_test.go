@@ -509,3 +509,11 @@ func TestCallThatStaysSilentSaysWhy(t *testing.T) {
 		t.Fatal(c.state, c.reason)
 	}
 }
+
+func TestAPictureStandsUpright(t *testing.T) {
+	for said, turn := range []int{0, 3, 2, 1} {
+		if got := Upright(said); got != turn {
+			t.Errorf("%d: %d quarters, not %d", said, got, turn)
+		}
+	}
+}

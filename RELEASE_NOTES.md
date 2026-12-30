@@ -7,6 +7,7 @@
 
 ### Diperbaiki
 
+- **Video call: lawan bicara tidak lagi terbalik (kepala di bawah).** Arah putaran gambarnya dibetulkan. Kalau ada HP yang tetap miring, tekan **Putar** di gambarnya; pilihannya diingat untuk orang itu.
 - **Baterai HP setelah panggilan:** pengolah suara tetap menyala setelah panggilan selesai. Sekarang ditidurkan.
 
 ### Lebih ringan
