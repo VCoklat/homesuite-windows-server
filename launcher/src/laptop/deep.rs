@@ -417,7 +417,7 @@ pub fn driver_advice(g: &Gpu) -> (String, &'static str) {
                 .and_then(|v| v[..3].parse::<u32>().ok())
                 .is_some_and(|v| v < 580)
             {
-                t.push_str(" Yang terpasang lebih lama dari itu.");
+                t.push_str(" PERLU DIPERBARUI: yang terpasang masih di bawah 580.");
             }
         }
         return (t, "https://www.nvidia.com/en-us/drivers/");
@@ -850,10 +850,10 @@ mod tests {
         };
         let t = g("NVIDIA GeForce GTX 980M", "31.0.15.5222");
         assert!(
-            t.contains("552.22") && t.contains("580") && t.contains("lebih lama"),
+            t.contains("552.22") && t.contains("580") && t.contains("PERLU DIPERBARUI"),
             "{t}"
         );
-        assert!(!g("NVIDIA GeForce GTX 980M", "32.0.15.8088").contains("lebih lama"));
+        assert!(!g("NVIDIA GeForce GTX 980M", "32.0.15.8088").contains("PERLU DIPERBARUI"));
         assert!(!g("NVIDIA GeForce GTX 1650", "32.0.15.8088").contains("cabang"));
     }
 

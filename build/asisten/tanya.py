@@ -61,7 +61,7 @@ Saran (belum ada yang diubah):
 
 Kamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: https://homesuite.invalid/hs-asisten/#laptop""")
 # (only one side of it)
-q("driver kartu grafis laptopku perlu diperbarui nggak?", "^periksa_laptop", "(?i)580|perbarui|diperbarui", periksa_laptop="""NVIDIA GeForce GTX 980M: driver 31.0.15.5222 (6-4-2024). Terpasang driver 552.22. Untuk seri ini Nvidia berhenti di cabang 580 dan hanya memberi pembaruan keamanan, sampai Oktober 2028. Ambil versi 580 terbaru; jangan memasang 590 ke atas. Yang terpasang lebih lama dari itu. Resmi: https://www.nvidia.com/en-us/drivers/
+q("driver kartu grafis laptopku perlu diperbarui nggak?", "^periksa_laptop", "(?i)580|perbarui|diperbarui", jangan="(?i)tidak (ada yang )?perlu di(update|perbarui)", periksa_laptop="""NVIDIA GeForce GTX 980M: driver 31.0.15.5222 (6-4-2024). Terpasang driver 552.22. Untuk seri ini Nvidia berhenti di cabang 580 dan hanya memberi pembaruan keamanan, sampai Oktober 2028. Ambil versi 580 terbaru; jangan memasang 590 ke atas. PERLU DIPERBARUI: yang terpasang masih di bawah 580. Resmi: https://www.nvidia.com/en-us/drivers/
 Tidak ada perangkat yang drivernya bermasalah.""")
 q("laptopku RAM nya berapa keping dan masih ada slot kosong?", "^periksa_laptop", "(?i)kosong|slot", periksa_laptop="""Prosesor: Intel(R) Core(TM) i7-4720HQ (8 inti logis).
 RAM: 24 GB (DIMM A 16 GB DDR3 1600 MT/s; DIMM B 8 GB DDR3 1600 MT/s; DIMM C kosong; DIMM D kosong).""")

@@ -306,7 +306,11 @@ impl Asisten {
             }
             "hitung" => count(&s("rumus")).map(|v| number(v)),
             "periksa_laptop" => {
-                let (l, part) = (self.laptop.clone(), s("bagian"));
+                let mut part = s("bagian");
+                if part.is_empty() || part == "semua" {
+                    part = crate::laptop::Laptop::part_of(asked).into();
+                }
+                let l = self.laptop.clone();
                 tokio::task::spawn_blocking(move || l.told(&part))
                     .await
                     .map(|t| format!("{t}\n\nKamu tidak bisa mengubahnya sendiri. Pemilik mematikan atau mengembalikan sesuatu di halaman Laptop: {}/#laptop", super::page::HERE))

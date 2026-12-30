@@ -774,7 +774,36 @@ impl Laptop {
         if advice.is_empty() {
             t.push_str("\n- tidak ada; semuanya terlihat perlu.");
         }
+        t.push_str("\n\n");
+        t.push_str(&self.deep(false).told(""));
         t
+    }
+
+    /// Which part a question is about, for a model that does not say it (small ones ask for everything).
+    pub fn part_of(asked: &str) -> &'static str {
+        let q = asked.to_lowercase();
+        let has = |l: &[&str]| l.iter().any(|w| q.contains(w));
+        if has(&["driver"]) {
+            "driver"
+        } else if has(&[
+            "keping",
+            "slot",
+            "spek",
+            "spesifikasi",
+            "ssd",
+            "hdd",
+            "vga",
+            "gpu",
+            "kartu grafis",
+        ]) {
+            "spesifikasi"
+        } else if has(&["virus", "defender", "malware"]) {
+            "keamanan"
+        } else if has(&["internet", "koneksi", "jaringan", "tersambung", "nyambung"]) {
+            "jaringan"
+        } else {
+            ""
+        }
     }
 
     /// the same for the person, in short. Blocks.
@@ -1411,6 +1440,22 @@ pub fn trial(dir: &std::path::Path) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_part() {
+        for (asked, part) in [
+            ("driver vga laptopku perlu diperbarui nggak?", "driver"),
+            ("laptopku RAM nya berapa keping?", "spesifikasi"),
+            ("laptopku kok lemot ya", ""),
+            ("laptopku aman dari virus?", "keamanan"),
+            (
+                "program apa di laptop yang nyambung ke internet?",
+                "jaringan",
+            ),
+        ] {
+            assert_eq!(Laptop::part_of(asked), part, "{asked}");
+        }
+    }
 
     fn row(key: &str, cpu: f64, ram: u32) -> Row {
         Row {
