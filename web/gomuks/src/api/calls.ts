@@ -49,7 +49,7 @@ export interface CallInfo {
 	muted: boolean
 	/** the connection to HomeSuite is being made again */
 	away: boolean
-	/** the phone's loudspeaker instead of the earpiece; undefined where it cannot be chosen */
+	/** the phone's loudspeaker (or simply louder, where a browser does not let it be chosen); undefined on a computer */
 	speaker?: boolean
 	/** the browser does not play the other person until something is pressed */
 	silent?: boolean
@@ -78,6 +78,13 @@ export interface CallAnswer {
 interface CallNote {
 	id: string
 	at: number
+}
+
+declare global {
+	interface Window {
+		/** in an app made by VH Wrappli: the phone's own loudspeaker ("on", "off", "end") */
+		wrappliSpeaker?: { postMessage(what: string): void }
+	}
 }
 
 const NOTE = "com.homesuite.call"
@@ -167,6 +174,9 @@ export default class Calls {
 	#audio?: HTMLAudioElement
 	/** the person said where the sound is to come from */
 	#chose = false
+	/** made within a press, or it stays silent */
+	#louder?: AudioContext
+	#strong?: { from: MediaStreamAudioSourceNode, look: AnalyserNode }
 	#lostAt = 0
 	#again?: ReturnType<typeof setTimeout>
 	#gone?: ReturnType<typeof setTimeout>
@@ -303,6 +313,47 @@ export default class Calls {
 		this.#audio.autoplay = true
 		this.#audio.srcObject = new MediaStream()
 		this.#audio.play().catch(() => {})
+		try {
+			this.#louder ??= new AudioContext()
+			this.#louder.resume().catch(() => {})
+		} catch {
+			// an old browser: as loud as it is
+		}
+	}
+
+	/** Three times as loud, by the page itself. For phones whose browser names no loudspeaker, where the sound comes out of
+	 * the earpiece or stays faint. The player goes on muted: Chrome gives a page nothing of a call that is not played */
+	#boost(on: boolean) {
+		const audio = this.#audio, louder = this.#louder
+		this.#strong?.from.disconnect()
+		this.#strong = undefined
+		const stream = audio?.srcObject as MediaStream | null | undefined
+		if (on && audio && louder && stream?.getAudioTracks().length) {
+			louder.resume().catch(() => {})
+			const from = louder.createMediaStreamSource(stream), gain = louder.createGain()
+			const limit = louder.createDynamicsCompressor(), look = louder.createAnalyser()
+			gain.gain.value = 3
+			from.connect(gain).connect(limit).connect(look).connect(louder.destination)
+			this.#strong = { from, look }
+		}
+		// only once it really runs: better faint than nothing
+		const quiet = () => {
+			if (audio) {
+				audio.muted = !!this.#strong && louder?.state === "running"
+			}
+		}
+		quiet()
+		setTimeout(quiet, 500)
+	}
+
+	/** how loud the stronger way is just now, 0 to 1; for the report and the tests */
+	get strength(): number {
+		if (!this.#strong) {
+			return 0
+		}
+		const wave = new Float32Array(this.#strong.look.fftSize)
+		this.#strong.look.getFloatTimeDomainData(wave)
+		return wave.reduce((most, x) => Math.max(most, Math.abs(x)), 0)
 	}
 
 	/** plays the other person; pressed on the card where the browser would not */
@@ -311,7 +362,7 @@ export default class Calls {
 		if (!audio?.srcObject) {
 			return
 		}
-		audio.muted = false
+		audio.muted = !!this.#strong && this.#louder?.state === "running"
 		audio.volume = 1
 		audio.play().then(() => this.#set({ silent: false }), err => {
 			// "AbortError": something newer is being played
@@ -413,10 +464,29 @@ export default class Calls {
 	/** phones: the loudspeaker or the earpiece. Chrome shows them as microphones, and the sound follows */
 	async loud(on: boolean, chosen = true) {
 		this.#chose ||= chosen
-		const wanted = await this.#ways().then(ways => on ? ways.speaker : ways.ear)
-		if (wanted && await this.#listen(wanted)) {
+		if (chosen) {
+			this.#louder?.resume().catch(() => {})
+		}
+		let found = false
+		if (window.wrappliSpeaker) {
+			window.wrappliSpeaker.postMessage(on ? "on" : "off")
+			found = true
+		} else {
+			const wanted = await this.#ways().then(ways => on ? ways.speaker : ways.ear)
+			if (wanted && await this.#listen(wanted)) {
+				await this.#pc?.getSenders()[0]?.replaceTrack(this.#mic!.getAudioTracks()[0])
+				found = true
+			}
+		}
+		if (chosen) {
+			this.#boost(on)
+		}
+		if (found || chosen) {
 			this.#set({ speaker: on })
-			await this.#pc?.getSenders()[0]?.replaceTrack(this.#mic!.getAudioTracks()[0])
+			this.hear()
+		}
+		if (chosen) {
+			this.#report(1500)
 		}
 	}
 
@@ -455,6 +525,9 @@ export default class Calls {
 				return false
 			}
 			this.#mic.getAudioTracks()[0].enabled = !call.muted
+			if (!device && isMobileDevice && call.speaker === undefined) {
+				this.#set({ speaker: false })
+			}
 			if (!device) {
 				const ways = await this.#ways()
 				if (ways.speaker && ways.ear) {
@@ -464,6 +537,10 @@ export default class Calls {
 			return true
 		} catch (err) {
 			console.warn("No microphone", err)
+			if (device) {
+				// another one was wanted: the call goes on with the one it has
+				return false
+			}
 			this.#say({ t: "hangup" })
 			this.#end(err instanceof Error && err.name === "NotFoundError" ? "no-microphone" : "microphone")
 			return false
@@ -556,6 +633,9 @@ export default class Calls {
 			if (msg.state === before) {
 				return
 			}
+			if (msg.state === "active") {
+				this.#lookAtPictures()
+			}
 			this.#set({ state: msg.state, since: msg.state === "active" ? Date.now() - (msg.for ?? 0) : undefined })
 			if (msg.state === "ringing") {
 				this.#tone.play("wait")
@@ -566,35 +646,47 @@ export default class Calls {
 		}
 	}
 
-	/** tells the PC's log whether the browser draws what it is sent: once per connection */
+	/** tells the PC's log whether the browser plays and draws what it is sent: twice per connection */
 	#lookAtPictures() {
 		const pc = this.#pc
 		if (!pc || this.#looked === pc) {
 			return
 		}
 		this.#looked = pc
-		const look = async (last: boolean) => {
-			if (pc !== this.#pc || this.current.current?.state === "ended") {
+		this.#report(4000)
+		this.#report(12000)
+	}
+
+	#report(wait: number) {
+		const pc = this.#pc
+		const look = async () => {
+			if (!pc || pc !== this.#pc || this.current.current?.state === "ended") {
 				return
 			}
 			let drawn = 0
 			const told: string[] = []
-			;(await pc.getStats()).forEach(stat => {
+			for (const stat of (await pc.getStats()).values()) {
 				if (stat.type === "inbound-rtp" && stat.kind === "audio") {
-					told.unshift(`sound: ${stat.packetsReceived ?? 0} packets, energy ${(stat.totalAudioEnergy ?? 0).toFixed(3)}, ${this.#audio?.paused ? "NOT playing" : "playing"}, ${this.current.current?.speaker === undefined ? "one way out" : this.current.current.speaker ? "loudspeaker" : "earpiece"}`)
+					const audio = this.#audio, call = this.current.current
+					const late = 1000 * (stat.jitterBufferDelay ?? 0) / Math.max(1, stat.jitterBufferEmittedCount ?? 0)
+					told.unshift([
+						`sound: ${stat.packetsReceived ?? 0} packets, ${stat.packetsLost ?? 0} lost`,
+						`energy ${(stat.totalAudioEnergy ?? 0).toFixed(3)}, level now ${(stat.audioLevel ?? 0).toFixed(3)}`,
+						`${late.toFixed(0)} ms behind`,
+						`${!audio || audio.paused ? "NOT playing" : "playing"} ${audio?.currentTime.toFixed(1) ?? 0} s${audio?.muted ? ", muted" : ""}`,
+						this.#strong ? `stronger (${this.#louder?.state}, ${this.strength.toFixed(3)})` : "as it is",
+						call?.speaker === undefined ? "a computer" : call.speaker ? "loudspeaker" : "not loudspeaker",
+						window.wrappliSpeaker ? "Wrappli" : `ways ${Object.values(await this.#ways()).filter(way => way).length}`,
+					].join(", "))
 				}
 				if (stat.type === "inbound-rtp" && stat.kind === "video" && stat.packetsReceived) {
 					drawn += stat.framesDecoded ?? 0
 					told.push(`${stat.packetsReceived} packets, ${stat.framesDecoded ?? 0} drawn, ${stat.frameWidth ?? 0}x${stat.frameHeight ?? 0}, ${stat.pliCount ?? 0} asked, ${stat.decoderImplementation ?? "?"}`)
 				}
-			})
-			if (drawn || last) {
-				this.#say({ t: "seen", on: drawn > 0, who: told.join("; ") || "nothing came" })
-			} else {
-				setTimeout(() => look(true).catch(console.error), 6000)
 			}
+			this.#say({ t: "seen", on: drawn > 0, who: told.join("; ") || "nothing came" })
 		}
-		setTimeout(() => look(false).catch(console.error), 4000)
+		setTimeout(() => look().catch(console.error), wait)
 	}
 
 	#keep() {
@@ -631,6 +723,9 @@ export default class Calls {
 			this.#audio ??= new Audio()
 			this.#audio.autoplay = true
 			this.#audio.srcObject = new MediaStream([evt.track])
+			if (this.#strong) {
+				this.#boost(true)
+			}
 			// something else took the sound for a moment (a camera, another app): it goes on
 			this.#audio.onpause = () => setTimeout(() => mine() && this.#audio?.paused && this.hear(), 300)
 			this.hear()
@@ -685,6 +780,8 @@ export default class Calls {
 		this.#facing = "user"
 		this.choice.emit(null)
 		if (this.#audio) {
+			this.#boost(false)
+			window.wrappliSpeaker?.postMessage("end")
 			this.#audio.onpause = null
 			this.#audio.srcObject = null
 		}

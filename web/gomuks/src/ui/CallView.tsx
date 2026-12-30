@@ -132,6 +132,7 @@ const CallView = ({ client }: { client: Client }) => {
 				{call.silent && <button className="hear" onClick={() => calls.hear()}>Dengarkan</button>}
 				{call.speaker !== undefined && <button
 					title={call.speaker ? "Pengeras suara menyala" : "Pengeras suara mati"}
+					aria-pressed={call.speaker}
 					className={call.speaker ? "on" : ""}
 					onClick={() => calls.loud(!call.speaker)}
 				><SpeakerIcon/></button>}

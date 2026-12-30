@@ -1,5 +1,7 @@
 package rtp
 
+import "fmt"
+
 // H.264 RTP packetization/depacketization (RFC 6184) for WhatsApp video calls.
 //
 // Ported from WaCalls (jotadev66, MIT) feat/video-calls — the upstream sibling
@@ -161,7 +163,6 @@ func annexBStartCodeLen(data []byte, offset int) int {
 type H264Depacketizer struct {
 	fuBuf     []byte
 	fuType    byte
-	fuNriF    byte
 	fuActive  bool
 	overflow  bool
 	malformed bool
@@ -178,7 +179,13 @@ type H264AccessUnitAssembler struct {
 	unitOpen       bool
 	keyframeNeeded bool
 	damagedUnit    bool
+	shape          []byte
+	refused        string
 }
+
+// Refused tells what the last unit that was not handed out was made of: the kinds of its packets and of the units put
+// together from them, and nothing of what is on the picture.
+func (a *H264AccessUnitAssembler) Refused() string { return a.refused }
 
 // NeedsKeyframe reports persistent recovery state, not just the transition
 // into recovery. The packet consumer can retry throttled or lost feedback
@@ -226,6 +233,9 @@ func (a *H264AccessUnitAssembler) Push(sequence uint16, timestamp uint32, marker
 	a.hasSequence = true
 	a.expectedSeq = sequence + 1
 
+	if len(a.shape) < 48 {
+		a.shape = append(a.shape, payload[:min(2, len(payload))]...)
+	}
 	if !a.damagedUnit {
 		for _, nalu := range a.depacketizer.Depacketize(payload) {
 			if len(a.accessUnit)+4+len(nalu) > maxAccessUnitBytes {
@@ -245,6 +255,14 @@ func (a *H264AccessUnitAssembler) Push(sequence uint16, timestamp uint32, marker
 
 	accessUnit := a.accessUnit
 	a.accessUnit = nil
+	kinds := []byte{}
+	for _, nalu := range SplitAnnexB(accessUnit) {
+		if len(kinds) < 16 && len(nalu) > 0 {
+			kinds = append(kinds, nalu[0]&0x1f)
+		}
+	}
+	a.refused = fmt.Sprintf("packets %x, units %v, damaged %v", a.shape, kinds, a.damagedUnit)
+	a.shape = nil
 	a.depacketizer = H264Depacketizer{}
 	if a.damagedUnit {
 		a.damagedUnit = false
@@ -343,13 +361,12 @@ func (d *H264Depacketizer) Depacketize(payload []byte) [][]byte {
 			}
 			d.fuActive = true
 			d.fuType = origType
-			d.fuNriF = fbitAndNri
 			d.fuBuf = append(d.fuBuf[:0], fbitAndNri|origType)
 			d.fuBuf = append(d.fuBuf, body...)
 		} else if d.fuActive {
-			if origType != d.fuType || fbitAndNri != d.fuNriF {
-				return invalid()
-			}
+			// Some phones write another importance (the NRI bits), or another type, on the later pieces of a picture; the
+			// first piece says what it is. That none is missing in between, the assembler knows from their numbers.
+			// Refused for it, a call had 1546 good packets and not one picture (30 December 2026).
 			if len(d.fuBuf)+len(body) > maxFuReassemblyBytes {
 				d.fuActive = false
 				d.fuBuf = d.fuBuf[:0]

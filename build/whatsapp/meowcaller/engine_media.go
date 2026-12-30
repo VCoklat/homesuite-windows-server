@@ -1637,7 +1637,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		}
 		vh, vok := rtp.ParseRtpHeader(pkt)
 		if vok {
-			if rtpInspect < 20 || vh.PayloadType == rtp.RtpPayloadTypeH264 || vh.PayloadType == rtp.RtpPayloadTypeAppData {
+			if rtpInspect < 20 || rtpInspect%2000 == 0 {
 				log.Debug().
 					Uint8("payload_type", vh.PayloadType).
 					Uint32("ssrc", vh.Ssrc).
@@ -1789,7 +1789,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				if ordered.Marker && !complete && picturesWhole == 0 && notWhole < 5 {
 					// the first bytes tell which kind of picture it is, and nothing of what is on it
 					notWhole++
-					log.Info().Hex("begins", ordered.Payload[:min(4, len(ordered.Payload))]).Uint16("seq", ordered.Sequence).Msg("a picture that cannot be shown")
+					log.Info().Hex("begins", ordered.Payload[:min(4, len(ordered.Payload))]).Uint16("seq", ordered.Sequence).Str("made_of", videoState.assembler.Refused()).Msg("a picture that cannot be shown")
 				}
 				if complete {
 					picturesWhole++

@@ -313,12 +313,12 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		case "silent":
 			s.log.Warn().Str("call", call.id).Msg("The browser does not play the sound until something is pressed")
 		case "seen":
-			// what the page itself knows of the pictures: did the browser draw any?
+			// what the page itself knows of the sound and the pictures: did the browser play and draw any?
 			line := s.log.Info()
 			if !msg.On {
 				line = s.log.Warn()
 			}
-			line.Str("call", call.id).Bool("drawn", msg.On).Str("told", msg.Who[:min(len(msg.Who), 200)]).Msg("The other side's picture on the page")
+			line.Str("call", call.id).Bool("drawn", msg.On).Str("told", msg.Who[:min(len(msg.Who), 700)]).Msg("The other side on the page")
 		case "mute":
 			call.mute(msg.On)
 		case "camera":

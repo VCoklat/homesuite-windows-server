@@ -843,7 +843,43 @@ jobs:
           path: tuwunel-bin/tuwunel
           key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
+      - name: Cached whatsapp
+        id: whatsapp-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/mautrix-whatsapp
+          key: whatsapp-linux-${{ steps.v.outputs.whatsapp }}-${{ hashFiles('build/whatsapp/**') }}-1
+
+      - name: Cached instagram
+        id: instagram-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/mautrix-instagram
+          key: instagram-linux-${{ steps.v.outputs.meta }}-1
+
+      - name: Cached yarr
+        id: yarr-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/yarr
+          key: yarr-linux-${{ steps.v.outputs.yarr }}-${{ hashFiles('build/tubehaus/patch_yarr.py', 'build/tubehaus/yarr/**') }}-1
+
+      - name: Cached gomuks
+        id: gomuks-cache
+        uses: actions/cache@v4
+        with:
+          path: go-bin/gomuks
+          key: gomuks-linux-${{ steps.v.outputs.gomuks }}-${{ hashFiles('build/gomuks/**', 'web/gomuks/**', 'web-dist/gomuks-src/web/dist/**') }}-1
+
+      # made for Windows, and the same for both
+      - name: Cached packing of the PDF tools
+        uses: actions/cache@v4
+        with:
+          path: build-cache
+          key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
+
       - uses: actions/setup-go@v6
+        if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.instagram-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
           go-version-file: whatsapp-src/go.mod
           cache-dependency-path: whatsapp-src/go.sum
@@ -852,25 +888,39 @@ jobs:
         with:
           node-version: "24.13.1"
 
-      - name: Build the bridges and yarr
-        env:
-          CGO_ENABLED: "1"
-          GOTOOLCHAIN: auto
+      - name: Build the WhatsApp bridge
+        if: steps.whatsapp-cache.outputs.cache-hit != 'true'
+        env: { CGO_ENABLED: "1", GOTOOLCHAIN: auto }
         run: |
+          mkdir -p go-bin
           python3 build/whatsapp/patch_whatsapp.py whatsapp-src
-          (cd whatsapp-src && go mod tidy && go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Test(Call|Incoming|Inbound|WithoutUDP|Gallery|Group$)")
-          (cd whatsapp-src && go build -tags goolm -ldflags "-s -w -X main.Tag=${{ steps.v.outputs.whatsapp }}" -o mautrix-whatsapp ./cmd/mautrix-whatsapp)
-          mkdir -p bridges
-          declare -A tags=([meta]=${{ steps.v.outputs.meta }})
-          for b in meta:mautrix-instagram; do
-            src=${b%%:*}; name=${b#*:}
-            (cd bridges-src/$src && go build -tags goolm -ldflags "-s -w -X main.Tag=${tags[$src]}" -o ../../bridges/$name ./cmd/$name)
-          done
+          cd whatsapp-src
+          go mod tidy && go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Test(Call|Incoming|Inbound|WithoutUDP|Gallery|Group$)"
+          go build -tags goolm -ldflags "-s -w -X main.Tag=${{ steps.v.outputs.whatsapp }}" -o ../go-bin/mautrix-whatsapp ./cmd/mautrix-whatsapp
+
+      - name: Build the Instagram bridge
+        if: steps.instagram-cache.outputs.cache-hit != 'true'
+        env: { CGO_ENABLED: "1", GOTOOLCHAIN: auto }
+        run: |
+          mkdir -p go-bin
+          cd bridges-src/meta && go build -tags goolm -ldflags "-s -w -X main.Tag=${{ steps.v.outputs.meta }}" -o ../../go-bin/mautrix-instagram ./cmd/mautrix-instagram
+
+      - name: Build yarr
+        if: steps.yarr-cache.outputs.cache-hit != 'true'
+        env: { CGO_ENABLED: "1", GOTOOLCHAIN: auto }
+        run: |
+          mkdir -p go-bin
           python3 build/tubehaus/patch_yarr.py yarr-src
+          cd yarr-src && npm ci --no-audit --no-fund && go generate ./src/assets && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o ../go-bin/yarr ./cmd/yarr
+
+      - name: Build gomuks
+        if: steps.gomuks-cache.outputs.cache-hit != 'true'
+        env: { CGO_ENABLED: "1", GOTOOLCHAIN: auto }
+        run: |
+          mkdir -p go-bin
           python3 build/gomuks/patch_gomuks.py --server gomuks-src
           rm -rf gomuks-src/web/dist && cp -r web-dist/gomuks-src/web/dist gomuks-src/web/dist
-          (cd gomuks-src && go build -tags sqlite_fts5 -ldflags "-s -w" -o gomuks ./cmd/gomuks)
-          (cd yarr-src && npm ci --no-audit --no-fund && go generate ./src/assets && go build -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" -ldflags "-s -w -X main.Version=${{ steps.v.outputs.yarr }}-homesuite" -o yarr ./cmd/yarr)
+          cd gomuks-src && go build -tags sqlite_fts5 -ldflags "-s -w" -o ../go-bin/gomuks ./cmd/gomuks
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -883,12 +933,13 @@ jobs:
       - name: Assemble and pack
         env:
           HOMESUITE_VERSION: ${{ needs.web.outputs.version }}
+          HOMESUITE_BUILD_CACHE: build-cache
         run: |
           python3 build/build.py --platform linux \
             --office-dist web-dist/office-src/dist --degoog-dir degoog-src \
-            --tuwunel-exe tuwunel-bin/tuwunel --whatsapp-exe whatsapp-src/mautrix-whatsapp \
-            --bridge-exe bridges/mautrix-instagram \
-            --redlib-exe redlib-src/target/release/redlib --yarr-exe yarr-src/yarr --gomuks-exe gomuks-src/gomuks \
+            --tuwunel-exe tuwunel-bin/tuwunel --whatsapp-exe go-bin/mautrix-whatsapp \
+            --bridge-exe go-bin/mautrix-instagram \
+            --redlib-exe redlib-src/target/release/redlib --yarr-exe go-bin/yarr --gomuks-exe go-bin/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
           dist/HomeSuite-Server/suwayomi/jre/bin/java -version
           mkdir mungil && curl -sSfL --retry 5 -o mungil/stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf

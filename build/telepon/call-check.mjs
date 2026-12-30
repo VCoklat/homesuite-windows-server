@@ -146,6 +146,34 @@ if (!old) {
 		await wait(1500)
 		s = await sound()
 		ok(good(s), `and after the camera went off and on, and something held the sound: ${JSON.stringify(s)}`)
+		// a phone whose browser names no loudspeaker: the page makes it louder itself, and goes back
+		const strong = () => page.evaluate(async () => {
+			let most = 0
+			for (let i = 0; i < 40; i++) {
+				most = Math.max(most, calls.strength)
+				await new Promise((r) => setTimeout(r, 50))
+			}
+			return { strength: most, muted: players.at(-1).muted, speaker: calls.current.current.speaker }
+		})
+		await page.evaluate(() => calls.loud(true))
+		await wait(1000)
+		let loud = await strong()
+		ok(loud.strength > .01 && loud.muted && loud.speaker, `the loudspeaker button makes it louder: ${JSON.stringify(loud)}`)
+		await page.evaluate(() => calls.loud(false))
+		await wait(1000)
+		loud = await strong()
+		s = await sound()
+		ok(good(s) && !loud.muted && loud.strength === 0 && loud.speaker === false, `and it can be turned off again: ${JSON.stringify(loud)}`)
+		// an app of VH Wrappli has the phone's own
+		const asked = await page.evaluate(async () => {
+			const l = []
+			window.wrappliSpeaker = { postMessage: (what) => l.push(what) }
+			await calls.loud(true)
+			await calls.loud(false)
+			return l.join(" ")
+		})
+		ok(asked === "on off", "in an app of VH Wrappli the phone's own loudspeaker is asked for")
+		await page.evaluate(() => delete window.wrappliSpeaker)
 		await page.evaluate(() => calls.invite({ id: "budi", name: "Budi" }))
 		await page.waitForFunction(() => calls.current.current?.group, null, { timeout: 5000 }).catch(() => {})
 		ok((await state()).group && (await state()).people.some((p) => p.id === "budi"), "somebody was asked to join, and did")
