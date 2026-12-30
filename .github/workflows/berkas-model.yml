@@ -1,0 +1,21 @@
+# By hand: the size and SHA-256 of the files of a model on Hugging Face, as launcher/src/asisten/engine.rs needs them.
+name: berkas-model
+on:
+  workflow_dispatch:
+    inputs:
+      repo: { description: "unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF", required: true }
+  push:
+    branches: [main]
+    paths: [.github/workflows/berkas-model.yml]
+permissions: {}
+jobs:
+  berkas:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          REPO: ${{ inputs.repo || 'unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF' }}
+        run: |
+          curl -sSfL --retry 5 "https://huggingface.co/api/models/$REPO/tree/main?recursive=true" | python3 -c '
+          import json, sys
+          for f in json.load(sys.stdin):
+              if f.get("lfs"): print(f["size"], f["lfs"]["oid"], f["path"])'
