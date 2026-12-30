@@ -22,6 +22,18 @@ use crate::email::matrix::{enc, As};
 
 const RULES: &str = include_str!("bicara.txt");
 const SECRET: &str = "- Obrolan ini rahasia: tidak ada internet, dan tidak ada yang diingat dari sini. Kalau butuh internet, katakan bahwa mode rahasia sedang menyala.\n";
+/// who made this program, and what else: only told where it is asked about
+const MAKER: &str = include_str!("pembuat.txt");
+
+fn asks_who_made_it(asked: &str) -> bool {
+    static MADE: OnceLock<Regex> = OnceLock::new();
+    MADE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:dedy|hauten|wrappli|homesuite|vh\s*suite|vh\s*ai|vhai)\b|\b(?:siapa|sapa|who)\b.{0,30}\b(?:buat|bikin|cipta|ciptakan|kembangkan|pembuat|pencipta|pengembang|developer|made|created|built)\w*.{0,25}\b(?:kamu|kau|anda|you|asisten|aplikasi\s+ini|program\s+ini)\b|\b(?:pembuat|pencipta|pengembang)(?:mu|\s+kamu|\s+anda)\b")
+            .unwrap()
+    })
+    .is_match(asked)
+}
+
 const NOT_KNOWN: &str = "- Di obrolan ini kamu tidak tahu apa-apa tentang jadwal, chat, atau ingatan tentang {nama}. Kalau ia menanyakannya, sarankan bertanya di obrolan yang memakai AI di laptopnya sendiri (ketik /lokal).\n";
 
 /// a file in a message
@@ -2351,6 +2363,16 @@ impl Asisten {
         let mut room_for = ctx - ctx / 8 - tokens(&json!(tools));
         let mut rules = self.rules(knows, secret);
         rules.push_str(&self.aids_told(knows && !secret));
+        if knows && !secret {
+            let l = self.with(|d| super::ways::asked_about(&d.ways, asked));
+            if !l.is_empty() {
+                rules.push_str(&format!("\n\nCHAT {} DENGAN MEREKA:\n{l}", self.person()));
+            }
+        }
+        if asks_who_made_it(asked) {
+            rules.push_str("\n\n");
+            rules.push_str(MAKER);
+        }
         let mut msgs = vec![json!({"role": "system", "content": rules})];
         msgs.extend(self.said(room, room_for, mind.local, knows).await?);
         if msgs.len() < 2 {
@@ -4038,6 +4060,26 @@ mod tests {
             "Bekerja sebagai dokter gigi.",
             "aku alergi udang"
         ));
+    }
+
+    #[test]
+    fn the_maker_is_told_of_only_when_asked() {
+        for t in [
+            "siapa yang buat kamu?",
+            "siapa pembuat aplikasi ini",
+            "proyek Dedy Van Hauten apa saja?",
+            "apa itu wrappli",
+            "pembuatmu siapa",
+        ] {
+            assert!(asks_who_made_it(t), "{t}");
+        }
+        for t in [
+            "siapa presiden RI sekarang?",
+            "buatkan proposal",
+            "siapa yang buat candi borobudur?",
+        ] {
+            assert!(!asks_who_made_it(t), "{t}");
+        }
     }
 
     #[test]

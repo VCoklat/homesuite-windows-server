@@ -127,6 +127,25 @@ if (!old) {
 		await page.waitForFunction(() => calls.current.current?.people?.some((p) => p.slot), null, { timeout: 15000 }).catch(() => {})
 		const one = (await state()).people?.find((p) => p.slot)
 		ok(one && !(await state()).group && (await frames(one.slot)).frames > 10, "a video call that came in, taken with a picture")
+		// and heard, while the pictures go on: not only at the beginning
+		await wait(3000)
+		const sound = () => page.evaluate(async () => {
+			const a = players.at(-1), at = a.currentTime
+			const heard = async () => { for (const s of (await links.at(-1).getStats()).values()) if (s.type === "inbound-rtp" && s.kind === "audio") return { packets: s.packetsReceived, energy: s.totalAudioEnergy } }
+			const before = await heard()
+			await new Promise((r) => setTimeout(r, 3000))
+			const after = await heard()
+			return { paused: a.paused, moved: a.currentTime - at, packets: after.packets - before.packets, energy: after.energy - before.energy }
+		})
+		const good = (s) => !s.paused && s.moved > 2 && s.packets > 5 && s.energy > 0
+		let s = await sound()
+		ok(good(s), `the other person is heard in a video call: ${JSON.stringify(s)}`)
+		await page.evaluate(() => calls.show(false))
+		await page.evaluate(() => calls.show(true))
+		await page.evaluate(() => players.at(-1).pause())
+		await wait(1500)
+		s = await sound()
+		ok(good(s), `and after the camera went off and on, and something held the sound: ${JSON.stringify(s)}`)
 		await page.evaluate(() => calls.invite({ id: "budi", name: "Budi" }))
 		await page.waitForFunction(() => calls.current.current?.group, null, { timeout: 5000 }).catch(() => {})
 		ok((await state()).group && (await state()).people.some((p) => p.id === "budi"), "somebody was asked to join, and did")

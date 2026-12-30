@@ -210,23 +210,26 @@ func (s *relaySide) run(ctx context.Context, link *relayLink, key, allocation []
 }
 
 // seenPackets leaves out what another relay brought already: the same packet twice sets the playing back.
-type seenPackets map[uint32]*[1024]uint32
+// The time in the packet counts too: a phone that begins its sound anew (its camera goes on) counts from the start again,
+// and those packets are new ones.
+type seenPackets map[uint32]*[1024]uint64
 
-func (s seenPackets) again(ssrc uint32, seq uint16) bool {
+func (s seenPackets) again(ssrc uint32, seq uint16, timestamp uint32) bool {
 	ring := s[ssrc]
 	if ring == nil {
 		if len(s) >= 64 {
 			clear(s)
 		}
-		ring = new([1024]uint32)
+		ring = new([1024]uint64)
 		s[ssrc] = ring
 	}
 	slot := &ring[int(seq)%len(ring)]
 	// one more than the number, for zero to mean none
-	if *slot == uint32(seq)+1 {
+	mark := (uint64(seq)+1)<<32 | uint64(timestamp)
+	if *slot == mark {
 		return true
 	}
-	*slot = uint32(seq) + 1
+	*slot = mark
 	return false
 }
 

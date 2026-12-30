@@ -7,3 +7,5 @@ What HomeSuite changed in this copy (from BERNARDO31P/mautrix-whatsapp-call v0.2
 - video of a direct call: "4" as a phone's orientation no longer hides that its camera is on; pictures that go on after
   the camera counted as off are shown; reports about them also while our camera is off; the extension is read without
   the short offset; and the log says how many came, were unlocked and were whole.
+- sound that begins anew in the middle of a call (the phone's camera goes on) is played on: seenPackets also looks at the
+  packet's time, audioTimestampAdmission knows a new beginning from lateness, and UnprotectAudio one in the counting.

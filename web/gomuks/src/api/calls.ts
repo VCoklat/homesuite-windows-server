@@ -165,6 +165,8 @@ export default class Calls {
 	#pc?: RTCPeerConnection
 	#mic?: MediaStream
 	#audio?: HTMLAudioElement
+	/** the person said where the sound is to come from */
+	#chose = false
 	#lostAt = 0
 	#again?: ReturnType<typeof setTimeout>
 	#gone?: ReturnType<typeof setTimeout>
@@ -375,6 +377,11 @@ export default class Calls {
 			track.contentHint = "motion"
 			this.#set({ camera: track })
 			await this.#eye()?.replaceTrack(track)
+			await this.#aloud()
+			// opening a camera may stop what plays (Safari), or lead it elsewhere
+			if (call.state === "active") {
+				this.hear()
+			}
 			return true
 		} catch (err) {
 			console.warn("No camera", err)
@@ -404,11 +411,24 @@ export default class Calls {
 	}
 
 	/** phones: the loudspeaker or the earpiece. Chrome shows them as microphones, and the sound follows */
-	async loud(on: boolean) {
+	async loud(on: boolean, chosen = true) {
+		this.#chose ||= chosen
 		const wanted = await this.#ways().then(ways => on ? ways.speaker : ways.ear)
 		if (wanted && await this.#listen(wanted)) {
 			this.#set({ speaker: on })
 			await this.#pc?.getSenders()[0]?.replaceTrack(this.#mic!.getAudioTracks()[0])
+		}
+	}
+
+	/** With a picture the phone is held in front of the face, where the earpiece is not heard: the loudspeaker, as WhatsApp
+	 * itself does, unless something is worn or the person chose. A phone's browser takes the earpiece by itself */
+	async #aloud() {
+		if (!isMobileDevice || this.current.current?.speaker !== false || this.#chose) {
+			return
+		}
+		const devices = await navigator.mediaDevices.enumerateDevices()
+		if (!devices.some(device => /headset|headphone|bluetooth|airpods|usb/i.test(device.label))) {
+			await this.loud(true, false)
 		}
 	}
 
@@ -560,6 +580,9 @@ export default class Calls {
 			let drawn = 0
 			const told: string[] = []
 			;(await pc.getStats()).forEach(stat => {
+				if (stat.type === "inbound-rtp" && stat.kind === "audio") {
+					told.unshift(`sound: ${stat.packetsReceived ?? 0} packets, energy ${(stat.totalAudioEnergy ?? 0).toFixed(3)}, ${this.#audio?.paused ? "NOT playing" : "playing"}, ${this.current.current?.speaker === undefined ? "one way out" : this.current.current.speaker ? "loudspeaker" : "earpiece"}`)
+				}
 				if (stat.type === "inbound-rtp" && stat.kind === "video" && stat.packetsReceived) {
 					drawn += stat.framesDecoded ?? 0
 					told.push(`${stat.packetsReceived} packets, ${stat.framesDecoded ?? 0} drawn, ${stat.frameWidth ?? 0}x${stat.frameHeight ?? 0}, ${stat.pliCount ?? 0} asked, ${stat.decoderImplementation ?? "?"}`)
@@ -608,6 +631,8 @@ export default class Calls {
 			this.#audio ??= new Audio()
 			this.#audio.autoplay = true
 			this.#audio.srcObject = new MediaStream([evt.track])
+			// something else took the sound for a moment (a camera, another app): it goes on
+			this.#audio.onpause = () => setTimeout(() => mine() && this.#audio?.paused && this.hear(), 300)
 			this.hear()
 		}
 		let late: ReturnType<typeof setTimeout> | undefined
@@ -660,9 +685,11 @@ export default class Calls {
 		this.#facing = "user"
 		this.choice.emit(null)
 		if (this.#audio) {
+			this.#audio.onpause = null
 			this.#audio.srcObject = null
 		}
 		this.#id = ""
+		this.#chose = false
 		this.#lostAt = 0
 		delete sessionStorage[KEPT]
 	}

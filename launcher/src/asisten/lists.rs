@@ -320,8 +320,12 @@ pub struct Settings {
     pub checks: bool,
     /// in the morning, too: who waits for an answer
     pub waits: bool,
-    /// proposes answers to messages that came in
+    /// proposes answers to messages that came in, unasked. Off until it is switched on (the owner, 2026-12-30); under a
+    /// name of its own in the file, where the one before stood as "on" for everybody
+    #[serde(rename = "suggests_unasked")]
     pub suggests: bool,
+    /// learns how the person writes to each of the people they chat with
+    pub styles: bool,
     /// says under a WhatsApp message that the assistant sent it
     pub signs: bool,
 }
@@ -352,7 +356,8 @@ impl Default for Settings {
             meanings: false,
             checks: true,
             waits: true,
-            suggests: true,
+            suggests: false,
+            styles: true,
             signs: true,
         }
     }
@@ -377,6 +382,8 @@ pub struct Data {
     pub settings: Settings,
     pub items: Vec<Item>,
     pub memory: Vec<Memory>,
+    /// how the person writes to whom
+    pub ways: Vec<super::ways::Way>,
     /// what online models explained
     pub lessons: Vec<super::helper::Lesson>,
     pub work: Vec<Work>,
@@ -822,6 +829,14 @@ mod tests {
         assert_eq!(say("2026-12-30 21:30"), "Vitamin");
         assert_eq!(say("2027-01-31 08:00"), "Kos");
         assert_eq!(d.items[2].date, "2027-02-28");
+    }
+
+    #[test]
+    fn proposals_only_when_asked_for_also_after_an_update() {
+        let d: Data = serde_json::from_str(r#"{"settings":{"suggests":true}}"#).unwrap();
+        assert!(!d.settings.suggests && d.settings.styles && d.ways.is_empty());
+        let d: Data = serde_json::from_str(r#"{"settings":{"suggests_unasked":true}}"#).unwrap();
+        assert!(d.settings.suggests);
     }
 
     #[test]

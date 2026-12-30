@@ -176,8 +176,8 @@ impl Asisten {
             let work: Vec<_> = d.work.iter().rev().take(200).collect();
             json!({
                 "owner": s.owner, "person": s.name, "today": date_of(now.day), "now": now.clock(),
-                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "suggests": s.suggests, "signs": s.signs, "papers": s.papers, "meanings": s.meanings},
-                "items": items, "memory": d.memory, "work": work, "chats": chats,
+                "settings": {"name": s.name, "reads": s.reads, "morning": s.morning, "before": s.before, "tells": s.tells, "opens": s.opens, "prompt": s.prompt, "checks": s.checks, "waits": s.waits, "suggests": s.suggests, "signs": s.signs, "styles": s.styles, "papers": s.papers, "meanings": s.meanings},
+                "items": items, "memory": d.memory, "ways": d.ways.iter().filter(|w| !w.off && !(w.style.is_empty() && w.topics.is_empty())).collect::<Vec<_>>(), "work": work, "chats": chats,
                 "online": s.online.iter().map(|o| json!({"id": o.id, "name": o.name, "url": o.url, "model": o.model, "knows": o.knows, "key": !o.key.is_empty(), "searches": super::helper::can_search(&o.url)})).collect::<Vec<_>>(),
                 "helper": s.helper, "web_online": s.web_online, "learns": s.learns, "direct": s.direct, "lessons": d.lessons,
                 "links": s.links.iter().map(|l| json!({"id": l.id, "name": l.name, "url": l.url, "off": l.off, "client": !l.client.is_empty(), "tools": l.tools.len()})).collect::<Vec<_>>(),
@@ -546,6 +546,24 @@ impl Asisten {
                 self.save();
                 Ok(json!({"id": id}))
             }
+            // how the person writes to somebody: put right, or not wanted
+            "gaya" => {
+                let id = s("id");
+                self.with(|d| {
+                    let w = d.ways.iter_mut().find(|w| w.room == id);
+                    let w = w.ok_or("sudah tidak ada")?;
+                    if v["off"] == true {
+                        (w.topics, w.style, w.off) = (String::new(), String::new(), true);
+                    } else {
+                        w.topics = s("topics").chars().take(300).collect();
+                        w.style = s("style").chars().take(400).collect();
+                        w.at = now;
+                    }
+                    Ok::<_, String>(())
+                })?;
+                self.save();
+                Ok(json!({}))
+            }
             "chat" => {
                 let id = s("id");
                 if !id.starts_with('!') {
@@ -609,6 +627,9 @@ impl Asisten {
                     }
                     if let Some(b) = v["suggests"].as_bool() {
                         o.suggests = b;
+                    }
+                    if let Some(b) = v["styles"].as_bool() {
+                        o.styles = b;
                     }
                     if let Some(b) = v["signs"].as_bool() {
                         o.signs = b;

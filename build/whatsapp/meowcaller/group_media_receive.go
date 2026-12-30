@@ -1049,17 +1049,55 @@ func (r *participantReceiveRegistry) DecodeAudio(packet []byte) (decodedParticip
 	}, true
 }
 
+// soundRestarts counts how often somebody's sound began anew in this call.
+func (r *participantReceiveRegistry) soundRestarts() (n int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, one := range r.bySSRC {
+		one.mu.Lock()
+		n += one.audioTimestamp.restarts
+		one.mu.Unlock()
+	}
+	return n
+}
+
 // audioTimestampAdmission is a playout cursor, not a cryptographic replay window.
 // RTP timestamps wrap modulo 2^32. Late and repeated audio is not decoded.
+// HomeSuite: a phone may begin its sound anew in the middle of a call (its camera goes on), with times from before. Until
+// 0.12.10 all of that was taken for late, and the other person fell silent for good.
 type audioTimestampAdmission struct {
 	seen bool
 	last uint32
+	// packets in a row that are older than the last one played, and newer than each other
+	older     int
+	olderLast uint32
+	restarts  int
 }
 
+const (
+	// late by more than this is no lateness (3 s; a third of that with Opus)
+	audioRestartGap = 3 * SampleRate
+	// and so many in a row are none either
+	audioRestartRun = 4
+)
+
 func (a *audioTimestampAdmission) accept(timestamp uint32) bool {
-	if a.seen && int32(timestamp-a.last) <= 0 {
-		return false
+	if behind := a.last - timestamp; a.seen && int32(behind) >= 0 {
+		if behind == 0 {
+			return false
+		}
+		if a.older > 0 && int32(timestamp-a.olderLast) > 0 {
+			a.older++
+		} else {
+			a.older = 1
+		}
+		a.olderLast = timestamp
+		if behind <= audioRestartGap && a.older < audioRestartRun {
+			return false
+		}
+		a.restarts++
 	}
+	a.older = 0
 	a.seen = true
 	a.last = timestamp
 	return true

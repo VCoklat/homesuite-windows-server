@@ -30,6 +30,7 @@ mod skills;
 mod talk;
 mod tools;
 mod trial;
+mod ways;
 
 pub use trial::main as trial;
 
@@ -996,6 +997,7 @@ impl Asisten {
 
     /// one chat after the other, whenever nobody waits for an answer
     async fn reader(self: Arc<Self>) {
+        let mut looked = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             if self.engine.busy_talking() || self.choosing.lock().unwrap().is_some() {
@@ -1010,7 +1012,13 @@ impl Asisten {
                 self.propose(&model, &id).await;
                 continue;
             }
-            let Some((id, b)) = self.next() else { continue };
+            let Some((id, b)) = self.next() else {
+                if looked.elapsed() > ways::PAUSE {
+                    looked = Instant::now();
+                    self.look_at_ways(&model).await;
+                }
+                continue;
+            };
             self.note(&model, &id, b).await;
         }
     }

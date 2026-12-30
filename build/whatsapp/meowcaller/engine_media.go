@@ -1424,7 +1424,11 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	var rtpIn, rtpSeen, unprotectFail, rtpInspect, vidIn, appDataIn, appDataUnprotectFail, videoUnprotectFail, videoShut, videoFrameIn, videoSinkMissing, rtcpIn, rtcpAuthFail, groupForwardingInvalid uint64
 	unknownKinds := map[uint8]bool{}
 	var pictureParts, picturesWhole, pictureKeys, notWhole uint64
+	var soundTwice uint64
 	defer func() {
+		// "I hear nothing": what came of the other side's sound, and what became of it
+		log.Info().Uint64("played", rtpIn).Uint64("left_out", unprotectFail).Uint64("came_twice", soundTwice).
+			Int("begun_anew", audioReceivers.soundRestarts()).Msg("sound of the other side")
 		if call != nil && (call.IsVideo() || pictureParts+videoUnprotectFail+videoShut > 0) {
 			log.Info().Uint64("packets", pictureParts).Uint64("not_unlocked", videoUnprotectFail).Uint64("while_off", videoShut).
 				Uint64("pictures", picturesWhole).Uint64("whole_ones", pictureKeys).Uint64("asked", videoFeedback.sent.Load()).
@@ -1648,7 +1652,10 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		if !vok {
 			continue
 		}
-		if !groupMode.Load() && seen.again(vh.Ssrc, vh.SequenceNumber) {
+		if !groupMode.Load() && seen.again(vh.Ssrc, vh.SequenceNumber, vh.Timestamp) {
+			if rtp.IsWhatsappOpusRtpPayload(vh.PayloadType) {
+				soundTwice++
+			}
 			continue
 		}
 		kind := classifyMediaPayload(vh)
@@ -1870,8 +1877,8 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		}
 		audio, ok := audioReceivers.DecodeAudio(pkt)
 		if !ok {
-			if unprotectFail++; unprotectFail == 1 {
-				log.Warn().Uint32("ssrc", vh.Ssrc).Int("bytes", n).Msg("audio RTP failed participant authentication or decoding")
+			if unprotectFail++; unprotectFail == 1 || unprotectFail == 100 {
+				log.Warn().Uint64("so_far", uint64(unprotectFail)).Uint16("seq", vh.SequenceNumber).Uint32("timestamp", vh.Timestamp).Uint32("ssrc", vh.Ssrc).Int("bytes", n).Msg("audio RTP failed participant authentication or decoding")
 			}
 			e.c.diag.Emit("srtp", map[string]any{"event": "audio_rejected", "ssrc": vh.Ssrc, "bytes": n})
 			continue

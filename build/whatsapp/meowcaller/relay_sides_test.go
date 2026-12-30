@@ -102,7 +102,7 @@ func TestTheSoundIsHeardAfterThePhoneMovesToAnotherRelay(t *testing.T) {
 		select {
 		case p := <-inbox:
 			seq := binary.BigEndian.Uint16(p.data[2:])
-			if !seen.again(7, seq) {
+			if !seen.again(7, seq, 0) {
 				played[seq]++
 				heard.through(p.from)
 			}
@@ -160,11 +160,11 @@ func TestAFurtherRelayThatIsFullHoldsNobodyUp(t *testing.T) {
 func TestAPacketIsTakenOnce(t *testing.T) {
 	s := seenPackets{}
 	for i := 0; i < 70000; i++ {
-		if s.again(1, uint16(i)) || !s.again(1, uint16(i)) {
+		if s.again(1, uint16(i), 0) || !s.again(1, uint16(i), 0) {
 			t.Fatal(i)
 		}
 	}
-	if s.again(2, 0) {
+	if s.again(2, 0, 0) {
 		t.Fatal("another voice")
 	}
 }

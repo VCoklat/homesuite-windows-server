@@ -389,6 +389,12 @@ func (p *MediaPipeline) UnprotectAudio(packet []byte) (rtp.RtpHeader, []byte, bo
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/2f001b5a3d6374cc5cf7177792c2a81f87a54080/wacore/src/voip/session.rs#L239-L250
 	roc := p.recvRoc.EstimateRoc(header.SequenceNumber)
 	tag := packet[len(withoutTag):]
+	if roc != 0 && !srtp.VerifyWarpMITag(p.recvKeys.AuthKey[:], withoutTag, roc, p.warpMITagLen, tag, p.log) &&
+		srtp.VerifyWarpMITag(p.recvKeys.AuthKey[:], withoutTag, 0, p.warpMITagLen, tag, p.log) {
+		// HomeSuite: the phone began its sound anew, and counts from the start
+		p.recvRoc = srtp.RecvRocTracker{}
+		roc = 0
+	}
 	if !srtp.VerifyWarpMITag(p.recvKeys.AuthKey[:], withoutTag, roc, p.warpMITagLen, tag, p.log) {
 		p.recvMu.Unlock()
 		p.log.Debug().Uint32("ssrc", header.Ssrc).Uint16("seq", header.SequenceNumber).Uint32("roc", roc).Msg("unprotect: WARP MI authentication failed")

@@ -272,6 +272,14 @@ pub fn ask_for(me: &str, who: &str, lines: &[Line], source: &str, b: &Brief) -> 
     ]
 }
 
+/// adds what is known of how the person writes to somebody (ways.rs) to the rules
+fn in_their_way(rules: &mut Value, way: &str) {
+    if !way.is_empty() {
+        let t = rules["content"].as_str().unwrap_or("").to_string() + way;
+        rules["content"] = json!(t);
+    }
+}
+
 /// what is told of a message that is not right yet
 pub fn change(said: &str) -> String {
     format!("Ubah pesannya: {said}\nTulis lagi HANYA isi pesan yang utuh sesudah diubah. Hal lain tetap.")
@@ -473,7 +481,7 @@ impl Asisten {
     }
 
     /// the newest messages of a chat, the newest last
-    async fn newest_lines(&self, id: &str, most: usize) -> Vec<Line> {
+    pub(super) async fn newest_lines(&self, id: &str, most: usize) -> Vec<Line> {
         let owner = self.owner();
         let p = format!(
             "/_matrix/client/v3/rooms/{}/messages?dir=b&limit={}",
@@ -540,7 +548,10 @@ impl Asisten {
         if b.about.is_empty() && lines.is_empty() {
             return None;
         }
-        let msgs = ask_for(&self.person(), &chat.1, &lines, &source, &b);
+        let mut msgs = ask_for(&self.person(), &chat.1, &lines, &source, &b);
+        if sees {
+            in_their_way(&mut msgs[0], &self.way_of(&chat.0));
+        }
         let text = match self.words(&mind, msgs.clone(), stop, draft).await {
             Ok(t) => t,
             Err(e) => return Some(Err(e)),
@@ -592,7 +603,8 @@ impl Asisten {
             Some(x) => x,
             None => {
                 let (m, online) = self.mind_for(room).await?;
-                let lines = if online.as_ref().map_or(true, |o| o.knows) {
+                let sees = online.as_ref().map_or(true, |o| o.knows);
+                let lines = if sees {
                     self.newest_lines(&chat.0, 14).await
                 } else {
                     vec![]
@@ -602,7 +614,11 @@ impl Asisten {
                     about: String::new(),
                     above: false,
                 };
-                (m, ask_for(&self.person(), &chat.1, &lines, "", &b))
+                let mut msgs = ask_for(&self.person(), &chat.1, &lines, "", &b);
+                if sees {
+                    in_their_way(&mut msgs[0], &self.way_of(&chat.0));
+                }
+                (m, msgs)
             }
         };
         for _ in 0..8 {
@@ -659,12 +675,13 @@ impl Asisten {
         stop: Arc<AtomicBool>,
     ) -> Result<(Vec<String>, Option<String>), String> {
         let known = self.looked_up(mind, chat, &lines, &stop).await;
-        let q = ask_for_ideas(
+        let mut q = ask_for_ideas(
             &self.person(),
             &chat.1,
             &lines,
             known.as_ref().map_or("", |k| k.1.as_str()),
         );
+        in_their_way(&mut q[0], &self.way_of(&chat.0));
         let m = mind.clone();
         let v =
             tokio::task::spawn_blocking(move || llm::fill(&m, q, "saran", IDEAS_FORM, 700, &stop))
