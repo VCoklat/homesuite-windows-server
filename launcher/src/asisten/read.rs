@@ -472,6 +472,24 @@ fn about_self(s: &str) -> bool {
             .is_match(&t)
 }
 
+/// "aduh gabisa bro": an invitation that was turned down
+fn declined(s: &str) -> bool {
+    static NO: OnceLock<Regex> = OnceLock::new();
+    NO.get_or_init(|| {
+        Regex::new(r"\b(?:ga|gak|gk|ngga|nggak|enggak|tidak|tdk|blm|belum)\s*(?:bisa|bs|ikut|dulu|sempat|sempet)\b|\b(?:gabisa|gbisa|gabs|gakbisa|skip dulu|lain kali|lain waktu|next time|can'?t)\b").unwrap()
+    })
+    .is_match(&s.to_lowercase())
+}
+
+/// "ngopi yuk, bisanya kapan?": it asks, and nothing is agreed yet
+fn only_asks(s: &str) -> bool {
+    static ASKS: OnceLock<Regex> = OnceLock::new();
+    ASKS.get_or_init(|| {
+        Regex::new(r"\b(?:yuk|yuks|yok|kapan|mau (?:ga|gak|nggak|ngga|tidak)|bisa (?:ga|gak|nggak|ngga|tidak))\b|\?\s*$").unwrap()
+    })
+    .is_match(&s.to_lowercase())
+}
+
 /// "Pulang", "Jalan-jalan": by itself that tells nobody what to do
 fn says_little(title: &str) -> bool {
     const ANY: &[&str] = &[
@@ -601,6 +619,7 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
                 "tidak tertulis",
                 "tidak diketahui",
                 "tidak ditentukan",
+                "belum ada",
                 "belum jelas",
                 "belum ditentukan",
                 "belum disebut",
@@ -789,6 +808,17 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         if kind == Kind::Plan {
             item.due.clear();
         }
+        let last = *lines.iter().max().unwrap_or(&0);
+        let replies: Vec<&Line> = b.new[last..].iter().filter(|l| l.who == "Saya").collect();
+        // turned down, or only asked and not answered: nothing is agreed
+        if what == What::New
+            && kind == Kind::Plan
+            && theirs
+            && (!replies.is_empty() && replies.iter().all(|l| declined(&l.text))
+                || replies.is_empty() && dates::times_in(&said).is_empty() && only_asks(&said))
+        {
+            continue;
+        }
         let spoke = b.new.iter().any(|l| l.who == "Saya");
         if what == What::New
             && kind == Kind::Plan
@@ -975,6 +1005,44 @@ mod tests {
         assert!(noted(&b, n.clone()).is_empty());
         b.group = false;
         assert_eq!(noted(&b, n).len(), 1);
+    }
+
+    #[test]
+    fn invitations_that_are_not_agreed_on() {
+        let made = |l: &[(&str, &str)]| {
+            let b = Batch {
+                owner: "Dedy".into(),
+                now: line("", "").at,
+                new: l.iter().map(|(w, t)| line(w, t)).collect(),
+                ..Batch::default()
+            };
+            let n = json!({"kutipan": l[0].1, "aksi": "baru", "jenis": "jadwal", "judul": "Futsal dengan Rian", "tanggal": "2026-12-26"});
+            noted(&b, n).len()
+        };
+        let ask = ("Rian", "bro besok futsal yuk jam 8 malem");
+        assert_eq!(
+            made(&[
+                ask,
+                ("Saya", "aduh gabisa bro, lagi banyak kerjaan"),
+                ("Rian", "oke next time")
+            ]),
+            0
+        );
+        assert_eq!(made(&[ask, ("Saya", "gas")]), 1);
+        assert_eq!(
+            made(&[
+                ask,
+                ("Saya", "gabisa jam segitu"),
+                ("Rian", "jam 9?"),
+                ("Saya", "oke bisa")
+            ]),
+            1
+        );
+        assert_eq!(made(&[("Rian", "besok futsal yuk, bisa ga?")]), 0);
+        assert_eq!(
+            made(&[("Rian", "besok futsal ya, lapangan sudah kupesan")]),
+            1
+        );
     }
 
     #[test]

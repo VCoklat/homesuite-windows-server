@@ -2,8 +2,8 @@
 # the release (LLAMACPP in UPSTREAM.env)
 gemma4-e2b
 # "+biasa": without thinking
-gemma4-e2b+biasa
-nemotron-bolt-e4b
+# gemma4-e2b+biasa
+# nemotron-bolt-e4b
 # gemma4-e4b
 # luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
 # luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
@@ -20,3 +20,5 @@ nemotron-bolt-e4b
 # 29 December 2026, the same / replies (of 12): ministral3-8b 26 / 34 / 9 (once), ministral3-3b 25 26 / 21 20 / 7 7,
 # qwen35-4b 25 24 / 30 31 / 10 11; gemma4-e4b beside them in the run of 6a2675d
 # "NILAI BALAS": messages written from a few words, and proposed answers (launcher/src/asisten/balas-uji.json)
+# 30 December 2026, tasks with tools (of 30) / notes from chats (now of 41) / replies (of 12): gemma4-e2b thinking 22 / 38 / 10,
+# without 13 14 / 35 34 / 9 9; nemotron-bolt-e4b 26 27 / 40 40 / 11 10
