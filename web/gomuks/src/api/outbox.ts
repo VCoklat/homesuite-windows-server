@@ -20,6 +20,31 @@ interface Waiting {
 	tried?: boolean
 }
 
+/** a gallery as single messages; anything else as it is */
+export function apart(params: SendMessageParams): SendMessageParams[] {
+	const all = params.base_content
+	if (!all || (all.msgtype !== "dm.filament.gallery" && all.msgtype !== "m.gallery")
+		|| params.relates_to?.rel_type === "m.replace") {
+		return [params]
+	}
+	const items = all.items ?? all.itemtypes ?? []
+	if (!items.length) {
+		return [params]
+	}
+	// a thread goes on with all of them; an answer to a message is only the first
+	const thread = params.relates_to?.rel_type === "m.thread" ? params.relates_to : undefined
+	return items.map((item, i) => ({
+		...params,
+		base_content: item,
+		...i ? {
+			text: "",
+			mentions: { user_ids: [], room: false },
+			url_previews: undefined,
+			relates_to: thread,
+		} : {},
+	}))
+}
+
 export default class Outbox {
 	#list: Waiting[] = []
 	#busy = false
@@ -47,7 +72,20 @@ export default class Outbox {
 		this.waiting.emit(this.#list.length)
 	}
 
+	/** Several pictures at once: the bridges to WhatsApp and Instagram do not know the "gallery" that the message box makes
+	 * of them ("unsupported message type"). Each goes as a message of its own; the words and the reply stay with the first. */
 	send(params: SendMessageParams): Promise<RawDBEvent | null> {
+		const [first, ...others] = apart(params)
+		const sent = new Promise<RawDBEvent | null>((resolve, reject) => {
+			this.#answers.set(this.#add(first), { resolve, reject })
+		})
+		// without somebody who waits for it, one that is refused stays in the chat by itself, to be sent again alone
+		others.forEach(one => this.#add(one))
+		this.run()
+		return sent
+	}
+
+	#add(params: SendMessageParams): string {
 		const id = crypto.randomUUID()
 		const at = Date.now()
 		const row = -(at * 100 + this.#list.length % 100)
@@ -55,10 +93,7 @@ export default class Outbox {
 		this.#list.push(item)
 		this.#save()
 		this.#show(item)
-		return new Promise((resolve, reject) => {
-			this.#answers.set(id, { resolve, reject })
-			this.run()
-		})
+		return id
 	}
 
 	/** the messages that wait, in their chats: after a start, or when the list of chats was read anew */
@@ -192,7 +227,7 @@ export default class Outbox {
 			sender: this.client.userID,
 			type: "m.room.message",
 			timestamp: item.at,
-			content: { msgtype: "m.text", body: item.params.text },
+			content: { msgtype: "m.text", ...item.params.base_content, body: item.params.text || item.params.base_content?.body || "" },
 			local_content: { was_plaintext: true },
 			unsigned: {},
 			send_error: `${err}`,
