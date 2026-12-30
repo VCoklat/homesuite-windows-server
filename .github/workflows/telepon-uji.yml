@@ -41,7 +41,8 @@ jobs:
           cp ../build/telepon/call-check.mjs .
           bundle() { cp "$1" ../gm/web/src/api/calls.ts; echo 'import Calls from "@/api/calls.ts"; window.Calls = Calls' > ../gm/web/src/uji.ts; NODE_PATH="$PWD/node_modules" npx esbuild ../gm/web/src/uji.ts --bundle --format=esm --alias:@=../gm/web/src --outfile="$2"; }
           bundle ../web/gomuks/src/api/calls.ts new.js
-          npx esbuild ../web/gomuks/src/api/outbox.ts --bundle --format=esm --platform=node --alias:@=../gm/web/src --external:./hsclient.ts --outfile=outbox.mjs
+          cp ../web/gomuks/src/api/outbox.ts ../gm/web/src/api/outbox.ts
+          NODE_PATH="$PWD/node_modules" npx esbuild ../gm/web/src/api/outbox.ts --bundle --format=esm --platform=node --alias:@=../gm/web/src --external:./hsclient.ts --outfile=outbox.mjs
           sed -i 's#^import .*hsclient.*#class ConnectionLostError extends Error {}#' outbox.mjs
           node ../build/telepon/outbox-check.mjs "$PWD/outbox.mjs"
           # Chrome itself: Chromium has no H.264
