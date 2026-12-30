@@ -52,3 +52,16 @@ jobs:
       # with the browser that is on the computer, and without one
       - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr
       - run: python -u build/tubehaus/sabr-check.py "$(which bun)" th/server/sabr --chrome ""
+      # yt-dlp's puzzles with the small QuickJS and with bun: does it get the videos, and how long does it take?
+      - if: always()
+        shell: bash
+        run: |
+          q=$(grep ^QUICKJS= UPSTREAM.env | cut -d= -f2); f=qjs-linux-x86_64; [ "$RUNNER_OS" = Windows ] && f=qjs-windows-x86_64.exe
+          curl -sSfL --retry 5 -o "./$f" "https://github.com/quickjs-ng/quickjs/releases/download/$q/$f"; chmod +x "./$f"; ls -l "./$f"
+          pip install -q -U "yt-dlp[default]"
+          for rt in "quickjs:$PWD/$f" "bun:$(which bun)"; do
+            for i in 1 2; do
+              s=$(date +%s%N); yt-dlp --no-cache-dir -v -F --js-runtimes "$rt" https://www.youtube.com/watch?v=aqz-KE-bpKQ > out.txt 2>&1; c=$?
+              echo "== ${rt%%:*}: exit $c, $(( ($(date +%s%N) - s) / 1000000 )) ms, $(grep -c "https" out.txt) formats"; grep -iE "JS runtime|jsc|challenge|warning|error" out.txt | head -8
+            done
+          done

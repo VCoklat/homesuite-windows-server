@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (gomuks, newoffice, degoog,
 Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
-web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit).
+web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server).
 
     python build/build.py --office-dist src-office/dist \
         --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
@@ -119,7 +119,7 @@ def part_bin(out, v, args, record):
     os.makedirs(bindir, exist_ok=True)
     win = args.platform == "windows"
     exe = ".exe" if win else ""
-    # one JavaScript runtime for everything: the search engine, TubeHaus' SABR helper and yt-dlp's challenges
+    # the JavaScript runtime of the search engine and of TubeHaus' SABR helper; yt-dlp's challenges have a small one of their own
     bv = v["BUN"]
     # the baseline build runs on older CPUs too (no AVX2 needed)
     name = "bun-windows-x64-baseline" if win else "bun-linux-x64-baseline"
@@ -127,6 +127,11 @@ def part_bin(out, v, args, record):
     unzip_member(blob, "bun" + exe, os.path.join(bindir, "bun" + exe))
     chmod_x(os.path.join(bindir, "bun" + exe))
     record["bun"] = bv
+    qjs = "qjs-windows-x86_64.exe" if win else "qjs-linux-x86_64"
+    with open(os.path.join(bindir, "qjs" + exe), "wb") as o:
+        o.write(fetch(f"https://github.com/quickjs-ng/quickjs/releases/download/{v['QUICKJS']}/{qjs}"))
+    chmod_x(os.path.join(bindir, "qjs" + exe))
+    record["quickjs"] = v["QUICKJS"]
 
     for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
                             (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR"),
@@ -248,7 +253,7 @@ def part_ffmpeg(out, record, args):
 
 
 def part_tools(out, v, args, record):
-    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-Server, MinGit, whisper.cpp (optional)."""
+    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-Server, whisper.cpp (optional)."""
     bindir = os.path.join(out, "bin")
     win = args.platform == "windows"
     exe = ".exe" if win else ""
@@ -320,23 +325,6 @@ def part_tools(out, v, args, record):
         record["suwayomi"] = tag
         if args.jdk:
             jlink_manga(swdir, args.jdk, record)
-
-    if v.get("MINGIT") and win:
-        repo, tag = v["MINGIT"].split()
-        rel = gh_release(repo, tag)
-        asset = next((a for a in rel["assets"] if re.match(r"^MinGit-[0-9.]+(\.windows\.\d+)?-64-bit\.zip$", a["name"])), None)
-        if not asset:
-            sys.exit(f"no MinGit 64-bit zip in {repo} {rel['tag_name']}")
-        gdir = os.path.join(bindir, "git")
-        with zipfile.ZipFile(io.BytesIO(fetch(asset["browser_download_url"]))) as z:
-            for m in z.infolist():
-                if m.is_dir():
-                    continue
-                d = os.path.join(gdir, *safe_rel(m.filename).split("/"))
-                os.makedirs(os.path.dirname(d), exist_ok=True)
-                with z.open(m) as src, open(d, "wb") as o:
-                    shutil.copyfileobj(src, o)
-        record["git"] = rel["tag_name"] + " (MinGit)"
 
     if args.with_whisper and win:
         rel = gh_release("ggml-org/whisper.cpp")

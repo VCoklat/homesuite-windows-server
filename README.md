@@ -97,7 +97,7 @@ Emulator berjalan sepenuhnya di browser ([`web/game`](web/game)) sehingga tidak 
 - **Versi saat ini**: lihat [`RELEASE_VERSION`](RELEASE_VERSION) (`0.12.13`) dan catatan perubahan di [`RELEASE_NOTES.md`](RELEASE_NOTES.md) (`build/release-notes.sh`).
 - **Paket Windows & Linux**: `.github/workflows/build.yml` membangun aset `web` (`gomuks` web + patch dan `newoffice`) di Linux, lalu membangun launcher & seluruh layanan di Windows (`win64`, `win64-lite` tanpa Manga, dan `component-*.zip`) serta Linux (`HomeSuite-Server-linux-x64.tar.gz`). Di Linux, Python 3 + `yt-dlp` diambil dari sistem (`pip install yt-dlp`), `ffmpeg` sudah ikut, dan tersedia `update.sh` serta `install-service.sh` (systemd).
 - **Uji otomatis sebelum rilis**: seluruh komponen dijalankan dari folder berspasi, diperiksa endpoint HTTPS, pendaftaran chat & bot WhatsApp/IG, konversi video `ffmpeg`, PWA offline di Chrome, backup/restore saat berjalan, pembersihan proses saat launcher ditutup, ditambah workflow ketat [`launcher-uji.yml`](.github/workflows/launcher-uji.yml), [`telepon-uji.yml`](.github/workflows/telepon-uji.yml) (panggilan asli di Chrome), [`tubehaus-uji.yml`](.github/workflows/tubehaus-uji.yml), dan [`pindah.yml`](.github/workflows/pindah.yml). Pekerjaan publikasi menunggu seluruh uji lulus.
-- **Rilis mingguan**: setiap Senin 03:23 UTC (10:23 WIB) membangun ulang dengan `yt-dlp`, `ffmpeg`, dan `MinGit` terbaru menjadi `vX.Y.Z-weekly.TANGGAL`; versi komponen lain mengikuti [`UPSTREAM.env`](UPSTREAM.env).
+- **Rilis mingguan**: setiap Senin 03:23 UTC (10:23 WIB) membangun ulang dengan `yt-dlp` dan `ffmpeg` terbaru menjadi `vX.Y.Z-weekly.TANGGAL`; versi komponen lain mengikuti [`UPSTREAM.env`](UPSTREAM.env).
 
 ---
 

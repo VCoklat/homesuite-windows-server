@@ -890,10 +890,14 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
             env.push(("HT_JS".into(), js.clone()));
         }
         if cfg.get("HT_YTDLP").is_none() && py.is_absolute() {
-            let rt = if js.to_lowercase().contains("deno") {
-                "deno"
+            // its puzzles: with the small QuickJS that comes with it; an older folder has only bun
+            let small = e.bin("qjs");
+            let (rt, js) = if js.to_lowercase().contains("deno") {
+                ("deno", js)
+            } else if small.exists() {
+                ("quickjs", small.to_string_lossy().to_string())
             } else {
-                "bun"
+                ("bun", js)
             };
             let cmd = serde_json::json!([
                 py.to_string_lossy(),
