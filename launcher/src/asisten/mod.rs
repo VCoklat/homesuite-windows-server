@@ -87,6 +87,51 @@ struct Room {
     waits: Option<Instant>,
 }
 
+impl Room {
+    /// More than the person and one other. The bridge's bot is in every WhatsApp and Instagram chat, and is nobody: with it
+    /// counted, a chat with one friend was read as a group, and what they asked for as meant for others.
+    fn group(&self, owner: &str) -> bool {
+        let people = self.people.keys().filter(|u| {
+            let l = u.trim_start_matches('@').split(':').next().unwrap_or("");
+            *u != owner && !l.ends_with("bot") && l != BOT
+        });
+        people.count() > 1
+    }
+
+    /// what somebody shows to everybody: WhatsApp's status and broadcast lists
+    fn broadcast(&self) -> bool {
+        a_broadcast(&self.name)
+    }
+}
+
+pub fn a_broadcast(name: &str) -> bool {
+    let n = name.trim_end_matches(" (WA)").trim().to_lowercase();
+    n.contains("status broadcast")
+        || n.contains("broadcast list")
+        || n == "broadcast"
+        || n == "status@broadcast"
+}
+
+/// Does a message name the person? WhatsApp's "@" comes as a mention, or as "@Name" where the bridge did not know who it is.
+fn names(c: &Value, owner: &str, called: &[String]) -> bool {
+    let c = if c["m.new_content"].is_object() {
+        &c["m.new_content"]
+    } else {
+        c
+    };
+    let l = c["m.mentions"]["user_ids"].as_array();
+    if l.is_some_and(|l| l.iter().any(|u| *u == owner)) {
+        return true;
+    }
+    let t = c["body"].as_str().unwrap_or("").to_lowercase();
+    called.iter().any(|n| {
+        let first = n.split_whitespace().next().unwrap_or("").to_lowercase();
+        first.chars().count() > 2
+            && t.match_indices(&format!("@{first}"))
+                .any(|(i, w)| !t[i + w.len()..].starts_with(|c: char| c.is_alphanumeric()))
+    })
+}
+
 pub struct Asisten {
     mx: Matrix,
     hs_token: String,
@@ -253,6 +298,11 @@ async fn serve(
         changed: Notify::new(),
     });
     me.engine.look_in(&me.with(|d| d.settings.models.clone()));
+    me.engine.think(me.with(|d| d.settings.thinks));
+    // what stands there twice, and what came from a status, from before they were told apart
+    if me.with(|d| d.tidy(crate::email::now_ms())) {
+        me.save();
+    }
     // keys that came along from another PC are locked to this one again
     let locked = me.with(|d| {
         let mut n = 0;
@@ -786,6 +836,7 @@ impl Asisten {
     fn take(&self, owner: &str, v: &Value, news: bool) {
         let bot = self.bot();
         let now = crate::email::now_ms();
+        let person = self.person();
         let mut rooms = self.rooms.lock().unwrap();
         for (id, r) in v["rooms"]["join"].as_object().into_iter().flatten() {
             let room = rooms.entry(id.clone()).or_default();
@@ -824,12 +875,20 @@ impl Asisten {
                 if e["type"] == "m.room.message" {
                     room.last = room.last.max(at);
                 }
-                if !news || room.talk || now - at > NEWS {
+                if !news || room.talk || room.broadcast() || now - at > NEWS {
                     continue;
                 }
                 let who = e["sender"].as_str().unwrap_or("");
+                let called = [
+                    person.clone(),
+                    room.people.get(owner).cloned().unwrap_or_default(),
+                ];
                 if let Some(l) = self
                     .line(e, who, owner, &room.people)
+                    .map(|l| Line {
+                        me: who != owner && names(&e["content"], owner, &called),
+                        ..l
+                    })
                     .filter(|l| !read::a_code(&l.text))
                 {
                     // an edit takes the place of what it changes
@@ -838,6 +897,7 @@ impl Asisten {
                         let id = of["event_id"].as_str().unwrap_or("");
                         if let Some(old) = room.fresh.iter_mut().find(|f| f.event == id) {
                             old.text = l.text;
+                            old.me |= l.me;
                         }
                         continue;
                     }
@@ -952,6 +1012,7 @@ impl Asisten {
             text,
             event: e["event_id"].as_str().unwrap_or("").into(),
             file: talk::file_in(c),
+            me: false,
         })
     }
 
@@ -1045,9 +1106,13 @@ impl Asisten {
                     .collect();
                 let n = known.len().saturating_sub(12);
                 known.drain(..n);
-                (d.may_read(&id), d.chat(&id), known, String::new())
+                (
+                    d.may_read(&id),
+                    d.chat(&id),
+                    known,
+                    d.settings.owner.clone(),
+                )
             });
-            let _ = owner;
             let r = rooms.get_mut(&id)?;
             let n = r.fresh.len().min(25);
             let new: Vec<Line> = r.fresh.drain(..n).collect();
@@ -1068,7 +1133,12 @@ impl Asisten {
                 && new
                     .iter()
                     .any(|l| l.file.is_some() || read::link_in(&l.text).is_some());
-            if !may || !closed && !read::worth(&new, &c.kind) {
+            // a group in which nobody named the person: nothing of it is noted, so the model is not woken for it either
+            let group = r.group(&owner);
+            let called = new.iter().any(|l| l.me)
+                || new.iter().any(|l| l.who == "Saya") && r.before.iter().any(|l| l.me);
+            let theirs = group && !called && known.is_empty() && c.kind != "kerja";
+            if !may || theirs || !closed && !read::worth(&new, &c.kind) {
                 if may {
                     keep(r, &new);
                 }
@@ -1077,7 +1147,7 @@ impl Asisten {
             let b = Batch {
                 kind: c.kind,
                 client: c.client,
-                group: r.people.len() > 2,
+                group,
                 now: crate::email::now_ms(),
                 known,
                 before: r.before.iter().cloned().collect(),
@@ -1444,6 +1514,41 @@ fn text_of(c: &Value) -> Option<String> {
 mod tests {
     use super::lists::Work;
     use super::*;
+
+    #[test]
+    fn groups_mentions_and_broadcasts() {
+        let room = |l: &[&str]| Room {
+            people: l.iter().map(|u| (u.to_string(), String::new())).collect(),
+            ..Room::default()
+        };
+        let me = "@dedy:home.lan";
+        assert!(!room(&[me, "@whatsapp_62811:home.lan", "@whatsappbot:home.lan"]).group(me));
+        assert!(!room(&[me, "@rina:home.lan"]).group(me));
+        assert!(room(&[
+            me,
+            "@whatsapp_62811:home.lan",
+            "@whatsapp_62812:home.lan",
+            "@whatsappbot:home.lan"
+        ])
+        .group(me));
+        assert!(
+            a_broadcast("WhatsApp Status Broadcast") && a_broadcast("Keluarga Broadcast List (WA)")
+        );
+        assert!(!a_broadcast("Tim Broadcasting UI"));
+        let called = ["Dedy".to_string(), "Dedy Van Hauten".to_string()];
+        let says = |c: Value| names(&c, me, &called);
+        assert!(says(
+            json!({"body": "tolong ya", "m.mentions": {"user_ids": [me]}})
+        ));
+        assert!(says(json!({"body": "@Dedy Van Hauten besok bisa?"})));
+        assert!(
+            !says(json!({"body": "besok Dedy bisa?"}))
+                && !says(json!({"body": "@dedyan besok bisa?"}))
+        );
+        assert!(!says(
+            json!({"body": "@all rapat", "m.mentions": {"room": true}})
+        ));
+    }
 
     #[test]
     fn a_morning() {

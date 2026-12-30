@@ -31,6 +31,7 @@ fn lines(v: &Value, day: &str) -> Vec<Line> {
                 }),
                 who: l[1].as_str().unwrap_or("").into(),
                 text: l[2].as_str().unwrap_or("").into(),
+                me: l[2].as_str().unwrap_or("").contains("@Dedy"),
                 ..Line::default()
             }
         })
@@ -52,6 +53,11 @@ fn known(v: &Value) -> Vec<Item> {
             ..Item::default()
         })
         .collect()
+}
+
+/// ASISTEN_PIKIR=0: without thinking, for the models that do
+fn thinks() -> bool {
+    !std::env::var("ASISTEN_PIKIR").is_ok_and(|v| v == "0")
 }
 
 /// a chat to measure with
@@ -220,7 +226,9 @@ fn questions(mind: &Mind, file: &str) -> i32 {
             println!("\n(every day this is done without the model: {o:?})");
         }
         for round in 0..12 {
-            let mut b = json!({"messages": msgs, "chat_template_kwargs": {"enable_thinking": false}, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
+            let mut b =
+                json!({"messages": msgs, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
+            mind.may_think(&mut b);
             if round < 11 {
                 b["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
@@ -548,6 +556,7 @@ fn pack(a: &[String]) -> i32 {
         full(dir).join("mesin.log"),
         9428,
     );
+    e.think(thinks());
     // "file:<name>": a model that is not one of ours yet, already in the folder
     if !id.starts_with("file:") {
         if let Err(why) = e.fetch(id) {
@@ -660,6 +669,7 @@ pub fn main(args: &[String]) -> i32 {
         key: std::env::var("ASISTEN_KEY").unwrap_or_default(),
         model: std::env::var("ASISTEN_MODEL").unwrap_or_default(),
         local: std::env::var("ASISTEN_KEY").is_err(),
+        thinks: thinks(),
     };
     if args.get(2).is_some_and(|a| a == "--balas") {
         return replies(&mind);
@@ -691,6 +701,7 @@ fn online(models: &str) -> i32 {
             key: key.clone(),
             model: model.clone(),
             local: false,
+            thinks: false,
         };
         println!("\n######## {model}");
         let mut before: Option<(String, String)> = None;

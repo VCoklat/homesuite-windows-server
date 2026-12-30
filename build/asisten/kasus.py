@@ -25,7 +25,7 @@ case("wishlist dari pasangan", [["08:12", "Sayang", "sayang liat deh https://www
      ["08:20", "Saya", "wah iya bagus, yukk"]], [dict(jenis="tempat", kata=["lembang"], tanggal="")], chat="Sayang", jenis="pasangan")
 case("obrolan biasa", [["08:00", "Budi", "wkwkwk iya bener banget, kemarin parah macetnya sampe 3 jam"], ["08:01", "Saya", "haha sabar bro"]])
 case("ajakan yang ditolak", [["08:00", "Rian", "bro futsal yuk ntar malem jam 8"], ["08:05", "Saya", "aduh gabisa bro, lagi banyak kerjaan"], ["08:06", "Rian", "oke next time"]])
-case("lomba dari poster", [["07:30", "Info Kampus", "🏆 LOMBA KARYA TULIS ILMIAH NASIONAL 2027 🏆\nTema: Inovasi AI untuk Indonesia Emas\nPendaftaran: 1 - 20 Januari 2027\nPengumpulan karya: 31 Januari 2027\nHadiah total Rp25 juta\nBiaya Rp75.000/tim\nDaftar: https://lktin.ui.ac.id"]],
+case("lomba dari poster", [["07:30", "Info Kampus", "@Dedy cocok nih buat kamu\n🏆 LOMBA KARYA TULIS ILMIAH NASIONAL 2027 🏆\nTema: Inovasi AI untuk Indonesia Emas\nPendaftaran: 1 - 20 Januari 2027\nPengumpulan karya: 31 Januari 2027\nHadiah total Rp25 juta\nBiaya Rp75.000/tim\nDaftar: https://lktin.ui.ac.id"]],
      [dict(jenis="peluang", kata=["karya tulis|lkti"], batas="2027-01-20")], chat="Grup Info Lomba", grup=True)
 case("tugas dari klien", [["08:30", "Ko Max", "Ded tolong revisi mockup halaman booking ya, warnanya ganti biru. Rabu harus udah jadi soalnya mau saya presentasiin"], ["08:41", "Saya", "ok ko siap"]],
      [dict(jenis="tugas", kata=["mockup|booking"], batas="2026-12-30")], chat="Ko Max", jenis="kerja", klien="JnJ Dental")
@@ -48,7 +48,7 @@ case("zoom dengan tautan", [["07:00", "HR Gojek", "Halo Dedy, interview user dij
 case("belum dijawab", [["08:00", "Yoga", "bro minggu depan ngopi yuk, lo bisanya kapan?"]])
 case("dua hal sekaligus", [["08:00", "Prof. Sudarma", "Dedy, revisi paper tolong dikirim paling lambat 30 Desember. Lalu bimbingan kita Senin 4 Januari jam 13.00 di ruang dosen."], ["08:10", "Saya", "Baik Prof, terima kasih"]],
      [dict(jenis="tugas", kata=["paper|revisi"], batas="2026-12-30"), plan("2027-01-04", "13:00", "bimbingan")], chat="Prof. Sudarma")
-case("beasiswa", [["07:00", "Grup Riset AI", "Info: Google PhD Fellowship 2027 dibuka, deadline 10 April 2027. Detail di https://research.google/programs-and-events/phd-fellowship/"]],
+case("beasiswa", [["07:00", "Grup Riset AI", "@Dedy Info: Google PhD Fellowship 2027 dibuka, deadline 10 April 2027. Detail di https://research.google/programs-and-events/phd-fellowship/"]],
      [dict(jenis="peluang", kata=["fellowship|google"], batas="2027-04-10")], chat="Grup Riset AI", grup=True)
 case("jam setengah", [["08:00", "Mama", "besok anter mama ke pasar ya jam setengah 7 pagi"], ["08:01", "Saya", "iya ma"]], [plan("2026-12-26", "06:30", "pasar")], chat="Mama")
 case("sudah lewat", [["08:00", "Budi", "kemarin rapat RT jam 7 malam rame banget, lu ga dateng ya"], ["08:03", "Saya", "iya lagi di luar kota"]])
@@ -58,7 +58,11 @@ case("hari yang sama", [["07:00", "Agus Teknisi", "Pak, teknisi AC datang hari i
 case("acara beberapa hari", [["07:00", "Panitia ICACSIS", "Dear Mr. Dedy, your paper has been accepted. The conference will be held in Bali, 15-17 January 2027. Registration deadline: 5 January 2027."], ["07:20", "Saya", "Thank you, I will attend"]],
      [plan("2027-01-15", None, "konferensi|conference|icacsis")], chat="Panitia ICACSIS")
 case("grup, orang lain yang diminta", [["08:00", "Pak RT", "Mohon Pak Hendra siapkan tenda untuk Sabtu ya"], ["08:02", "Pak Hendra", "siap pak"]], chat="Warga RT 05", grup=True)
-case("undangan rapat grup", [["08:00", "Pak RT", "Bapak/Ibu, rapat warga Minggu 27 Desember pukul 19.30 di balai RW, mohon hadir."]], [plan("2026-12-27", "19:30", "rapat|warga")], chat="Warga RT 05", grup=True)
+case("undangan grup tanpa menyebut", [["08:00", "Pak RT", "Bapak/Ibu, kerja bakti Minggu 27 Desember pukul 07.00 di lapangan, mohon hadir."]], chat="Warga RT 05", grup=True)
+case("cerita orang tentang dirinya", [["08:00", "Marla", "aku besok pulang dulu ya ke apartemen, capek banget"], ["08:01", "Saya", "iya hati2"]], chat="Marla")
+case("digeser oleh orang yang sama", [["08:00", "PZ", "ketemunya jadi selasa aja ya, jam 2 tetep di KFC Cikini"], ["08:02", "Saya", "ok"]], [plan("2026-12-29", "14:00", aksi="ubah", id="p5z1")], chat="PZ",
+     sudah=[dict(id="p5z1", jenis="jadwal", judul="Meetup PZ", tanggal="2026-12-28", jam="14:00", lokasi="KFC Cikini")])
+case("undangan rapat grup", [["08:00", "Pak RT", "@Dedy rapat warga Minggu 27 Desember pukul 19.30 di balai RW, mohon hadir."]], [plan("2026-12-27", "19:30", "rapat|warga")], chat="Warga RT 05", grup=True)
 case("bahasa campur", [["08:00", "Kevin", "bro sat jam 9 gym yok, ketemu di Celebrity Fitness GI"], ["08:01", "Saya", "gas"]], [plan("2026-12-26", None, "gym|fitness")])
 case("kerja, tanpa tugas", [["08:00", "Ko Max", "demo kemarin bagus Ded, tim klinik suka. harga 45jt oke, nanti kontraknya saya kirim"], ["08:05", "Saya", "mantap ko, ditunggu"]], chat="Ko Max", jenis="kerja", klien="JnJ Dental")
 case("tiket perjalanan", [["06:00", "Traveloka", "E-tiket Anda: Kereta Argo Parahyangan, Bandung - Gambir, Senin 28 Des 2026, 05.00 - 07.52. Kode booking 7XK2PQ."]], [plan("2026-12-28", "05:00", "kereta|argo|gambir|jakarta")], chat="Traveloka")

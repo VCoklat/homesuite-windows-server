@@ -153,9 +153,22 @@ pub static PACKS: &[Pack] = &[
         ],
     },
     Pack {
+        id: "nemotron-bolt-e4b",
+        name: "Nemotron 3.5 Bolt E4B",
+        about: "dari NVIDIA, dilatih dari Gemma 4 E4B: paling teliti memakai alat dan mencatat dari chat, bisa melihat gambar. Sedikit lebih besar, jadi bisa lebih lambat di kartu grafis 4 GB",
+        card: 3500,
+        reads: 2950,
+        ram: 0,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/main/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf", 5_060_482_240, "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6"),
+            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/main/mmproj-F16.gguf", 990_373_568, "6bc77b7ac2b62cf61bc86757605e45e39f6345373f0a6b76cc5b1ed97f2e233e"),
+        ],
+    },
+    Pack {
         id: "gemma4-e2b",
         name: "Gemma 4 E2B",
-        about: "lebih kecil dan lebih cepat, untuk PC tanpa kartu grafis; kurang pandai memakai alat",
+        about: "lebih kecil dan lebih cepat, untuk PC tanpa kartu grafis; berpikir dulu sebelum menjawab dan mencatat (bisa dimatikan di atas)",
         card: 1750,
         reads: 1450,
         ram: 0,
@@ -416,6 +429,17 @@ pub struct Engine {
     died: AtomicUsize,
     /// the models are being tried: another one in between would end the trial, as if the graphics card had failed
     trying: AtomicBool,
+    /// the person lets a model think that does it well
+    thinks: AtomicBool,
+}
+
+/// Models that note and answer better when they think first, and are quick enough for it.
+fn better_thinking(model: &str) -> bool {
+    model
+        .to_lowercase()
+        .replace('_', "-")
+        .contains("gemma4-e2b")
+        || model.to_lowercase().contains("gemma-4-e2b")
 }
 
 impl Engine {
@@ -456,6 +480,7 @@ impl Engine {
             used: AtomicU64::new(0),
             died: AtomicUsize::new(0),
             trying: AtomicBool::new(false),
+            thinks: AtomicBool::new(false),
         })
     }
 
@@ -618,7 +643,12 @@ impl Engine {
             key: self.key.clone(),
             model: self.state().model,
             local: true,
+            thinks: self.thinks.load(Ordering::Relaxed) && better_thinking(&self.state().model),
         }
+    }
+
+    pub fn think(&self, on: bool) {
+        self.thinks.store(on, Ordering::Relaxed);
     }
 
     /// the running model, started if need be. Blocks.

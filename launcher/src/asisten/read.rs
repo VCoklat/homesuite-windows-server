@@ -11,7 +11,7 @@ use crate::util::date_of;
 
 const RULES: &str = include_str!("catat.txt");
 const WORK: &str = include_str!("catat-kerja.txt");
-const GROUP: &str = "- Ini grup. Permintaan kepada orang lain, atau kepada semua orang tanpa dijawab {nama}, bukan tugas {nama}. Undangan untuk semua anggota adalah jadwalnya.\n";
+const GROUP: &str = "- Ini grup. Catat hanya yang ditujukan kepada {nama}, yaitu pesan yang menyebutnya dengan @. Permintaan, undangan, dan info untuk orang lain atau untuk semua anggota tidak dicatat.\n";
 const ORDER: &str = "- Ini bukan chat, melainkan perintah langsung dari {nama} untuk mencatat. Semua yang ia sebut dicatat: acara dan janji sebagai \"jadwal\", hal yang harus dikerjakan sebagai \"tugas\", tempat sebagai \"tempat\".\n";
 pub const FORM: &str = include_str!("catat-skema.json");
 
@@ -25,6 +25,8 @@ pub struct Line {
     pub event: String,
     /// a picture, voice message, video or document that was not opened yet
     pub file: Option<super::talk::File>,
+    /// it names the person ("@Dedy")
+    pub me: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -34,7 +36,7 @@ pub struct Batch {
     /// "pasangan", "kerja" or nothing
     pub kind: String,
     pub client: String,
-    /// more than two people
+    /// more than two people: only what names the person is noted
     pub group: bool,
     /// not a chat: the person told the assistant to write this down
     pub order: bool,
@@ -454,6 +456,59 @@ fn no_name(title: &str) -> bool {
     words(title).iter().all(|w| ANY.contains(&w.as_str()))
 }
 
+/// The other one tells what they do themself, "aku pulang dulu ya", "otw kos": nothing that the person has to go to.
+fn about_self(s: &str) -> bool {
+    static SELF: OnceLock<Regex> = OnceLock::new();
+    static BOTH: OnceLock<Regex> = OnceLock::new();
+    let t = s.to_lowercase();
+    SELF.get_or_init(|| {
+        Regex::new(r"\b(?:aku|ak|saya|sy|gue|gua|gw)\s+(?:\S+\s+){0,2}?(?:pulang|balik|berangkat|jalan|jalan2|jalan-jalan|pergi|otw|sampai|sampe|nyampe|tidur|mandi|istirahat|ke)\b|^\W*(?:otw|on the way|pulang|udah sampai|udah sampe|sudah sampai)\b").unwrap()
+    })
+    .is_match(&t)
+        && !BOTH
+            .get_or_init(|| {
+                Regex::new(r"\b(?:kita|kamu|km|kmu|lo|lu|yuk|yuks|yok|ayo|bareng|ikut|temenin|temani|jemput|anter|antar|anterin|antarkan|sama-sama|bertemu|ketemu|ketemuan|tolong|minta|mas|pak|bu|kak|bang|ko)\b").unwrap()
+            })
+            .is_match(&t)
+}
+
+/// "Pulang", "Jalan-jalan": by itself that tells nobody what to do
+fn says_little(title: &str) -> bool {
+    const ANY: &[&str] = &[
+        "pulang",
+        "jalan",
+        "jalan2",
+        "pergi",
+        "keluar",
+        "main",
+        "ketemu",
+        "bertemu",
+        "kumpul",
+        "istirahat",
+        "tidur",
+        "perjalanan",
+        "acara",
+        "kegiatan",
+        "rencana",
+        "agenda",
+        "lagi",
+        "mau",
+    ];
+    words(title).iter().all(|w| ANY.contains(&w.as_str()))
+}
+
+/// a time that was said in words only
+fn part_of_day(s: &str) -> bool {
+    let l = words(s);
+    [
+        "pagi", "siang", "sore", "malam", "malem", "magrib", "maghrib", "isya", "subuh", "dzuhur",
+        "zuhur", "ashar", "asar", "tengah", "noon", "morning", "evening", "tonight", "sepulang",
+        "nanti", "ntar", "sekarang",
+    ]
+    .iter()
+    .any(|w| l.iter().any(|x| x == w))
+}
+
 /// Does somebody say that they are late?
 fn runs_late(s: &str) -> bool {
     let l = words(s);
@@ -541,6 +596,18 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
                 "n/a",
                 "\"\"",
                 "kosong",
+                "tidak spesifik",
+                "tidak jelas",
+                "tidak tertulis",
+                "tidak diketahui",
+                "tidak ditentukan",
+                "belum jelas",
+                "belum ditentukan",
+                "belum disebut",
+                "belum disebutkan",
+                "belum diketahui",
+                "unknown",
+                "tba",
             ]
             .contains(&t.to_lowercase().as_str())
             {
@@ -557,6 +624,10 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             lines = lines_of(&b.new, &s("judul"));
         }
         if lines.is_empty() {
+            // neither its quotation nor its name stands in any message: made up
+            if !b.order && s("aksi") != "ubah" && s("aksi") != "batal" {
+                continue;
+            }
             lines = (0..b.new.len()).collect();
         }
         let said: String = lines
@@ -565,6 +636,16 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             .collect::<Vec<_>>()
             .join("\n");
         let written = At::ms(b.new[lines[0]].at).day;
+        // in a group only what names the person, what the same one adds to it, and what the person answers to it
+        let for_me = |i: &usize| {
+            let l = &b.new[*i];
+            let named = |n: &Line| {
+                n.me && (n.who == l.who || l.who == "Saya") && (n.at - l.at).abs() < 600_000
+            };
+            l.me || b.new.iter().any(named) || l.who == "Saya" && b.before.iter().any(|n| n.me)
+        };
+        let not_mine = b.group && !b.order && !lines.iter().any(for_me);
+        let theirs = !b.order && lines.iter().all(|i| b.new[*i].who != "Saya");
         // somebody else was asked by name, in a group
         let asked = said.to_lowercase();
         let whom = s("siapa").to_lowercase();
@@ -624,7 +705,14 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
                 what = What::Cancel;
             }
         }
-        if item.title.is_empty() && what == What::New {
+        if what == What::New && (item.title.is_empty() || not_mine) {
+            continue;
+        }
+        if what == What::New
+            && theirs
+            && matches!(kind, Kind::Plan | Kind::Task)
+            && about_self(&said)
+        {
             continue;
         }
         // a task has a day by which it is done, not one on which it is
@@ -674,7 +762,11 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
             if kind == Kind::Plan && !same_clock(&item.time, m, &said) {
                 item.time = At { day: 0, min: m }.clock();
             }
-        } else if named.is_empty() && b.new.iter().any(|l| At::ms(l.at).clock() == item.time) {
+        } else if named.is_empty()
+            && (b.new.iter().any(|l| At::ms(l.at).clock() == item.time)
+                // nobody named a time either: "00:00 sampai 23:59" is no time
+                || !b.order && !part_of_day(&all_new) && !part_of_day(&before) && dates::times_in(&before).is_empty())
+        {
             item.time.clear();
         }
         // "I am ten minutes late" is no appointment, and does not move one
@@ -696,6 +788,17 @@ pub fn answer(b: &Batch, v: &Value) -> (Vec<Found>, String) {
         }
         if kind == Kind::Plan {
             item.due.clear();
+        }
+        let spoke = b.new.iter().any(|l| l.who == "Saya");
+        if what == What::New
+            && kind == Kind::Plan
+            && theirs
+            && !spoke
+            && item.time.is_empty()
+            && item.place.is_empty()
+            && says_little(&item.title)
+        {
+            continue;
         }
         if kind == Kind::Chance && item.date == item.due {
             item.date.clear();
@@ -844,6 +947,86 @@ mod tests {
         assert!(!no_name("Curug Cimahi") && !no_name("Makan di Ikkudo Ichi"));
     }
 
+    /// what is made of one answer of the model
+    fn noted(b: &Batch, note: Value) -> Vec<Item> {
+        let l = answer(b, &json!({"catatan": [note]})).0;
+        l.into_iter().map(|f| f.item).collect()
+    }
+
+    #[test]
+    fn a_group_that_does_not_name_the_person() {
+        let mut b = Batch {
+            owner: "Dedy".into(),
+            now: line("", "").at,
+            group: true,
+            new: vec![line("Pak RT", "Rapat warga besok jam 19.30 di balai RW")],
+            ..Batch::default()
+        };
+        let n = json!({"kutipan": "Rapat warga besok jam 19.30", "aksi": "baru", "jenis": "jadwal", "judul": "Rapat warga", "tanggal": "2026-12-26", "jam": "19:30"});
+        assert!(noted(&b, n.clone()).is_empty());
+        // named in the next message of the same one
+        b.new.push(Line {
+            me: true,
+            ..line("Pak RT", "@Dedy tolong datang ya")
+        });
+        assert_eq!(noted(&b, n.clone()).len(), 1);
+        // somebody else is named for something else: that is not this one's
+        b.new[1].who = "Bu Ani".into();
+        assert!(noted(&b, n.clone()).is_empty());
+        b.group = false;
+        assert_eq!(noted(&b, n).len(), 1);
+    }
+
+    #[test]
+    fn what_was_not_said_is_not_noted() {
+        let b = |who: &str, text: &str| Batch {
+            owner: "Dedy".into(),
+            now: line("", "").at,
+            new: vec![line(who, text)],
+            ..Batch::default()
+        };
+        let n = |quote: &str, title: &str, time: &str, place: &str| json!({"kutipan": quote, "aksi": "baru", "jenis": "jadwal", "judul": title, "tanggal": "2026-12-26", "jam": time, "sampai_jam": "23:59", "lokasi": place});
+        let t = "besok ke Bandung sama kamu ya, nginep di rumah tante";
+        let l = noted(
+            &b("Rina", t),
+            n(t, "Perjalanan ke Bandung", "00:00", "tidak spesifik"),
+        );
+        assert_eq!(
+            (
+                l[0].time.as_str(),
+                l[0].until_time.as_str(),
+                l[0].place.as_str()
+            ),
+            ("", "", "")
+        );
+        for (t, title) in [
+            ("aku besok mau pulang dulu ke apartemen", "Pulang"),
+            ("besok aku jalan-jalan", "Jalan-jalan"),
+            ("otw kos nih, besok lanjut", "Kos"),
+        ] {
+            assert!(
+                noted(&b("Marla", t), n(t, title, "", "Kos")).is_empty(),
+                "{t}"
+            );
+        }
+        for t in [
+            "besok aku jemput kamu jam 7 ya",
+            "besok kita pulang bareng jam 5 sore",
+        ] {
+            assert_eq!(
+                noted(&b("Marla", t), n(t, "Pulang bareng", "", "Kos")).len(),
+                1,
+                "{t}"
+            );
+        }
+        // neither its quotation nor its title was written by anybody
+        assert!(noted(
+            &b("Marla", "besok jam 3 rapat ya"),
+            n("ketemu Peter", "Ketemu Peter", "15:00", "KFC")
+        )
+        .is_empty());
+    }
+
     #[test]
     fn somebody_who_is_late_moves_nothing() {
         let b = Batch {
@@ -874,10 +1057,10 @@ mod tests {
             owner: "Dedy".into(),
             group: true,
             now: line("", "").at,
-            new: vec![line(
-                "Pak RT",
-                "Mohon Pak Hendra siapkan tenda untuk Sabtu ya",
-            )],
+            new: vec![Line {
+                me: true,
+                ..line("Pak RT", "Mohon Pak Hendra siapkan tenda untuk Sabtu ya")
+            }],
             ..Batch::default()
         };
         let one = |who: &str, kind: &str| {

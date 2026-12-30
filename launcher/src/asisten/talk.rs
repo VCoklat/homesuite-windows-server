@@ -2451,10 +2451,10 @@ impl Asisten {
             fit(&mut msgs, room_for);
             let mut body = json!({"messages": msgs});
             if mind.local {
-                body["chat_template_kwargs"] = json!({"enable_thinking": false});
                 body["temperature"] = json!(0.4);
                 body["top_p"] = json!(0.9);
                 body["max_tokens"] = json!(ctx / 5);
+                mind.may_think(&mut body);
             }
             // at the end it has to say something
             if round + 1 < most && !tools.is_empty() {

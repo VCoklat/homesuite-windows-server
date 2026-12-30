@@ -328,6 +328,8 @@ pub struct Settings {
     pub styles: bool,
     /// says under a WhatsApp message that the assistant sent it
     pub signs: bool,
+    /// a model that can (Gemma 4 E2B) thinks for a moment before it answers or notes something
+    pub thinks: bool,
 }
 
 impl Default for Settings {
@@ -359,6 +361,7 @@ impl Default for Settings {
             suggests: false,
             styles: true,
             signs: true,
+            thinks: true,
         }
     }
 }
@@ -551,6 +554,25 @@ impl Data {
             i.changed = now;
             return Some(Change::Changed(i.id.clone()));
         }
+        // the same one says it anew, a day or two later or earlier: it moved. Not what was said in the same breath.
+        let told = Item {
+            source: Some(src.clone()),
+            ..n.clone()
+        };
+        let today = At::ms(now).day;
+        if let Some(i) = self
+            .items
+            .iter_mut()
+            .rev()
+            .find(|i| i.changed != now && moved(i, &told, today))
+        {
+            if !i.take(n, true) {
+                return None;
+            }
+            i.source = Some(src);
+            i.changed = now;
+            return Some(Change::Changed(i.id.clone()));
+        }
         let id = self.new_id();
         self.items.push(Item {
             id: id.clone(),
@@ -561,6 +583,39 @@ impl Data {
             ..f.item
         });
         Some(Change::Added(id))
+    }
+
+    /// Puts together what was noted twice, and takes out what came from a WhatsApp status. True: something changed.
+    pub fn tidy(&mut self, now: i64) -> bool {
+        let n = self.items.len();
+        self.items.retain(|i| {
+            i.hand
+                || !i
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| super::a_broadcast(&s.chat))
+        });
+        let today = At::ms(now).day;
+        let mut at = 0;
+        while at < self.items.len() {
+            let new = self.items[at].clone();
+            let old = self.items[..at].iter().position(|o| {
+                new.open()
+                    && !new.hand
+                    && o.made != new.made
+                    && (moved(o, &new, today) || once_more(o, &new))
+            });
+            match old {
+                Some(o) => {
+                    self.items[o].take(&new, true);
+                    self.items[o].source = new.source;
+                    self.items[o].changed = now;
+                    self.items.remove(at);
+                }
+                None => at += 1,
+            }
+        }
+        n != self.items.len()
     }
 
     /// what is to be said now about what comes, each once
@@ -636,6 +691,67 @@ impl Data {
     }
 }
 
+/// from the same person: the same chat, and in a group the same one in it; or the same name in another chat
+fn same_person(a: &Item, b: &Item) -> bool {
+    let (Some(a), Some(b)) = (&a.source, &b.source) else {
+        return false;
+    };
+    let mine = |s: &str| s.is_empty() || s == "Saya";
+    if a.room == b.room {
+        return a.who == b.who || mine(&a.who) || mine(&b.who);
+    }
+    a.who == b.who && !mine(&a.who) && a.who != "Seseorang"
+}
+
+/// the same thing on the same day
+fn once_more(o: &Item, n: &Item) -> bool {
+    o.open()
+        && !o.hand
+        && o.kind == n.kind
+        && same_person(o, n)
+        && (&o.date, &o.due) == (&n.date, &n.due)
+        && alike(&o.title, &n.title) > 0.6
+}
+
+/// Is `n` what the same person said of `o` before, now on another day less than a week away? A week or more apart it is
+/// another one (a meeting that comes every Monday), and so it is where they say "juga" or "lagi".
+fn moved(o: &Item, n: &Item, today: i64) -> bool {
+    let day = |i: &Item| i.day();
+    let (Some(was), Some(is)) = (day(o), day(n)) else {
+        return false;
+    };
+    let also = n.source.as_ref().is_some_and(|s| {
+        let t = s.text.to_lowercase();
+        [
+            "juga",
+            "lagi",
+            "selain",
+            "satu lagi",
+            "kedua",
+            "dua kali",
+            "tambahan",
+        ]
+        .iter()
+        .any(|w| {
+            t.split(|c: char| !c.is_alphanumeric()).any(|x| x == *w)
+                || w.contains(' ') && t.contains(w)
+        })
+    });
+    let place = o.place.is_empty() || n.place.is_empty() || alike(&o.place, &n.place) > 0.4;
+    o.open()
+        && !o.hand
+        && o.every.is_empty()
+        && matches!(o.kind, Kind::Plan | Kind::Task)
+        && o.kind == n.kind
+        && was != is
+        && (was - is).abs() < 7
+        && was >= today
+        && !also
+        && place
+        && same_person(o, n)
+        && alike(&o.title, &n.title) > 0.6
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -680,6 +796,84 @@ mod tests {
             },
             lines: vec![0],
         }
+    }
+
+    #[test]
+    fn what_one_person_moves_is_one_note() {
+        let day = |d: &str| dates::day_of(d).unwrap() * 1440 * 60_000;
+        let now = day("2026-12-27");
+        let src = |who: &str, text: &str| Source {
+            room: "!pz".into(),
+            chat: "PZ".into(),
+            who: who.into(),
+            text: text.into(),
+            ..Source::default()
+        };
+        let mut d = Data::default();
+        let mut a = found(Kind::Plan, "Meetup", "2026-12-28", "14:00");
+        a.item.place = "KFC Cikini".into();
+        let Some(Change::Added(id)) = d.put(a, src("PZ", "senin jam 2 di KFC Cikini"), "", now)
+        else {
+            panic!()
+        };
+        let mut b = found(Kind::Plan, "Meetup PZ", "2026-12-29", "14:00");
+        b.item.place = "KFC Cikini, Jakarta Pusat".into();
+        assert_eq!(
+            d.put(b.clone(), src("PZ", "jadinya selasa ya"), "", now + 1),
+            Some(Change::Changed(id.clone()))
+        );
+        assert_eq!((d.items.len(), d.items[0].date.as_str()), (1, "2026-12-29"));
+        // another one, somebody else's, and one a week later stay apart
+        let at = |t: &str| found(Kind::Plan, "Meetup", t, "14:00");
+        assert!(matches!(
+            d.put(at("2026-12-31"), src("PZ", "kamis juga ya"), "", now + 2),
+            Some(Change::Added(_))
+        ));
+        assert!(matches!(
+            d.put(at("2027-01-07"), src("PZ", "kamis depannya"), "", now + 3),
+            Some(Change::Added(_))
+        ));
+        let mut other = src("Rina", "rabu meetup");
+        other.room = "!rina".into();
+        assert!(matches!(
+            d.put(at("2026-12-30"), other, "", now + 4),
+            Some(Change::Added(_))
+        ));
+        assert_eq!(d.items.len(), 4);
+        // two in one message are two
+        let mut e = Data::default();
+        for t in ["2026-12-28", "2026-12-30"] {
+            assert!(matches!(
+                e.put(at(t), src("PZ", "senin dan rabu"), "", now),
+                Some(Change::Added(_))
+            ));
+        }
+        // what was written down twice before
+        let mut o = Data::default();
+        for (n, (t, dt, chat)) in [
+            ("Meetup", "2026-12-28", "PZ"),
+            ("Meetup PZ", "2026-12-29", "PZ"),
+            (
+                "Perjalanan ke Bandung",
+                "2026-12-30",
+                "WhatsApp Status Broadcast",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            o.items.push(Item {
+                id: n.to_string(),
+                source: Some(Source {
+                    chat: chat.into(),
+                    ..src("PZ", "")
+                }),
+                made: n as i64,
+                ..found(Kind::Plan, t, dt, "14:00").item
+            });
+        }
+        assert!(o.tidy(now) && !o.tidy(now));
+        assert_eq!((o.items.len(), o.items[0].date.as_str()), (1, "2026-12-29"));
     }
 
     #[test]

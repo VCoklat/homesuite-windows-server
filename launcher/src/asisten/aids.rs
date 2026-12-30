@@ -39,6 +39,7 @@ impl Online {
             key: key.clone(),
             model,
             local: false,
+            thinks: false,
         };
         Ok(models_of(&self.model).into_iter().map(one).collect())
     }

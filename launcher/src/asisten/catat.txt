@@ -20,5 +20,7 @@ Cara mengisi:
 - "batas": tenggat (batas daftar, batas kirim, deadline), untuk peluang dan tugas. Untuk tugas, hari selesainya ditulis di "batas", bukan di "tanggal".
 - Satu hal satu catatan; beberapa pesan tentang hal yang sama digabung.
 - "judul": pendek dan jelas, tanpa tanggal. "keterangan": satu kalimat hal penting lain (biaya, yang harus dibawa, hadiah), boleh "".
-- Kalau PESAN BARU mengubah sesuatu di SUDAH DICATAT (misalnya digeser), "aksi" "ubah" dengan "id"-nya. Kalau tidak jadi atau dibatalkan, "aksi" "batal" dengan "id"-nya. Selain itu "aksi" "baru" dan "id" "".
+- Orang yang bercerita tentang dirinya sendiri ("aku pulang dulu", "aku otw kos", "besok aku ke Bandung") bukan jadwal atau tugas {nama}.
+- "judul" menyebut hal yang benar-benar tertulis, siapa atau apa, misalnya "Rapat proposal dengan Pak Andi", bukan "Meetup" saja.
+- Kalau PESAN BARU mengubah atau melengkapi sesuatu di SUDAH DICATAT (misalnya digeser, atau jam dan tempatnya baru disebut), "aksi" "ubah" dengan "id"-nya, jangan membuat yang baru untuk hal yang sama. Kalau tidak jadi atau dibatalkan, "aksi" "batal" dengan "id"-nya. Selain itu "aksi" "baru" dan "id" "".
 {grup}{kerja}
