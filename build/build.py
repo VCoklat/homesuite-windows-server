@@ -119,7 +119,7 @@ def part_bin(out, v, args, record):
     os.makedirs(bindir, exist_ok=True)
     win = args.platform == "windows"
     exe = ".exe" if win else ""
-    # the JavaScript runtime of the search engine and of TubeHaus' SABR helper; yt-dlp's challenges have a small one of their own
+    # one JavaScript runtime for everything: the search engine, TubeHaus' SABR helper and yt-dlp's challenges
     bv = v["BUN"]
     # the baseline build runs on older CPUs too (no AVX2 needed)
     name = "bun-windows-x64-baseline" if win else "bun-linux-x64-baseline"
@@ -127,11 +127,6 @@ def part_bin(out, v, args, record):
     unzip_member(blob, "bun" + exe, os.path.join(bindir, "bun" + exe))
     chmod_x(os.path.join(bindir, "bun" + exe))
     record["bun"] = bv
-    qjs = "qjs-windows-x86_64.exe" if win else "qjs-linux-x86_64"
-    with open(os.path.join(bindir, "qjs" + exe), "wb") as o:
-        o.write(fetch(f"https://github.com/quickjs-ng/quickjs/releases/download/{v['QUICKJS']}/{qjs}"))
-    chmod_x(os.path.join(bindir, "qjs" + exe))
-    record["quickjs"] = v["QUICKJS"]
 
     for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
                             (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR"),

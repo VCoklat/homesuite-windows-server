@@ -23,8 +23,7 @@ PARTS = [
     ("asisten", [r"apps/asisten"]),
     ("ai", [r"bin/llama"]),
     ("search", [r"apps/search"]),
-    # what yt-dlp solves its puzzles with came later: with bun, so that an update brings it
-    ("bun", [r"bin/bun(\.exe)?", r"bin/qjs(\.exe)?"]),
+    ("bun", [r"bin/bun(\.exe)?"]),
     ("tubehaus", [r"tubehaus", r"redirect"]),
     # yt-dlp changes often (YouTube changes often): its packages are their own part
     ("yt-dlp", [r"python/Lib"]),

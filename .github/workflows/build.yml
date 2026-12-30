@@ -456,7 +456,6 @@ jobs:
           $ok = $true
           & "$r/python/python.exe" -m yt_dlp --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/python/python.exe" -c "import yt_dlp_ejs, Cryptodome, brotli, websockets; print('yt-dlp extras ok')"; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          $q = & "$r/bin/qjs.exe" -e "console.log(6*7)"; if ($q -ne "42") { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           # the assistant's engine, started as the launcher starts it, with a tiny model
