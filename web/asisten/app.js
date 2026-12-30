@@ -428,6 +428,17 @@ async function onPC(body, key, said) {
   lapDoing = '';
   draw(true);
 }
+// the closer look takes the PC some seconds: the page is there before it
+let deepSeen = null, deepAsked = 0;
+async function lookCloser(anew) {
+  deepAsked = Date.now();
+  try {
+    deepSeen = await api(anew ? 'laptop?rinci-baru' : 'laptop?rinci');
+  } catch (e) {
+    if (!(e instanceof Problem)) toast(e.message);
+  }
+  if (part() === 'laptop') draw(true);
+}
 const comma = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
 const TO = { mati: 'Matikan', manual: 'Hanya saat perlu', nyala: 'Nyalakan', otomatis: 'Nyalakan' };
 
@@ -463,14 +474,49 @@ function laptopView() {
   if (told.length) out.push(h('h2', {}, 'Perlu dilihat'), h('div', { class: 'card' }, told.map(one)));
   if (!can.length && !told.length) out.push(h('div', { class: 'card' }, h('p', { class: 'note' }, 'Tidak ada yang perlu dimatikan.')));
   else if (asks) out.push(h('p', { class: 'note' }, 'Untuk layanan, Windows meminta izin di layar laptop: tekan Ya di sana.'));
+  out.push(...closerView(busy));
   if (L.starters.length) out.push(h('h2', {}, L.windows ? 'Ikut menyala bersama Windows' : 'Ikut menyala bersama desktop'), h('div', { class: 'card' }, L.starters.map((s) => h('div', { class: 'row' },
     h('div', { class: 'g' }, h('b', {}, s.title), h('small', {}, [s.keep && 'dilindungi', s.opened && `terakhir dibuka ${ago(s.opened * 1000)}`].filter(Boolean).join(' · '))),
     h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', 'aria-label': `${s.title} ikut menyala`, checked: s.on, disabled: busy || s.keep && s.on, onchange: (e) => onPC({ do: 'ubah', id: s.id, to: e.target.checked ? 'nyala' : 'mati' }, s.id) }), h('i'))))));
   if (L.changes.length) out.push(h('h2', {}, 'Yang sudah diubah'), h('div', { class: 'card' }, L.changes.map((c) => h('div', { class: 'row' },
     h('div', { class: 'g' }, h('b', {}, c.title), h('small', {}, `${ago(c.at * 1000)} · ${c.id.startsWith('daya:') ? 'rencana daya diganti' : `${c.was} → ${c.now}`}`)),
     c.undone ? h('span', { class: 'note' }, 'dikembalikan') : h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => onPC({ do: 'kembalikan', id: c.id, at: c.at }, `k${c.at}${c.id}`, 'Dikembalikan') }, lapDoing === `k${c.at}${c.id}` ? 'Sebentar…' : 'Kembalikan')))));
-  out.push(h('div', { class: 'acts', style: 'margin:18px auto 0' }, h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => { lookAtPC(true); draw(true); } }, lapDoing === 'baru' ? 'Memeriksa…' : 'Periksa ulang'), h('a', { class: 'btn', href: '/' }, 'Tanya asisten')),
+  out.push(h('div', { class: 'acts', style: 'margin:18px auto 0' }, h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => { lookAtPC(true); lookCloser(true); draw(true); } }, lapDoing === 'baru' ? 'Memeriksa…' : 'Periksa ulang'), h('a', { class: 'btn', href: '/' }, 'Tanya asisten')),
     h('p', { class: 'note' }, 'Pemakaian diamati di laptop ini saja. Catatan 14 hari hanya dipakai untuk memberi saran, tidak ditampilkan. Yang dibutuhkan Windows, jaringan, suara, keamanan, dan VH Suite dilindungi. Tidak ada yang berubah sebelum Anda menekan tombolnya.'));
+  return out;
+}
+
+const unfolded = new Set();   // stays so when the page is drawn anew
+const HEALTH = { Healthy: 'sehat', Warning: 'mulai bermasalah', Unhealthy: 'rusak' };
+function closerView(busy) {
+  if (!off && Date.now() - deepAsked > 60_000 && !lapDoing) lookCloser();
+  const D = deepSeen;
+  if (!D) return off ? [] : [h('h2', {}, 'Isi laptop'), h('div', { class: 'card' }, h('p', { class: 'note' }, 'Memeriksa perangkat, driver, dan perlindungan… beberapa detik.'))];
+  const gigs = (mb) => `${comma(mb / 1024)} GB`, out = [];
+  const row = (title, small, side) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, title), small && h('small', {}, small)), side && h('span', { class: 'note' }, side));
+  if (D.warn.length) out.push(h('h2', {}, 'Perlu dilihat di perangkatnya'), h('div', { class: 'card' }, D.warn.map((w) => h('div', { class: 'in tip' },
+    h('div', { class: 'top' }, h('b', {}, w.title)), h('div', {}, w.what),
+    h('div', { class: 'acts' }, h('button', { class: 'btn plain', type: 'button', disabled: busy, onclick: () => { D.warn = D.warn.filter((x) => x !== w); onPC({ do: 'biarkan', id: w.id }, 'x'); } }, 'Mengerti'))))));
+  const m = D.memory, sticks = D.sticks.map((s) => s.mb ? `${s.slot}: ${gigs(s.mb)} ${s.kind}${s.speed ? ` ${s.speed} MT/s` : ''}${s.maker ? `, ${s.maker}` : ''}` : `${s.slot}: kosong`).join(' · ');
+  out.push(h('h2', {}, 'Isi laptop'), h('div', { class: 'card' },
+    row(D.cpu || 'Prosesor', `${D.cores} inti logis`),
+    D.gpus.map((g, i) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, g.name), h('small', {}, [g.mb && gigs(g.mb), g.driver && `driver ${g.driver}`, g.date].filter(Boolean).join(' · ')),
+      D.drivers[i].what && h('small', {}, D.drivers[i].what)), D.drivers[i].at && h('a', { class: 'btn', href: D.drivers[i].at, target: '_blank', rel: 'noopener' }, 'Driver resmi'))),
+    row(`RAM ${gigs(m.total)}`, sticks, `${gigs(m.free)} bebas`),
+    m.limit > 0 && row('Memori yang dipesan program', `batasnya ${gigs(m.limit)}; dipegang driver ${gigs(m.drivers)}`, gigs(m.promised)),
+    D.disks.map((d) => row(d.name || 'Disk', [d.kind !== 'Unspecified' && d.kind, d.size && gigs(d.size / 1048576), HEALTH[d.health] && `kondisi ${HEALTH[d.health]}`].filter(Boolean).join(' · '))),
+    D.drives.map((d) => row(`Disk ${d.name}`, `dari ${gigs(d.total / 1048576)}`, `${gigs(d.free / 1048576)} bebas`)),
+    D.windows && h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, 'File sementara'), h('small', {}, `sekitar ${gigs(D.temp)}. Pembersih Windows terbuka di layar laptop; VH Suite tidak menghapus apa pun.`)),
+      h('button', { class: 'btn', type: 'button', disabled: busy, onclick: () => onPC({ do: 'bersihkan' }, 'x', 'Terbuka di layar laptop') }, 'Buka pembersih'))));
+  if (!D.windows) return out;
+  const g = D.guard;
+  out.push(h('h2', {}, 'Perlindungan'), h('div', { class: 'card' }, g.others.length ? row(g.others.join(', '), 'antivirus yang aktif') : !g.known ? h('p', { class: 'note' }, 'Status antivirus tidak bisa dibaca.')
+    : row(`Microsoft Defender ${g.on && g.live ? 'nyala' : 'mati'}`, [g.list_days != null && `daftar virus ${g.list_days ? `${g.list_days} hari lalu` : 'hari ini'}`, g.scan_days != null ? `diperiksa ${g.scan_days ? `${g.scan_days} hari lalu` : 'hari ini'}` : 'belum pernah diperiksa'].filter(Boolean).join(' · '))));
+  if (D.talks.length) out.push(h('h2', {}, 'Tersambung ke jaringan'), h('p', { class: 'note' }, 'Saat ini saja, hanya sambungan TCP. Daftar ini tidak dikirim ke mana pun.'), h('div', { class: 'card' }, D.talks.slice(0, 15).map((t) => h('details', { class: 'in', open: unfolded.has(t.title), ontoggle: (e) => unfolded[e.target.open ? 'add' : 'delete'](t.title) },
+    h('summary', {}, h('b', {}, t.title), ` · ${t.out ? `${t.out} ke internet` : 'tidak ke internet'}`, t.odd && h('span', { style: 'color:var(--bad)' }, ' · perlu dicek')),
+    t.odd && h('div', { class: 'note' }, `Alasannya: ${t.odd.join('; ')}. Belum tentu berbahaya: periksa dengan Windows Security.`),
+    t.to.length > 0 && h('div', { class: 'note' }, `Ke: ${t.to.join(', ')}`),
+    t.open.length > 0 && h('div', { class: 'note' }, `Bisa dihubungi dari jaringan lewat port ${t.open.slice(0, 12).join(', ')}`)))));
   return out;
 }
 

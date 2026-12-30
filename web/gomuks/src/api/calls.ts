@@ -176,7 +176,7 @@ export default class Calls {
 	#chose = false
 	/** made within a press, or it stays silent */
 	#louder?: AudioContext
-	#strong?: { from: MediaStreamAudioSourceNode, look: AnalyserNode }
+	#strong?: { nodes: AudioNode[], look: AnalyserNode }
 	#lostAt = 0
 	#again?: ReturnType<typeof setTimeout>
 	#gone?: ReturnType<typeof setTimeout>
@@ -315,7 +315,9 @@ export default class Calls {
 		this.#audio.play().catch(() => {})
 		try {
 			this.#louder ??= new AudioContext()
-			this.#louder.resume().catch(() => {})
+			// begun within the press, which some browsers want, and still again until it is needed: it would cost battery
+			const louder = this.#louder
+			louder.resume().then(() => this.#strong ? undefined : louder.suspend()).catch(() => {})
 		} catch {
 			// an old browser: as loud as it is
 		}
@@ -325,7 +327,7 @@ export default class Calls {
 	 * the earpiece or stays faint. The player goes on muted: Chrome gives a page nothing of a call that is not played */
 	#boost(on: boolean) {
 		const audio = this.#audio, louder = this.#louder
-		this.#strong?.from.disconnect()
+		this.#strong?.nodes.forEach(node => node.disconnect())
 		this.#strong = undefined
 		const stream = audio?.srcObject as MediaStream | null | undefined
 		if (on && audio && louder && stream?.getAudioTracks().length) {
@@ -334,7 +336,10 @@ export default class Calls {
 			const limit = louder.createDynamicsCompressor(), look = louder.createAnalyser()
 			gain.gain.value = 3
 			from.connect(gain).connect(limit).connect(look).connect(louder.destination)
-			this.#strong = { from, look }
+			this.#strong = { nodes: [from, gain, limit, look], look }
+		} else if (louder?.state === "running") {
+			// not closed: a browser gives a page only a few of them, and the next call uses it again
+			louder.suspend().catch(() => {})
 		}
 		// only once it really runs: better faint than nothing
 		const quiet = () => {
@@ -464,7 +469,7 @@ export default class Calls {
 	/** phones: the loudspeaker or the earpiece. Chrome shows them as microphones, and the sound follows */
 	async loud(on: boolean, chosen = true) {
 		this.#chose ||= chosen
-		if (chosen) {
+		if (chosen && on) {
 			this.#louder?.resume().catch(() => {})
 		}
 		let found = false

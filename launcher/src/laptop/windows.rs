@@ -767,3 +767,266 @@ pub fn as_admin(args: &str) -> Result<u32, String> {
         Ok(code)
     }
 }
+
+// ------------------------------------------------------------------------------------------- a closer look
+#[link(name = "iphlpapi")]
+extern "system" {
+    fn GetExtendedTcpTable(
+        to: *mut c_void,
+        len: *mut u32,
+        sorted: i32,
+        family: u32,
+        class: u32,
+        _r: u32,
+    ) -> u32;
+}
+
+fn tcp(family: u32) -> Vec<u8> {
+    let mut b = vec![0u8; 1 << 15];
+    for _ in 0..4 {
+        let mut n = b.len() as u32;
+        // 5: with the program of each, those that wait too
+        match unsafe { GetExtendedTcpTable(b.as_mut_ptr().cast(), &mut n, 0, family, 5, 0) } {
+            0 => return b,
+            122 => b = vec![0; n as usize + 4096],
+            _ => break,
+        }
+    }
+    vec![]
+}
+
+pub fn lines() -> Vec<super::deep::Line> {
+    let mut l = super::deep::lines(&tcp(2), false);
+    l.extend(super::deep::lines(&tcp(23), true));
+    l
+}
+
+fn reg(root: HKEY, path: &str, name: &str) -> Vec<u8> {
+    let mut n = 0u32;
+    let (p, v) = (wide(path), wide(name));
+    unsafe {
+        if RegGetValueW(
+            root,
+            p.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY,
+            null_mut(),
+            null_mut(),
+            &mut n,
+        ) != ERROR_SUCCESS
+        {
+            return vec![];
+        }
+        let mut b = vec![0u8; n as usize + 2];
+        n = b.len() as u32;
+        if RegGetValueW(
+            root,
+            p.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY,
+            null_mut(),
+            b.as_mut_ptr().cast(),
+            &mut n,
+        ) != ERROR_SUCCESS
+        {
+            return vec![];
+        }
+        b.truncate(n as usize);
+        b
+    }
+}
+
+fn reg_text(root: HKEY, path: &str, name: &str) -> String {
+    let w: Vec<u16> = reg(root, path, name)
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|c| *c != 0)
+        .collect();
+    String::from_utf16_lossy(&w).trim().to_string()
+}
+
+fn subkeys(root: HKEY, path: &str) -> Vec<String> {
+    let mut l = vec![];
+    unsafe {
+        let mut k: HKEY = null_mut();
+        if RegOpenKeyExW(root, wide(path).as_ptr(), 0, KEY_READ, &mut k) != ERROR_SUCCESS {
+            return l;
+        }
+        let mut b = [0u16; 256];
+        for i in 0.. {
+            let mut n = b.len() as u32;
+            if RegEnumKeyExW(
+                k,
+                i,
+                b.as_mut_ptr(),
+                &mut n,
+                std::ptr::null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            ) != ERROR_SUCCESS
+            {
+                break;
+            }
+            l.push(String::from_utf16_lossy(&b[..n as usize]));
+        }
+        RegCloseKey(k);
+    }
+    l
+}
+
+fn sticks() -> Vec<super::deep::Stick> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+    const RSMB: u32 = u32::from_be_bytes(*b"RSMB");
+    let n = unsafe { GetSystemFirmwareTable(RSMB, 0, null_mut(), 0) };
+    let mut b = vec![0u8; n as usize];
+    let n = unsafe { GetSystemFirmwareTable(RSMB, 0, b.as_mut_ptr(), n) } as usize;
+    // eight bytes about the table stand before it
+    if n <= 8 || n > b.len() {
+        return vec![];
+    }
+    super::deep::sticks(&b[8..n])
+}
+
+fn gpus() -> Vec<super::deep::Gpu> {
+    const AT: &str =
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    subkeys(HKEY_LOCAL_MACHINE, AT)
+        .into_iter()
+        .filter(|k| k.len() == 4 && k.chars().all(|c| c.is_ascii_digit()))
+        .filter_map(|k| {
+            let p = format!(r"{AT}\{k}");
+            let t = |n: &str| reg_text(HKEY_LOCAL_MACHINE, &p, n);
+            let mem = reg(HKEY_LOCAL_MACHINE, &p, "HardwareInformation.qwMemorySize");
+            let g = super::deep::Gpu {
+                name: t("DriverDesc"),
+                mb: mem.get(..8).map_or(0, |b| {
+                    u64::from_le_bytes(b.try_into().unwrap_or_default()) >> 20
+                }),
+                driver: t("DriverVersion"),
+                date: t("DriverDate"),
+            };
+            (!g.name.is_empty() && !g.name.starts_with("Microsoft")).then_some(g)
+        })
+        .collect()
+}
+
+fn drives() -> Vec<super::deep::Drive> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    let on = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| on & (1 << i) != 0)
+        .filter_map(|i| {
+            let name = format!("{}:", (b'A' + i) as char);
+            let root = wide(&format!(r"{name}\"));
+            let (mut free, mut total) = (0u64, 0u64);
+            // 3: built in; a stick or a network drive may take long to answer
+            let ok = unsafe {
+                GetDriveTypeW(root.as_ptr()) == 3
+                    && GetDiskFreeSpaceExW(root.as_ptr(), null_mut(), &mut total, &mut free) != 0
+            };
+            ok.then_some(super::deep::Drive { name, total, free })
+        })
+        .collect()
+}
+
+fn memory() -> super::deep::Memory {
+    use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    let mut p: PERFORMANCE_INFORMATION = unsafe { std::mem::zeroed() };
+    let n = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+    if unsafe { GetPerformanceInfo(&mut p, n) } == 0 {
+        return Default::default();
+    }
+    let mb = |pages: usize| (pages as u64 * p.PageSize as u64) >> 20;
+    super::deep::Memory {
+        total: mb(p.PhysicalTotal),
+        free: mb(p.PhysicalAvailable),
+        promised: mb(p.CommitTotal),
+        limit: mb(p.CommitLimit),
+        drivers: mb(p.KernelNonpaged),
+    }
+}
+
+/// only those that somebody set: what the router gives changes with every network
+pub fn dns() -> Vec<String> {
+    let mut l = vec![];
+    for at in [
+        r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
+        r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Interfaces",
+    ] {
+        for k in subkeys(HKEY_LOCAL_MACHINE, at) {
+            let t = reg_text(HKEY_LOCAL_MACHINE, &format!(r"{at}\{k}"), "NameServer");
+            l.extend(
+                t.split([',', ' '])
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    l.sort();
+    l.dedup();
+    l
+}
+
+/// asked with the tools of Windows itself, which need no administrator for this; some seconds
+const ASK: &str = r#"
+$ErrorActionPreference='SilentlyContinue'; $ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$disks=@(Get-PhysicalDisk | ForEach-Object { @{name=[string]$_.FriendlyName;kind=[string]$_.MediaType;size=[uint64]$_.Size;health=[string]$_.HealthStatus} })
+$broken=@(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0' | Where-Object { $_.ConfigManagerErrorCode -ne 45 } | Select-Object -First 12 | ForEach-Object { @{name=[string]$(if($_.Name){$_.Name}else{'perangkat tanpa nama'});code=[int]$_.ConfigManagerErrorCode} })
+$since=(Get-Date).AddDays(-30); $ev=@()
+$ev+=@(Get-WinEvent -MaxEvents 200 -FilterHashtable @{LogName='System';Id=4101;ProviderName='Display';StartTime=$since})
+$ev+=@(Get-WinEvent -MaxEvents 200 -FilterHashtable @{LogName='System';Id=1001;ProviderName='Microsoft-Windows-WER-SystemErrorReporting';StartTime=$since})
+$ev+=@(Get-WinEvent -MaxEvents 200 -FilterHashtable @{LogName='System';Id=41;ProviderName='Microsoft-Windows-Kernel-Power';StartTime=$since})
+$ev+=@(Get-WinEvent -MaxEvents 200 -FilterHashtable @{LogName='System';Id=219;ProviderName='Microsoft-Windows-Kernel-PnP';StartTime=$since})
+$ev+=@(Get-WinEvent -MaxEvents 200 -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WHEA-Logger';Level=1,2,3;StartTime=$since})
+$events=@($ev | Where-Object { $_ } | Group-Object { [string]$_.Id+$_.ProviderName } | ForEach-Object { $e=$_.Group[0]; @{id=[int]$e.Id;from=[string]$e.ProviderName;times=[int]$_.Count;last=[int64]([DateTimeOffset]$e.TimeCreated).ToUnixTimeSeconds()} })
+$g=@{known=$false}; $m=Get-MpComputerStatus
+if($m){ $g=@{known=$true;on=[bool]$m.AntivirusEnabled;live=[bool]$m.RealTimeProtectionEnabled}
+ if($m.AntivirusSignatureLastUpdated){$g.list_days=[int][Math]::Max(0,((Get-Date)-$m.AntivirusSignatureLastUpdated).TotalDays)}
+ $s=@($m.QuickScanEndTime,$m.FullScanEndTime | Where-Object { $_ -and $_.Year -gt 2000 } | Sort-Object -Descending)
+ if($s.Count){$g.scan_days=[int][Math]::Max(0,((Get-Date)-$s[0]).TotalDays)} }
+$g.others=@(Get-CimInstance -Namespace root/SecurityCenter2 AntiVirusProduct | Where-Object { $_.displayName -notmatch 'Defender' -and ($_.productState -band 0x1000) } | ForEach-Object { [string]$_.displayName })
+@{disks=$disks;broken=$broken;events=$events;guard=$g} | ConvertTo-Json -Compress -Depth 5
+"#;
+
+pub fn deep() -> super::deep::Deep {
+    use base64::Engine as _;
+    let b: Vec<u8> = ASK.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let b = base64::engine::general_purpose::STANDARD.encode(b);
+    let t = said(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-EncodedCommand", &b],
+    );
+    let asked = serde_json::from_str(t.trim().trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
+        crate::say!("laptop", "the closer look: {e}: {:.120}", t.trim());
+        Default::default()
+    });
+    super::deep::Deep {
+        cpu: reg_text(
+            HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            "ProcessorNameString",
+        ),
+        cores: super::cores() as u32,
+        sticks: sticks(),
+        gpus: gpus(),
+        drives: drives(),
+        memory: memory(),
+        asked,
+        talks: vec![],
+        dns: dns(),
+        temp: super::deep::size_of(&std::env::temp_dir(), std::time::Duration::from_secs(2)),
+    }
+}
+
+/// Windows' own page that empties the folder for things of a moment; it opens on the screen of the laptop
+pub fn clean() -> Result<(), String> {
+    hidden_command("explorer.exe")
+        .arg("ms-settings:storagesense")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}

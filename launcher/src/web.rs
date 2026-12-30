@@ -391,7 +391,8 @@ pub async fn send_file(
     let mut file_path = path.to_path_buf();
     let mut len = meta.len();
     let mut sent = "";
-    if opts.gzip {
+    // (a picture or a video is never packed: not looked for on the disk each time)
+    if opts.gzip && crate::precompress::compressible(path) {
         // brotli first (smaller), then gzip
         for (ext, name) in [("br", "br"), ("gz", "gzip")] {
             let c = PathBuf::from(format!("{}.{ext}", path.display()));

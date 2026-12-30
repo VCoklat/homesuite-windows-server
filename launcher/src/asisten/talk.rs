@@ -411,7 +411,7 @@ pub fn about_the_pc(text: &str) -> bool {
     .is_match(&t)
         && HOW
             .get_or_init(|| {
-                Regex::new(r"\b(?:lemot|lambat|lelet|berat|panas|kipas|boros|baterai|batre|batere|ram|memori|cpu|prosesor|disk|servis|service|services|layanan|startup|background|latar belakang|jalan sendiri|menyala sendiri|dimatikan|matikan|dimatiin|matiin|debloat|enteng|ringan|optimal|optimalkan|optimasi|performa|sehat|kencang|kenceng)\b").unwrap()
+                Regex::new(r"\b(?:lemot|lambat|lelet|berat|panas|kipas|boros|baterai|batre|batere|ram|memori|cpu|prosesor|disk|servis|service|services|layanan|startup|background|latar belakang|jalan sendiri|menyala sendiri|dimatikan|matikan|dimatiin|matiin|debloat|enteng|ringan|optimal|optimalkan|optimasi|performa|sehat|kencang|kenceng|spek|spesifikasi|driver|driverku|vga|gpu|kartu grafis|antivirus|virus|defender|malware|aman|koneksi|bocor|ssd|hdd)\b").unwrap()
             })
             .is_match(&t)
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::say;
 
-fn compressible(p: &Path) -> bool {
+pub fn compressible(p: &Path) -> bool {
     let s = p.to_string_lossy().replace('\\', "/");
     let ext = p
         .extension()

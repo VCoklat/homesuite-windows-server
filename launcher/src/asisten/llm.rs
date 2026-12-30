@@ -2,6 +2,7 @@
 //! (OpenAI's chat completions). The answer always comes piece by piece, so it can be shown while it grows, and stopped.
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -81,6 +82,22 @@ pub fn ask(
     ask_in_form(mind, body, "", stop, on)
 }
 
+/// closed by the other side before it answered
+fn was_closed(t: &ureq::Transport) -> bool {
+    use std::io::ErrorKind::*;
+    let mut e: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(t);
+    while let Some(x) = e {
+        if let Some(io) = x.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof
+            );
+        }
+        e = x.source();
+    }
+    false
+}
+
 fn ask_in_form(
     mind: &Mind,
     mut body: Value,
@@ -96,27 +113,48 @@ fn ask_in_form(
     } else {
         body["stream_options"] = json!({"include_usage": true});
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
+    let make = |wait| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(15))
+            .timeout_read(Duration::from_secs(wait))
+            .try_proxy_from_env(!mind.local)
+            .build()
+    };
+    // one for all questions to a service: the next one goes over the line that is open already
+    static ONLINE: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = if mind.local {
         // a model on a processor alone reads a long text for minutes before it says a word
-        .timeout_read(Duration::from_secs(if mind.local { 900 } else { 120 }))
-        .try_proxy_from_env(!mind.local)
-        .build();
-    let mut r = agent
-        .post(&format!(
-            "{}/chat/completions",
-            mind.url.trim_end_matches('/')
-        ))
-        .set("content-type", "application/json")
-        .set("accept", "text/event-stream");
-    if !mind.key.is_empty() {
-        r = r.set("authorization", &format!("Bearer {}", mind.key));
-    }
+        make(900)
+    } else {
+        ONLINE.get_or_init(|| make(120)).clone()
+    };
+    let send = |words: &str| {
+        let mut r = agent
+            .post(&format!(
+                "{}/chat/completions",
+                mind.url.trim_end_matches('/')
+            ))
+            .set("content-type", "application/json")
+            .set("accept", "text/event-stream");
+        if !mind.key.is_empty() {
+            r = r.set("authorization", &format!("Bearer {}", mind.key));
+        }
+        r.send_string(words)
+    };
     let start = Instant::now();
     let words =
         body.to_string()
             .replacen(&format!("\"{FORM}\""), form, usize::from(!form.is_empty()));
-    let r = match r.send_string(&words) {
+    let sent = match send(&words) {
+        // the service had closed that open line meanwhile: nothing was read there yet, so once more on a new one
+        Err(ureq::Error::Transport(t))
+            if !mind.local && start.elapsed() < Duration::from_secs(3) && was_closed(&t) =>
+        {
+            send(&words)
+        }
+        r => r,
+    };
+    let r = match sent {
         Ok(r) => r,
         Err(ureq::Error::Status(code, r)) => {
             let said = r.into_string().unwrap_or_default();
@@ -239,6 +277,15 @@ fn ask_in_form(
             }
             Err(e) => return Err(e.to_string()),
         }
+    }
+    // read to its end, the line can be used again; whoever waits for the answer does not wait for that
+    if !mind.local && !said.looped {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(
+                &mut std::io::Read::take(from, 1 << 16),
+                &mut std::io::sink(),
+            );
+        });
     }
     if let Some(n) = without_thought(&said.text).map(str::len) {
         said.text.drain(..said.text.len() - n);

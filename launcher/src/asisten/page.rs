@@ -56,8 +56,15 @@ pub async fn answer(me: Arc<Asisten>, req: Req, _ctx: Ctx) -> Resp {
                 }
             }
             "laptop" => {
-                let (l, anew) = (me.laptop.clone(), req.uri().query() == Some("baru"));
-                match tokio::task::spawn_blocking(move || l.state(anew)).await {
+                let l = me.laptop.clone();
+                let q = req.uri().query().unwrap_or("").to_string();
+                match tokio::task::spawn_blocking(move || match q.as_str() {
+                    "rinci" => l.closer(false),
+                    "rinci-baru" => l.closer(true),
+                    q => l.state(q == "baru"),
+                })
+                .await
+                {
                     Ok(v) => answer_json(v.to_string()),
                     Err(e) => text(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
                 }
@@ -445,6 +452,7 @@ impl Asisten {
                         "ubah" => l.change(&id, &to)?,
                         "kembalikan" => l.undo(at, &id)?,
                         "biarkan" => l.leave(&id),
+                        "bersihkan" => l.clean()?,
                         _ => return Err("tidak dikenal".to_string()),
                     }
                     Ok(l.state(false))

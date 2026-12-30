@@ -1,11 +1,16 @@
-### Diperbaiki
-
-- **Video call: gambar lawan bicara tidak muncul.** Gambar dari sebagian HP dikirim dalam potongan dengan penanda yang berbeda, dan semuanya ditolak. Sekarang diterima.
-
 ### Baru
 
-- **Tombol pengeras suara di layar panggilan, di semua HP.** Dulu hanya muncul kalau browser menyebut nama pengeras suaranya. Kalau browser tidak bisa memindahkannya, tombol ini mengeraskan suara lawan bicara. Di aplikasi buatan VH Wrappli versi terbaru, tombol ini memakai pengeras suara HP.
+- **Halaman Laptop melihat lebih dalam.** Isi laptop (prosesor, kartu grafis, RAM per slot, disk dan sisa ruangnya), driver bermasalah, layar biru atau driver layar yang berhenti dalam 30 hari terakhir, status Microsoft Defender, dan program yang sedang tersambung ke internet. Semuanya hanya dibaca, tidak ada yang diubah.
+- **Peringatan yang perlu dilihat:** disk mulai rusak, disk hampir penuh, memori hampir habis, program yang memakai RAM makin banyak selama beberapa jam, dan server DNS yang tiba-tiba berubah. Hanya disk rusak dan perlindungan yang mati yang masuk ke laporan pagi.
+- **Tombol ke driver resmi** pembuat kartu grafis, dengan catatan untuk GeForce lama: tetap di cabang 580.
+- **Tanya asisten satu bagian saja,** misalnya "driver VGA laptopku perlu diperbarui?" atau "RAM laptopku berapa keping?". Alamat internet dan letak file tidak pernah diberikan ke AI; hanya tampil di halaman Laptop.
 
-### Berubah
+### Diperbaiki
 
-- Log panggilan mencatat apakah suara lawan bicara diputar di HP, seberapa keras, dan seberapa terlambat, sehingga masalah suara lebih mudah dicari. Log juga jauh lebih pendek: paket gambar tidak lagi dicatat satu per satu.
+- **Baterai HP setelah panggilan:** pengolah suara tetap menyala setelah panggilan selesai. Sekarang ditidurkan.
+
+### Lebih ringan
+
+- AI online: pertanyaan berikutnya memakai sambungan yang sudah terbuka, tidak membuka yang baru setiap kali.
+- TubeHaus lebih jarang menulis ke penyimpanan saat memutar video.
+- Gambar dan video dikirim tanpa mencari salinan terkompresi yang memang tidak pernah ada.

@@ -365,3 +365,76 @@ pub fn admin() -> bool {
 pub fn as_admin(_args: &str) -> Result<u32, String> {
     Err("perlu izin administrator".into())
 }
+
+pub fn lines() -> Vec<super::deep::Line> {
+    // which program a connection belongs to is only told to the administrator
+    vec![]
+}
+
+pub fn deep() -> super::deep::Deep {
+    let text = |p: &str| fs::read_to_string(p).unwrap_or_default();
+    let of = |t: &str, name: &str| {
+        t.lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split_once(':'))
+            .map_or(String::new(), |(_, v)| v.trim().to_string())
+    };
+    let m = text("/proc/meminfo");
+    let mb = |n: &str| {
+        of(&m, n)
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+            >> 10
+    };
+    let disks = fs::read_dir("/sys/block")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            // what has no device behind it is no disk
+            p.join("device").exists().then(|| super::deep::Disk {
+                name: read(p.join("device/model")),
+                kind: if read(p.join("queue/rotational")) == "1" {
+                    "HDD"
+                } else {
+                    "SSD"
+                }
+                .into(),
+                size: read(p.join("size")).parse::<u64>().unwrap_or(0) * 512,
+                health: String::new(),
+            })
+        });
+    let drives = std::ffi::CString::new("/").ok().and_then(|root| {
+        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        (unsafe { libc::statvfs(root.as_ptr(), &mut s) } == 0).then(|| super::deep::Drive {
+            name: "/".into(),
+            total: s.f_blocks as u64 * s.f_frsize as u64,
+            free: s.f_bavail as u64 * s.f_frsize as u64,
+        })
+    });
+    super::deep::Deep {
+        cpu: of(&text("/proc/cpuinfo"), "model name"),
+        cores: super::cores() as u32,
+        drives: drives.into_iter().collect(),
+        memory: super::deep::Memory {
+            total: mb("MemTotal"),
+            free: mb("MemAvailable"),
+            promised: mb("Committed_AS"),
+            // a limit that Linux only keeps to when told so: nothing to warn of
+            limit: 0,
+            drivers: mb("SUnreclaim"),
+        },
+        asked: super::deep::Asked {
+            disks: disks.collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+pub fn clean() -> Result<(), String> {
+    Err("hanya di Windows".into())
+}

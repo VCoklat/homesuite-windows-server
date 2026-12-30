@@ -10,6 +10,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod deep;
 mod known;
 #[cfg(not(windows))]
 mod linux;
@@ -159,6 +160,9 @@ struct Diary {
     /// advice that was spoken of in the morning already
     #[serde(default)]
     spoken: Vec<String>,
+    /// the name servers set by hand, as they were when the person last knew of them
+    #[serde(default)]
+    dns: Option<Vec<String>>,
 }
 
 /// one line of the list of what costs most
@@ -233,6 +237,9 @@ pub struct Laptop {
     diary: Mutex<Diary>,
     watch: Mutex<Watch>,
     found: Mutex<Option<(Instant, Found)>>,
+    deep: Mutex<Option<(Instant, deep::Deep)>>,
+    /// what each program held, once an hour: who only ever takes more
+    hours: Mutex<std::collections::VecDeque<(Instant, HashMap<String, u32>)>>,
     /// one change at a time
     turn: Mutex<()>,
 }
@@ -272,6 +279,8 @@ impl Laptop {
             diary: Mutex::new(diary),
             watch: Default::default(),
             found: Default::default(),
+            deep: Default::default(),
+            hours: Default::default(),
             turn: Default::default(),
         }
     }
@@ -404,6 +413,21 @@ impl Laptop {
                 ..Default::default()
             })
             .collect();
+        {
+            let mut h = self.hours.lock().unwrap();
+            if h.back()
+                .map_or(true, |(at, _)| at.elapsed() >= Duration::from_secs(3600))
+            {
+                let big = w.now.iter().filter(|r| r.ram >= 50);
+                h.push_back((
+                    Instant::now(),
+                    big.map(|r| (r.key.clone(), r.ram)).collect(),
+                ));
+                while h.len() > 9 {
+                    h.pop_front();
+                }
+            }
+        }
         if begun.is_none() {
             return;
         }
@@ -514,6 +538,125 @@ impl Laptop {
         new
     }
 
+    // --------------------------------------------------------------------------------------- a closer look
+    /// What is in it, its drivers, its protection, who talks to the outside. Some seconds; asked anew after ten minutes,
+    /// but who talks is always of this moment. Blocks.
+    fn deep(&self, anew: bool) -> deep::Deep {
+        let mut kept = self.deep.lock().unwrap();
+        let old = Duration::from_secs(600);
+        if anew || !kept.as_ref().is_some_and(|(at, _)| at.elapsed() < old) {
+            *kept = Some((Instant::now(), os::deep()));
+        }
+        let mut d = kept.as_ref().map(|k| k.1.clone()).unwrap_or_default();
+        drop(kept);
+        let lines = os::lines();
+        if !lines.is_empty() {
+            let names: HashMap<u32, String> = os::processes()
+                .into_iter()
+                .map(|p| (p.pid, p.name))
+                .collect();
+            d.talks = deep::talks(&lines, |pid| {
+                let name = match pid {
+                    0 => String::new(),
+                    4 => "Windows".into(),
+                    _ => names.get(&pid).cloned().unwrap_or_default(),
+                };
+                (
+                    name,
+                    if pid > 4 {
+                        os::path_of(pid)
+                    } else {
+                        String::new()
+                    },
+                )
+            });
+        }
+        d
+    }
+
+    /// what somebody should know of it: (id, title, what)
+    fn warnings(&self, d: &deep::Deep) -> Vec<(String, String, String)> {
+        let mut l = d.warnings();
+        for (name, hours) in self.growing() {
+            l.push((
+                format!("lihat:bocor:{name}"),
+                format!("{name} memakai RAM makin banyak"),
+                format!(
+                    "Naik terus selama {} jam, dari {} menjadi {} MB. Tutup lalu buka lagi untuk melepasnya; kalau berulang, perbarui programnya.",
+                    hours.len() - 1,
+                    hours[0],
+                    hours[hours.len() - 1]
+                ),
+            ));
+        }
+        let mut diary = self.diary.lock().unwrap();
+        match &diary.dns {
+            None if cfg!(windows) => diary.dns = Some(d.dns.clone()),
+            Some(was) if *was != d.dns => l.push((
+                format!("lihat:dns:{}", d.dns.join(",")),
+                "Server DNS berubah".into(),
+                format!(
+                    "Sekarang {}, sebelumnya {}. Kalau bukan Anda atau VPN yang menggantinya, periksa di pengaturan jaringan.",
+                    if d.dns.is_empty() { "otomatis".into() } else { d.dns.join(", ") },
+                    if was.is_empty() { "otomatis".into() } else { was.join(", ") }
+                ),
+            )),
+            _ => {}
+        }
+        l.retain(|w| !diary.left.contains(&w.0));
+        l
+    }
+
+    fn growing(&self) -> Vec<(String, Vec<u32>)> {
+        let h = self.hours.lock().unwrap();
+        let Some((_, last)) = h.back() else {
+            return vec![];
+        };
+        let mut l: Vec<(String, Vec<u32>)> = last
+            .keys()
+            .filter_map(|k| {
+                // from when it was begun: before that it held nothing
+                let mut v: Vec<u32> = h
+                    .iter()
+                    .rev()
+                    .map_while(|(_, m)| m.get(k).copied())
+                    .collect();
+                v.reverse();
+                deep::leaks(&v).then(|| (k.trim_start_matches("layanan:").to_string(), v))
+            })
+            .collect();
+        l.sort();
+        l
+    }
+
+    /// the closer look, for the page. Blocks.
+    pub fn closer(&self, anew: bool) -> Value {
+        let d = self.deep(anew);
+        let warn: Vec<Value> = self
+            .warnings(&d)
+            .into_iter()
+            .map(|(id, title, what)| json!({"id": id, "title": title, "what": what}))
+            .collect();
+        self.save();
+        let drivers: Vec<Value> = d
+            .gpus
+            .iter()
+            .map(|g| {
+                let (what, at) = deep::driver_advice(g);
+                json!({"what": what, "at": at})
+            })
+            .collect();
+        let mut v = serde_json::to_value(&d).unwrap_or_default();
+        v["warn"] = json!(warn);
+        v["drivers"] = json!(drivers);
+        v["windows"] = json!(cfg!(windows));
+        v
+    }
+
+    pub fn clean(&self) -> Result<(), String> {
+        os::clean()
+    }
+
     // --------------------------------------------------------------------------------------- what could go
     /// everything for the page. Blocks.
     pub fn state(&self, anew: bool) -> Value {
@@ -564,8 +707,25 @@ impl Laptop {
         l
     }
 
-    /// the same in words, for the assistant's answers
-    pub fn told(&self) -> String {
+    /// the same in words, for the assistant's answers. `part`: only that one of the closer look
+    pub fn told(&self, part: &str) -> String {
+        const PARTS: &[&str] = &["spesifikasi", "ram", "jaringan", "keamanan", "driver"];
+        let whole = !PARTS.contains(&part);
+        let mut closer = String::new();
+        if !whole {
+            let d = self.deep(false);
+            closer = d.told(part);
+            if part == "ram" {
+                for (id, title, what) in self.warnings(&d) {
+                    if id.starts_with("lihat:bocor:") {
+                        closer.push_str(&format!("\nPerlu dilihat: {title}. {what}"));
+                    }
+                }
+            }
+            if part != "ram" {
+                return closer;
+            }
+        }
         let f = self.found(false);
         let (mut rows, days) = self.rows();
         let advice = self.advice(&f, &rows, days);
@@ -591,6 +751,9 @@ impl Laptop {
         t.push_str("\n\nPaling banyak memakai RAM:");
         for r in rows.iter().take(6) {
             t.push_str(&format!("\n- {}: {} MB", r.title, r.ram));
+        }
+        if !whole {
+            return format!("{closer}\n\n{t}");
         }
         t.push_str("\n\nSaran (belum ada yang diubah):");
         for a in &advice {
@@ -690,13 +853,29 @@ impl Laptop {
         let (rows, days) = self.rows();
         let mut l = self.advice(&f, &rows, days);
         l.retain(|a| a.safe && !a.told);
+        // only what cannot wait: a disk that dies, no protection at all
+        let mut bad = self.warnings(&self.deep(false));
+        bad.retain(|w| w.0.starts_with("bahaya:"));
         let mut d = self.diary.lock().unwrap();
-        if l.iter().all(|a| d.spoken.contains(&a.id)) {
+        bad.retain(|w| !d.spoken.contains(&w.0));
+        let old = l.iter().all(|a| d.spoken.contains(&a.id));
+        if old && bad.is_empty() {
             return None;
         }
-        d.spoken = l.iter().map(|a| a.id.clone()).collect();
+        let mut now: Vec<String> = l.iter().map(|a| a.id.clone()).collect();
+        now.extend(bad.iter().map(|w| w.0.clone()));
+        now.extend(
+            d.spoken
+                .iter()
+                .filter(|s| s.starts_with("bahaya:"))
+                .cloned(),
+        );
+        d.spoken = now;
         drop(d);
         self.save();
+        if let Some((_, title, what)) = bad.first() {
+            return Some(format!("**{title}.** {}", what.trim_end_matches('.')));
+        }
         let ram: u32 = l.iter().map(|a| ram_of(&a.cost)).sum();
         Some(format!(
             "{} hal bisa dimatikan tanpa ada yang terasa hilang{}",
@@ -788,7 +967,15 @@ impl Laptop {
     pub fn leave(&self, id: &str) {
         {
             let mut d = self.diary.lock().unwrap();
-            if !d.left.iter().any(|l| l == id) {
+            if let Some(now) = id.strip_prefix("lihat:dns:") {
+                // known now; the next change is told again
+                d.dns = Some(
+                    now.split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                );
+            } else if !d.left.iter().any(|l| l == id) {
                 d.left.push(id.into());
             }
         }
@@ -1139,6 +1326,20 @@ pub fn trial(dir: &std::path::Path) -> i32 {
         println!("  advice: {} > {} ({})", a.id, a.to, a.cost);
     }
     println!("--- in words\n{}\n---", l.said());
+    let t = Instant::now();
+    let v = l.closer(true);
+    println!("the closer look in {:?}: {v}", t.elapsed());
+    for part in ["spesifikasi", "ram", "jaringan", "keamanan", "driver"] {
+        println!("--- {part}\n{}", l.told(part));
+    }
+    let n = |k: &str| v[k].as_array().map_or(0, Vec::len);
+    if v["cpu"].as_str().map_or(true, str::is_empty)
+        || v["memory"]["total"].as_u64().unwrap_or(0) < 500
+        || n("drives") == 0
+        || cfg!(windows) && (n("disks") == 0 || n("talks") == 0 || v["memory"]["limit"] == 0)
+    {
+        wrong.push("the closer look saw too little".into());
+    }
     if f.services.len() < 5 || rows.len() < 3 {
         wrong.push("too little was seen".to_string());
     }

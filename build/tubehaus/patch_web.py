@@ -82,6 +82,7 @@ try {
     pieces.splice(0, pieces.length - 60);
   }).observe({ type: "resource", buffered: true });
 } catch { }
+let lineKept = 0;
 function lineSpeed() {
   let bytes = 0;
   const spans = [], now = performance.now();
@@ -92,7 +93,8 @@ function lineSpeed() {
   let busy = 0, end = 0;
   for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) { busy += Math.max(0, to - Math.max(from, end)); end = Math.max(end, to); }
   const s = Math.round((bytes * 8000) / Math.max(busy, 1));
-  try { localStorage.setItem("hs.line", JSON.stringify([s, Date.now()])); } catch { }
+  // written to the disk: asked every few seconds, kept every half minute
+  if (Date.now() - lineKept > 3e4) { lineKept = Date.now(); try { localStorage.setItem("hs.line", JSON.stringify([s, lineKept])); } catch { } }
   return s;
 }
 """
