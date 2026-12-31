@@ -52,7 +52,7 @@ Menjalankan selusin aplikasi self-hosted dari repo upstream masing-masing berart
 
 - **Backup harian otomatis** (juga lewat tombol portal, `Backup.cmd`/`Restore.cmd`, atau `restore.sh` di Linux) ke satu folder: berkas statis di-*hard link* (NTFS), hanya database dan pengaturan yang disalin, dan restore di drive yang sama cukup memindahkan folder.
 - **Pemulihan lintas versi**: `Restore.cmd` mencari folder HomeSuite lama di PC dan memakai datanya tanpa mengubah folder asal; folder baru yang kosong juga menawarkannya saat pertama kali dibuka.
-- **Pindah PC (`Pindah-PC.cmd` / `pindah-pc.sh`)**: ikut membawa sandi email yang normalnya hanya terbaca di PC asalnya. Alur migrasi `0.8.1 → rilis terbaru → folder baru → Linux → Windows` diuji pada setiap rilis ([`pindah.yml`](.github/workflows/pindah.yml), `build/move-check.py`).
+- **Pindah PC (`Pindah-PC.cmd` / `pindah-pc.sh`)**: ikut membawa sandi email yang normalnya hanya terbaca di PC asalnya.
 - **Dari TubeHaus Server lama**: `HomeSuite-Server.exe --import-tubehaus <folder TubeHaus>`.
 - Panduan pengguna lengkap: [`docs/BACA-SAYA.txt`](docs/BACA-SAYA.txt).
 

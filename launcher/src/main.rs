@@ -700,8 +700,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         Err(e) => say!("launcher", "port {home_port} (HomeSuite app): {e}"),
     }
 
-    // ---- start the apps: the chat server, then gomuks and WhatsApp (both need it), then the rest,
-    // and the manga server, which takes longest, last
+    // ---- start the apps: the chat server, then gomuks and WhatsApp (both need it), then the rest
     let mut code = if fatal { 1 } else { 0 };
     let stage = |names: &[&str]| -> Vec<Arc<Service>> {
         services
@@ -715,11 +714,11 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
         .iter()
         .filter(|s| {
             let n = s.spec.name.as_str();
-            n != "manga" && !FIRST.iter().any(|f| f.contains(&n))
+            !FIRST.iter().any(|f| f.contains(&n))
         })
         .cloned()
         .collect();
-    for group in [stage(FIRST[0]), stage(FIRST[1]), rest, stage(&["manga"])] {
+    for group in [stage(FIRST[0]), stage(FIRST[1]), rest] {
         let starting: Vec<_> = group
             .into_iter()
             .map(|s| tokio::spawn(async move { (s.ensure_up().await, s) }))

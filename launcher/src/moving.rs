@@ -385,23 +385,40 @@ pub fn manga_from_java(dir: &Path) -> Result<(), String> {
     fs::rename(&old, aside.join("database.mv.db")).map_err(|e| e.to_string())
 }
 
+/// Koma's own backups lie in the same folder, and it makes the first, empty one as soon as it starts
+fn of_koma(p: &Path) -> bool {
+    p.file_name()
+        .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("koma"))
+}
+
 /// the newest backup that Suwayomi made of its library
 fn newest_manga_backup(dir: &Path) -> Option<std::path::PathBuf> {
+    let day = regex_lite::Regex::new(r"\d{4}-\d\d-\d\d_\d\d-\d\d").unwrap();
     let mut l: Vec<_> = fs::read_dir(dir.join("backups"))
         .ok()?
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "tachibk"))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|e| e.path().extension().is_some_and(|x| x == "tachibk") && !of_koma(&e.path()))
+        // (the day and time in its name: copied to another place, all files are as young as the copy)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let when = day
+                .find(&name)
+                .map_or(String::new(), |m| m.as_str().to_string());
+            Some((when, e.metadata().ok()?.modified().ok()?, e.path()))
+        })
         .collect();
     l.sort();
-    l.pop().map(|(_, p)| p)
+    l.pop().map(|(_, _, p)| p)
 }
 
 /// once: the manga, chapters read and categories of the server in Java
 pub fn manga_library(port: u16, sign_in: Option<&str>, dir: &Path) {
     let aside = dir.join(JAVA_LIBRARY);
     let done = aside.join("dipindahkan.txt");
-    if !aside.join("database.mv.db").exists() || done.exists() {
+    // (0.14.0 took Koma's own empty backup for the old library: then it is done now)
+    let brought =
+        fs::read_to_string(&done).is_ok_and(|from| !of_koma(Path::new(&from.replace('\\', "/"))));
+    if !aside.join("database.mv.db").exists() || brought {
         return;
     }
     let Some(from) = newest_manga_backup(dir) else {
@@ -703,5 +720,25 @@ mod tests {
         manga_from_java(&d).unwrap();
         assert!(d.join("database.mv.db").exists());
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_backup_of_the_old_library() {
+        let d = std::env::temp_dir().join(format!("hs-tachibk-{}", std::process::id()));
+        let b = d.join("backups");
+        fs::create_dir_all(&b).unwrap();
+        let old = b.join("org.suwayomi.tachidesk.auto_2026-12-30_15-20.tachibk");
+        fs::write(&old, "a library").unwrap();
+        // an older one, copied here later
+        fs::write(
+            b.join("org.suwayomi.tachidesk.auto_2026-12-29_00-00.tachibk"),
+            "",
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        // Koma's own, newer and empty
+        fs::write(b.join("koma-server.auto.1_2026-12-31_00-00.tachibk"), "").unwrap();
+        assert_eq!(newest_manga_backup(&d), Some(old));
+        let _ = fs::remove_dir_all(&d);
     }
 }
