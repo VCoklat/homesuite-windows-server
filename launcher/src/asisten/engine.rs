@@ -895,7 +895,12 @@ impl Engine {
         // why the one before ended still stands in its own
         let _ = fs::rename(&self.log, self.log.with_extension("sebelumnya.log"));
         let log = fs::File::create(&self.log).map_err(|e| e.to_string())?;
-        let mut c = hidden_command(&self.exe);
+        // what listens to voice notes works on the processor alone: the calls and pages go before it
+        let mut c = if std::ptr::eq(self.packs, EARS) {
+            crate::util::quiet_command(&self.exe)
+        } else {
+            hidden_command(&self.exe)
+        };
         c.arg("-m")
             .arg(self.dir.join(main))
             .args(["--host", "127.0.0.1", "--port", &self.port.to_string()])
