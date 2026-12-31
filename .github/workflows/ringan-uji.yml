@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ringan]
-    paths: ["build/ffmpeg/**", "build/banding/**", ".github/workflows/ringan-uji.yml"]
+    paths: ["web/office/**", "build/office/**", "build/ffmpeg/**", "build/banding/**", ".github/workflows/ringan-uji.yml"]
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,13 @@ jobs:
       - run: bash build/ffmpeg/build.sh
       - uses: actions/upload-artifact@v5
         with: { name: ffmpeg-kecil, path: build/ffmpeg/ffmpeg-win64.zip }
+  office:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          pip install -q playwright python-docx openpyxl pillow --break-system-packages && python3 -m playwright install --with-deps chromium >/dev/null
+          python3 build/office/ringan-uji.py
   ffmpeg-windows:
     needs: ffmpeg
     runs-on: windows-latest

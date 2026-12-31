@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>VH Office Ringan</title>
+<link rel="icon" href="/hs/office-192.png">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="app.js">
+</head>
+<body>
+<header>
+  <button id="home" title="Daftar">☰</button>
+  <b id="name">VH Office Ringan</b>
+  <span id="state"></span>
+  <span class="word tools"><button data-do="b" title="Tebal (Ctrl+B)"><b>B</b></button><button data-do="i" title="Miring (Ctrl+I)"><i>I</i></button><button data-do="u" title="Garis bawah (Ctrl+U)"><u>U</u></button></span>
+  <span class="sheet tools"><button data-do="undo" title="Batalkan (Ctrl+Z)">↶</button></span>
+  <button id="full" hidden title="Semua fitur: format, gambar, bagan">Lengkap</button>
+  <button id="save" class="main" hidden>Simpan</button>
+</header>
+<div id="bar" class="sheet"><output id="where"></output><input id="line" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" aria-label="Isi sel"></div>
+<main id="main"></main>
+<footer id="tabs" class="sheet"></footer>
+<input type="file" id="pick" hidden accept=".docx,.docm,.dotx,.xlsx,.xlsm,.xltx,.csv">
+<div id="say" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -87,6 +87,7 @@ const APPS = [
   { id: 'chat', name: 'VH Chat', icon: 'chat' },
   { id: 'asisten', name: 'VH AI', icon: 'asisten', at: 'hs-asisten/' },
   { id: 'office', name: 'VH Office', icon: 'office' },
+  { id: 'ringan', of: 'office', at: 'ringan/', name: 'Office Ringan', icon: 'office' },
   { id: 'pdf', name: 'VH PDF', icon: 'pdf' },
   { id: 'player', name: 'VH Pemutar', icon: 'player' },
   { id: 'game', name: 'VH Game', icon: 'game' },
@@ -105,10 +106,10 @@ let ports = {}, z = 10, wins = [], seq = 0;
 
 function urlOf(a) {
   if (a.path) return new URL('../' + a.path, location.href).href;
-  const p = ports[a.id];
+  const p = ports[a.of || a.id];
   return p ? (a.http ? 'http://' : 'https://') + location.hostname + ':' + p + '/' + (a.at || '') : null;
 }
-function available(a) { return a.path ? a.ok !== false : !!ports[a.id]; }
+function available(a) { return a.path ? a.ok !== false : !!ports[a.of || a.id]; }
 
 function makeIcon(a, onOpen) {
   const d = el('div', 'icon' + (available(a) ? '' : ' off'));

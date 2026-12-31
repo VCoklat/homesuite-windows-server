@@ -648,6 +648,8 @@ def part_office(out, v, args, record):
     dest = os.path.join(out, "apps", "office")
     copytree(args.office_dist, dest, skip=lambda r: r in ("_headers", "_redirects", "sitemap.xml", "robots.txt"))
     icons(os.path.join(dest, "hs"), "office")
+    # the light Office: Word, Excel and CSV files at once, 100 KB of our own
+    copytree(os.path.join(REPO, "web", "office", "ringan"), os.path.join(dest, "ringan"))
     # no visitor statistics from your own server, and no logo fetched from the internet
     stats = re.compile(r'<script[^>]*src="https://stats\.inled\.es/[^"]*"[^>]*>\s*</script>')
     changed = 0
