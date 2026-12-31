@@ -906,6 +906,10 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
             env.push(("HT_YTDLP_CMD".into(), cmd.to_string()));
         }
     }
+    // the SABR helper makes its tokens by itself (240 MB), not in a hidden Chrome that stays open (630 MB)
+    if cfg.get("HT_SABR_CHROME").is_none() {
+        env.push(("HT_SABR_CHROME".into(), String::new()));
+    }
     let wdir = e.root.join("bin/whisper");
     let (wbin, wmodel) = (
         wdir.join(format!("whisper-cli{EXE}")),

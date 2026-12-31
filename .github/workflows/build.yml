@@ -117,8 +117,26 @@ jobs:
             office-src/dist/
           retention-days: 3
 
+  # a small FFmpeg for Windows; built again only when its recipe changes
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        id: c
+        with:
+          path: build/ffmpeg/ffmpeg-win64.zip
+          key: ffmpeg-kecil-${{ hashFiles('build/ffmpeg/build.sh') }}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: bash build/ffmpeg/build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-kecil
+          path: build/ffmpeg/ffmpeg-win64.zip
+          retention-days: 3
+
   windows:
-    needs: web
+    needs: [web, ffmpeg]
     runs-on: windows-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -420,6 +438,11 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: ffmpeg-kecil
+          path: ffmpeg-kecil
+
       - name: Assemble the folder
         shell: pwsh
         env:
@@ -430,7 +453,7 @@ jobs:
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Write-Host "C++ runtime: $($crt.FullName)"
           $need = "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { "--vcredist=" + (Join-Path $crt.FullName $_) }
-          python build/build.py --platform windows @need `
+          python build/build.py --platform windows --ffmpeg-zip ffmpeg-kecil/ffmpeg-win64.zip @need `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `

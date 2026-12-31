@@ -233,6 +233,15 @@ def part_ffmpeg(out, record, args):
                     chmod_x(os.path.join(bindir, os.path.basename(m.name)))
         record["ffmpeg"] = "BtbN master-latest linux64-gpl"
         return
+    # a build of our own (build/ffmpeg/build.sh): a fifth of the size, with every reader and only the writers in use
+    if args.ffmpeg_zip:
+        with zipfile.ZipFile(args.ffmpeg_zip) as z:
+            z.extractall(bindir)
+            got = set(z.namelist())
+        if not {"ffmpeg.exe", "ffprobe.exe"} <= got:
+            sys.exit(f"{args.ffmpeg_zip}: got {sorted(got)}")
+        record["ffmpeg"] = "8.0.1, small (build/ffmpeg/build.sh)"
+        return
     with zipfile.ZipFile(io.BytesIO(ffmpeg_archive("win64-gpl-shared.zip"))) as z:
         got = set()
         for m in z.infolist():
@@ -872,6 +881,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "HomeSuite-Server"))
     ap.add_argument("--platform", choices=("windows", "linux"), default="windows" if os.name == "nt" else "linux")
     ap.add_argument("--office-dist")
+    ap.add_argument("--ffmpeg-zip", help="the small FFmpeg for Windows of build/ffmpeg/build.sh")
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
