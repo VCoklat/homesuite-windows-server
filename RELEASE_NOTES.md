@@ -17,6 +17,10 @@
 
 ### VH AI
 
+- **Mesin CUDA untuk kartu NVIDIA lama** (GTX 950 sampai 980, 965M, 970M, 980M, dan Quadro M sekelasnya). Di kartu sekeluarga, CUDA membaca pertanyaan sekitar tiga kali lebih cepat daripada Vulkan; kecepatan menulisnya kurang lebih sama. Tombol **Unduh dan ukur** ada di VH AI, bagian "AI di laptop ini". Setelah diunduh sekali, keduanya diukur di laptop Anda dan yang lebih cepat dipakai. Kalau CUDA kalah atau tidak jalan, ia dihapus lagi dan Vulkan tetap dipakai.
+- **Menebak dari teks yang sudah ada:** nama, kutipan, dan isian yang pernah muncul di obrolan ditebak beberapa kata sekaligus, lalu diperiksa model. Tanpa unduhan tambahan.
+- **Cari setelan tercepat** kini juga mengukur tebakan dua kata dan ingatan obrolan 8 bit, yang memakai separuh memori kartu grafis. Setelan hanya dipakai kalau memang lebih cepat di laptop Anda, dan hasil ukurnya ditampilkan.
+- **Petunjuk catatan kerja sama untuk semua klien**, jadi tidak dibaca ulang setiap berpindah chat.
 - **Pencari makna baru:** jawaban yang benar ada di urutan pertama pada 83% pertanyaan uji bahasa Indonesia, sebelumnya 64%, dan unduhannya 76 MB. Model lama dihapus sendiri setelah yang baru bekerja.
 - **Mengingat jalan pikirannya di antara langkah** saat memakai beberapa alat berturut-turut, tidak memikirkan semuanya dari awal lagi.
 - **Nemotron versi kecil** bisa dipilih di daftar model: hampir seteliti yang besar, dengan berkas utama 4,5 GB, bukan 5,1 GB.
@@ -27,6 +31,7 @@
 ### Lebih ringan
 
 - **Manga memakai Koma**, tanpa Java: memorinya sekitar sepersepuluh. Pustaka lama ikut pindah.
+- **Halaman manga yang diperkecil disimpan HP seminggu**, jadi membuka halaman sebelumnya tidak memakai data lagi.
 - **FFmpeg kecil buatan sendiri**, dan pemutar TubeHaus tidak lagi membuka Chrome tersembunyi.
 - **Desktop dan halaman awal beristirahat** saat tidak terlihat. Jendela Desktop bisa ditempel ke sisi layar.
 - **Pencarian Google** lewat Startpage kalau Google menolak langsung.

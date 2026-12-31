@@ -1492,6 +1492,7 @@ impl Engine {
             speed = self.tune(id, speed)?;
         }
         if self.on_card() {
+            let helped = helped && !self.state().alone.iter().any(|a| a == id);
             speed = self.quicker(id, speed, helped)?;
         }
         self.set(|s| {

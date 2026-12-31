@@ -165,11 +165,11 @@ jobs:
         run: |
           tag=$(grep ^LLAMACPP= UPSTREAM.env | cut -d= -f2); echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "file=ggml-cuda-maxwell-$tag.zip" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
         id: c
         with:
           path: ${{ steps.v.outputs.file }}
-          key: cuda-maxwell-${{ steps.v.outputs.tag }}-${{ hashFiles('patches/llama/**') }}-1
+          key: cuda-maxwell-${{ steps.v.outputs.tag }}-${{ hashFiles('patches/llama/**') }}-2
       - if: steps.c.outputs.cache-hit != 'true'
         uses: actions/checkout@v5
         with:
@@ -191,9 +191,16 @@ jobs:
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           cmake -S . -B build -G "Ninja Multi-Config" -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=52 -DGGML_CUDA_CCCL_VERSION=v3.4.3 || exit /b 1
           cmake --build build --config Release --target ggml-cuda || exit /b 1
-      # there is no such card here: that the engine of the release takes this part, with NVIDIA's files, can be seen
-      - name: The engine takes it
-        if: steps.c.outputs.cache-hit != 'true'
+          7z a -mx=9 "..\${{ steps.v.outputs.file }}" .\build\bin\Release\ggml-cuda.dll >nul || exit /b 1
+      # (kept before it is looked at: it takes a quarter of an hour)
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.v.outputs.file }}
+          key: ${{ steps.c.outputs.cache-primary-key }}
+      # there is no such card here: nor its driver (nvcuda.dll), so it cannot be loaded. That the engine of the release and NVIDIA's
+      # files have every function that it asks for can be seen
+      - name: The engine has all that it asks for
         shell: bash
         run: |
           set -- $(grep ^CUDART= UPSTREAM.env | cut -d= -f2); at=https://github.com/ggml-org/llama.cpp/releases/download/${{ steps.v.outputs.tag }}
@@ -202,19 +209,23 @@ jobs:
           [ "$(stat -c %s c.zip) $(sha256sum c.zip | cut -d' ' -f1)" = "$1 $2" ] || { echo "::error::CUDART in UPSTREAM.env is not this file"; exit 1; }
           curl -sSfL --retry 5 "$at/llama-${{ steps.v.outputs.tag }}-bin-win-vulkan-x64.zip" -o v.zip
           7z x -y c.zip >/dev/null; 7z x -y v.zip >/dev/null; rm -f ggml-vulkan.dll
-          cp ../llama-src/build/bin/Release/ggml-cuda.dll .; ls -l ggml-cuda.dll
-          # as the engine does it: loaded, with all that it needs, and asked for its devices
+          7z x -y "../${{ steps.v.outputs.file }}" >/dev/null; ls -l ggml-cuda.dll "../${{ steps.v.outputs.file }}"
+          pip install -q pefile
           python - <<'PY'
-          import ctypes, os
-          d = os.getcwd(); os.add_dll_directory(d)
-          b = ctypes.WinDLL(os.path.join(d, "ggml-base.dll")); g = ctypes.WinDLL(os.path.join(d, "ggml-cuda.dll"))
-          g.ggml_backend_init.restype = ctypes.c_void_p
-          r = g.ggml_backend_init(); assert r, "no backend"
-          b.ggml_backend_reg_name.restype = ctypes.c_char_p; b.ggml_backend_reg_name.argtypes = [ctypes.c_void_p]
-          b.ggml_backend_reg_dev_count.restype = ctypes.c_size_t; b.ggml_backend_reg_dev_count.argtypes = [ctypes.c_void_p]
-          name = b.ggml_backend_reg_name(r).decode(); print(name, "devices:", b.ggml_backend_reg_dev_count(r)); assert name == "CUDA"
+          import os, pefile, sys
+          bad, here = [], {f.lower() for f in os.listdir(".")}
+          d = pefile.PE("ggml-cuda.dll")
+          assert b"ggml_backend_init" in {e.name for e in d.DIRECTORY_ENTRY_EXPORT.symbols}
+          for i in d.DIRECTORY_ENTRY_IMPORT:
+              n = i.dll.decode().lower(); names = [f.name for f in i.imports if f.name]
+              if n in here:
+                  has = {e.name for e in pefile.PE(n).DIRECTORY_ENTRY_EXPORT.symbols}; lack = [f for f in names if f not in has]
+                  bad += lack; print(n, len(names), "functions, missing:", lack)
+              else:
+                  print(n, "(the driver's)" if n == "nvcuda.dll" else "(Windows' or Microsoft's C++ runtime)")
+                  if n != "nvcuda.dll" and not n.startswith(("api-ms-", "kernel32", "advapi32", "msvcp140", "vcruntime140")): bad.append(n)
+          sys.exit(f"missing: {bad}" if bad else 0)
           PY
-          7z a -mx=9 "../${{ steps.v.outputs.file }}" ggml-cuda.dll >/dev/null; ls -l ../*.zip
       - uses: actions/upload-artifact@v6
         with:
           name: cuda
