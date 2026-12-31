@@ -1227,7 +1227,6 @@ pub fn fits(act: &str, t: &Thing, text: &str, all: &[Thing]) -> Result<(), Strin
             .map(str::to_string)
             .collect()
     };
-    let show = |x: &Thing| format!("[{}] {} \"{}\"", x.n, x.kind, x.label);
     let is_it = text.trim().is_empty() || {
         let l = words(&t.label);
         l.is_empty() || words(text).iter().any(|w| l.contains(w))
@@ -1266,6 +1265,31 @@ pub fn fits(act: &str, t: &Thing, text: &str, all: &[Thing]) -> Result<(), Strin
         }
         _ => Ok(()),
     }
+}
+
+fn show(x: &Thing) -> String {
+    format!("[{}] {} \"{}\"", x.n, x.kind, x.label)
+}
+
+/// A number that is not on the page: what is there, first what still waits to be filled in, so that it can go on by itself.
+pub fn no_such(n: usize, all: &[Thing]) -> String {
+    let fields = all
+        .iter()
+        .filter(|x| ["isian", "pilihan", "centang"].contains(&x.kind.as_str()));
+    let buttons = all.iter().filter(|x| x.kind == "tombol");
+    let l: Vec<String> = fields
+        .chain(buttons)
+        .filter(|x| never(x).is_none())
+        .take(12)
+        .map(show)
+        .collect();
+    if l.is_empty() {
+        return format!("nomor {n} tidak ada di halaman yang terakhir. Buka halamannya lagi");
+    }
+    format!(
+        "nomor {n} tidak ada di halaman yang terakhir. Yang ada: {}. Lanjutkan dengan salah satu nomor itu",
+        l.join(", ")
+    )
 }
 
 /// Is it done once this is pressed? To agree to something, to sign in or to put it into the cart is only on the way there.
@@ -1414,6 +1438,14 @@ mod tests {
             "[13] tombol \"Hapus semua\" bukan itu. \"Bandung\" ada di [9] pilihan \"Kota\""
         );
         assert!(f("isi", 5, "ya").unwrap_err().contains("diklik"));
+        // a number that is not there: it is told what is, and not the box for a password
+        let t = no_such(1, &l);
+        assert!(
+            t.contains("[9] pilihan \"Kota\"") && t.contains("[11] tombol"),
+            "{t}"
+        );
+        assert!(!t.contains("sandi"), "{t}");
+        assert!(no_such(1, &[]).contains("Buka halamannya"));
     }
 
     #[test]

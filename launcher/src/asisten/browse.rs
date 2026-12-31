@@ -440,9 +440,10 @@ impl Asisten {
         let mut act = act;
         let mut weighty = false;
         if ["klik", "isi", "pilih"].contains(&act.as_str()) {
-            let (was, url) = b.thing(n).ok_or(
-                "nomor itu tidak ada di halaman yang terakhir. Pakai nomor yang terlihat di situ",
-            )?;
+            let Some((was, url)) = b.thing(n) else {
+                let all = things(&b, &own).await.unwrap_or_default();
+                return Err(super::browser::no_such(n, &all));
+            };
             // the page as it is now: what it says is what goes out
             let all = things(&b, &own).await?;
             let t = all
