@@ -42,7 +42,7 @@ ENC=aac,ac3,libaom_av1,libopus,libx264,libwebp,libwebp_anim,png,mjpeg,mpeg4,gif,
 ./configure --prefix="$W/out" --arch=x86_64 --target-os=mingw32 --cross-prefix=$H- --cc=$CC --cxx=$CXX --pkg-config=pkg-config --pkg-config-flags=--static \
   --extra-cflags="-I$P/include" --extra-ldflags="-L$P/lib -static" --extra-libs="-lstdc++" --enable-gpl --enable-version3 --enable-shared --disable-static --disable-doc --disable-debug --disable-ffplay \
   --disable-autodetect --enable-zlib --enable-schannel --enable-mediafoundation --enable-d3d11va --enable-dxva2 --enable-w32threads --disable-indevs --enable-indev=lavfi --disable-outdevs \
-  --enable-libx264 --enable-libdav1d --enable-libaom --enable-libopus --enable-libwebp --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid --enable-libvpl --enable-amf --disable-encoders --enable-encoder=$ENC || { tail -40 ffbuild/config.log; exit 1; }
+  --enable-libx264 --enable-libdav1d --enable-libaom --enable-libopus --enable-libwebp --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid --enable-libvpl --enable-amf --disable-decoder=libaom_av1 --disable-encoders --enable-encoder=$ENC || { tail -40 ffbuild/config.log; exit 1; }
 make -j"$(nproc)" -s 2>&1 | grep -E "error|Error" || true; make -s install
 cd "$W/out/bin"; rm -f *.lib; $H-strip *.exe *.dll; ls -l; cp ../../ffmpeg/COPYING.GPLv3 LICENSE-ffmpeg.txt
 rm -f "$HERE/ffmpeg-win64.zip"; zip -q -9 "$HERE/ffmpeg-win64.zip" *; ls -l "$HERE/ffmpeg-win64.zip"
