@@ -40,11 +40,21 @@ pub type Typing = HashMap<i64, (i64, HashMap<String, std::time::Instant>)>;
 
 impl Store {
     /// up to `most` that fit, from `at` on back to (not with) `until`, or forwards; where that ended; and whether there is more
-    pub fn page(&self, rid: i64, at: i64, until: i64, most: usize, part: &Part, back: bool) -> Result<(Vec<Event>, i64, bool)> {
+    pub fn page(
+        &self,
+        rid: i64,
+        at: i64,
+        until: i64,
+        most: usize,
+        part: &Part,
+        back: bool,
+    ) -> Result<(Vec<Event>, i64, bool)> {
         let sql = if back {
             format!("SELECT {EVENT} FROM event e WHERE e.rid=? AND e.seq<=? AND e.seq>? ORDER BY e.seq DESC")
         } else {
-            format!("SELECT {EVENT} FROM event e WHERE e.rid=? AND e.seq>? AND e.seq<=? ORDER BY e.seq")
+            format!(
+                "SELECT {EVENT} FROM event e WHERE e.rid=? AND e.seq>? AND e.seq<=? ORDER BY e.seq"
+            )
         };
         let mut q = self.db.prepare_cached(&sql)?;
         let mut rows = q.query(params![rid, at, until])?;
@@ -52,7 +62,11 @@ impl Store {
         while let Some(r) = rows.next()? {
             // (the kind is looked at first: most of a filtered page is passed over)
             if !part.takes(r.get_ref(4)?.as_str().unwrap_or("")) {
-                end = if back { r.get::<_, i64>(0)? - 1 } else { r.get(0)? };
+                end = if back {
+                    r.get::<_, i64>(0)? - 1
+                } else {
+                    r.get(0)?
+                };
                 continue;
             }
             if l.len() == most {
@@ -68,7 +82,13 @@ impl Store {
     }
 
     /// None: nothing is new
-    pub fn sync(&self, who: &Who, since: Option<i64>, f: &Filter, typing: &Typing) -> Result<Option<Value>> {
+    pub fn sync(
+        &self,
+        who: &Who,
+        since: Option<i64>,
+        f: &Filter,
+        typing: &Typing,
+    ) -> Result<Option<Value>> {
         let (from, to) = (since.unwrap_or(0), self.seq);
         let mut out = json!({"next_batch": format!("s{to}")});
         let mut any = since.is_none();
@@ -84,17 +104,22 @@ impl Store {
                     let l = q.query_map([from], |r| r.get::<_, i64>(0))?;
                     fresh.extend(l.flatten());
                 }
-                let mut q = self
-                    .db
-                    .prepare_cached("SELECT DISTINCT rid FROM data WHERE user=? AND seq>? AND rid>0")?;
-                fresh.extend(q.query_map(params![who.user, from], |r| r.get::<_, i64>(0))?.flatten());
+                let mut q = self.db.prepare_cached(
+                    "SELECT DISTINCT rid FROM data WHERE user=? AND seq>? AND rid>0",
+                )?;
+                fresh.extend(
+                    q.query_map(params![who.user, from], |r| r.get::<_, i64>(0))?
+                        .flatten(),
+                );
                 fresh.extend(typing.iter().filter(|(_, t)| t.0 > from).map(|(r, _)| *r));
             }
             let mut q = self
                 .db
                 .prepare_cached("SELECT rid, is_, seq, since FROM member WHERE user=?")?;
             let mine: Vec<(i64, String, i64, i64)> = q
-                .query_map([who.user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .query_map([who.user], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
                 .collect::<rusqlite::Result<_>>()?;
             let (mut join, mut invite, mut leave) = (Map::new(), Map::new(), Map::new());
             for (rid, is, seq, began) in mine {
@@ -108,17 +133,32 @@ impl Store {
                         if !f.room.takes_room(&id) {
                             continue;
                         }
-                        if let Some(v) = self.sync_room(who, rid, if whole { 0 } else { from }, whole, to, f, typing)? {
+                        if let Some(v) = self.sync_room(
+                            who,
+                            rid,
+                            if whole { 0 } else { from },
+                            whole,
+                            to,
+                            f,
+                            typing,
+                        )? {
                             join.insert(id, v);
                         }
                     }
                     "invite" if seq > from => {
-                        invite.insert(self.room_id(rid)?, json!({"invite_state": {"events": self.about(rid, who.user)?}}));
+                        invite.insert(
+                            self.room_id(rid)?,
+                            json!({"invite_state": {"events": self.about(rid, who.user)?}}),
+                        );
                     }
                     "leave" | "ban" if since.is_some() && seq > from => {
-                        let (mut l, end, more) = self.page(rid, seq, from, 20, &f.timeline, true)?;
+                        let (mut l, end, more) =
+                            self.page(rid, seq, from, 20, &f.timeline, true)?;
                         l.reverse();
-                        let l: Vec<Value> = l.iter().map(|e| e.json(Some((who.user, who.device)))).collect();
+                        let l: Vec<Value> = l
+                            .iter()
+                            .map(|e| e.json(Some((who.user, who.device))))
+                            .collect();
                         leave.insert(self.room_id(rid)?, json!({"state": {"events": []}, "timeline": {"events": l, "limited": more, "prev_batch": format!("s{end}")}}));
                     }
                     _ => {}
@@ -145,11 +185,13 @@ impl Store {
         }
         // for this device only
         if !who.device.is_empty() {
-            let mut q = self
-                .db
-                .prepare_cached("SELECT json FROM note WHERE user=? AND device=? AND seq>? ORDER BY seq LIMIT 200")?;
+            let mut q = self.db.prepare_cached(
+                "SELECT json FROM note WHERE user=? AND device=? AND seq>? ORDER BY seq LIMIT 200",
+            )?;
             let l: Vec<Value> = q
-                .query_map(params![who.user, who.device, from], |r| r.get::<_, String>(0))?
+                .query_map(params![who.user, who.device, from], |r| {
+                    r.get::<_, String>(0)
+                })?
                 .flatten()
                 .filter_map(|j| serde_json::from_str(&j).ok())
                 .collect();
@@ -178,9 +220,9 @@ impl Store {
     }
 
     pub fn data_after(&self, user: &str, rid: i64, from: i64, part: &Part) -> Result<Vec<Value>> {
-        let mut q = self
-            .db
-            .prepare_cached("SELECT type, content FROM data WHERE user=? AND rid=? AND seq>? ORDER BY seq")?;
+        let mut q = self.db.prepare_cached(
+            "SELECT type, content FROM data WHERE user=? AND rid=? AND seq>? ORDER BY seq",
+        )?;
         let mut l = vec![];
         let mut rows = q.query(params![user, rid, from])?;
         while let Some(r) = rows.next()? {
@@ -194,8 +236,24 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn sync_room(&self, who: &Who, rid: i64, from: i64, whole: bool, to: i64, f: &Filter, typing: &Typing) -> Result<Option<Value>> {
-        let (mut l, end, more) = self.page(rid, to, from, f.timeline.limit.unwrap_or(20).min(1000), &f.timeline, true)?;
+    fn sync_room(
+        &self,
+        who: &Who,
+        rid: i64,
+        from: i64,
+        whole: bool,
+        to: i64,
+        f: &Filter,
+        typing: &Typing,
+    ) -> Result<Option<Value>> {
+        let (mut l, end, more) = self.page(
+            rid,
+            to,
+            from,
+            f.timeline.limit.unwrap_or(20).min(1000),
+            &f.timeline,
+            true,
+        )?;
         l.reverse();
         let told: HashSet<i64> = l.iter().map(|e| e.seq).collect();
         let mut state = vec![];
@@ -204,7 +262,8 @@ impl Store {
             lazy.insert(who.user);
             for e in self.states(rid, from)? {
                 let key = e.key.as_deref().unwrap_or("");
-                let late = f.state.lazy && whole && e.kind == "m.room.member" && !lazy.contains(key);
+                let late =
+                    f.state.lazy && whole && e.kind == "m.room.member" && !lazy.contains(key);
                 if !late && !told.contains(&e.seq) && f.state.takes(&e.kind) {
                     state.push(e);
                 }
@@ -237,12 +296,19 @@ impl Store {
                     ephemeral.push(json!({"type": "m.receipt", "content": c}));
                 }
             }
-            if let Some((_, t)) = typing.get(&rid).filter(|t| t.0 > from && f.ephemeral.takes("m.typing")) {
+            if let Some((_, t)) = typing
+                .get(&rid)
+                .filter(|t| t.0 > from && f.ephemeral.takes("m.typing"))
+            {
                 let l: Vec<&String> = t.keys().collect();
                 ephemeral.push(json!({"type": "m.typing", "content": {"user_ids": l}}));
             }
         }
-        let data = if f.room_data.nothing() { vec![] } else { self.data_after(who.user, rid, from, &f.room_data)? };
+        let data = if f.room_data.nothing() {
+            vec![]
+        } else {
+            self.data_after(who.user, rid, from, &f.room_data)?
+        };
         if !news && state.is_empty() && ephemeral.is_empty() && data.is_empty() {
             return Ok(None);
         }
@@ -268,20 +334,33 @@ impl Store {
             let mut q = self
                 .db
                 .prepare_cached(&format!("SELECT user FROM member WHERE rid=? AND is_ IN ({l}) AND user<>? ORDER BY since LIMIT 5"))?;
-            let l = q.query_map(params![rid, user], |r| r.get(0))?.flatten().collect();
+            let l = q
+                .query_map(params![rid, user], |r| r.get(0))?
+                .flatten()
+                .collect();
             Ok(l)
         };
         let mut heroes = some("'join','invite'")?;
         if heroes.is_empty() {
             heroes = some("'leave','ban'")?;
         }
-        Ok(json!({"m.heroes": heroes, "m.joined_member_count": count("join")?, "m.invited_member_count": count("invite")?}))
+        Ok(
+            json!({"m.heroes": heroes, "m.joined_member_count": count("join")?, "m.invited_member_count": count("invite")?}),
+        )
     }
 
     /// what someone who is asked into a room gets to know of it
     pub fn about(&self, rid: i64, user: &str) -> Result<Vec<Value>> {
         let mut l = vec![];
-        for k in ["m.room.create", "m.room.name", "m.room.avatar", "m.room.topic", "m.room.join_rules", "m.room.canonical_alias", "m.room.encryption"] {
+        for k in [
+            "m.room.create",
+            "m.room.name",
+            "m.room.avatar",
+            "m.room.topic",
+            "m.room.join_rules",
+            "m.room.canonical_alias",
+            "m.room.encryption",
+        ] {
             l.extend(self.state(rid, k, "")?);
         }
         if let Some(me) = self.state(rid, "m.room.member", user)? {

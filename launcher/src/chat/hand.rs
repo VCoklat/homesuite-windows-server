@@ -22,7 +22,13 @@ pub fn http() -> Http {
 }
 
 /// asks a helper something; its status
-pub async fn ask(http: &Http, h: &Helper, method: &str, path: &str, body: &Value) -> std::result::Result<u16, String> {
+pub async fn ask(
+    http: &Http,
+    h: &Helper,
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> std::result::Result<u16, String> {
     let r = Request::builder()
         .method(method)
         .uri(format!("{}{path}", h.url))
@@ -44,7 +50,9 @@ pub async fn ask(http: &Http, h: &Helper, method: &str, path: &str, body: &Value
 impl Store {
     /// does it have to do with this helper: one of its users is in the room, wrote it, or is asked in or put out by it?
     fn concerns(&self, h: &Helper, e: &Event, rooms: &mut HashMap<i64, bool>) -> Result<bool> {
-        if h.owns(&e.sender) || e.kind == "m.room.member" && e.key.as_deref().is_some_and(|k| h.owns(k)) {
+        if h.owns(&e.sender)
+            || e.kind == "m.room.member" && e.key.as_deref().is_some_and(|k| h.owns(k))
+        {
             return Ok(true);
         }
         self.has_one_of(h, e.rid, rooms)
@@ -62,9 +70,9 @@ impl Store {
     fn parcel(&self, h: &Helper, from: i64) -> Result<(i64, Vec<Value>, Vec<Value>)> {
         let mut rooms = HashMap::new();
         let (mut events, mut small, mut end) = (vec![], vec![], self.seq);
-        let mut q = self
-            .db
-            .prepare_cached(&format!("SELECT {EVENT} FROM event e WHERE e.seq>? ORDER BY e.seq"))?;
+        let mut q = self.db.prepare_cached(&format!(
+            "SELECT {EVENT} FROM event e WHERE e.seq>? ORDER BY e.seq"
+        ))?;
         let mut rows = q.query([from])?;
         while let Some(r) = rows.next()? {
             let e = Event::of(r)?;
@@ -90,15 +98,20 @@ impl Store {
                 if let Some(mut c) = self.receipts(rid, from, end, "")? {
                     // its own users' reading is no news to it
                     for kinds in c.as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
-                        for who in kinds.as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
+                        for who in kinds
+                            .as_object_mut()
+                            .into_iter()
+                            .flat_map(|o| o.values_mut())
+                        {
                             if let Some(o) = who.as_object_mut() {
                                 o.retain(|u, _| !h.owns(u));
                             }
                         }
                     }
-                    let any = c
-                        .as_object()
-                        .is_some_and(|o| o.values().any(|k| k["m.read"].as_object().is_some_and(|w| !w.is_empty())));
+                    let any = c.as_object().is_some_and(|o| {
+                        o.values()
+                            .any(|k| k["m.read"].as_object().is_some_and(|w| !w.is_empty()))
+                    });
                     if any {
                         small.push(json!({"type": "m.receipt", "room_id": self.room_id(rid)?, "content": c}));
                     }
@@ -114,11 +127,10 @@ pub async fn on(chat: Arc<Chat>, h: Arc<Helper>) {
     let mut news = chat.news.subscribe();
     let at = {
         let s = chat.st.lock().unwrap();
-        let at: Option<i64> = s
-            .db
-            .query_row("SELECT seq FROM handed WHERE id=?", [&h.id], |r| r.get(0))
-            .optional()
-            .unwrap_or(None);
+        let at: Option<i64> =
+            s.db.query_row("SELECT seq FROM handed WHERE id=?", [&h.id], |r| r.get(0))
+                .optional()
+                .unwrap_or(None);
         // one that is new here hears of what comes from now on
         at.unwrap_or(s.seq).min(s.seq)
     };

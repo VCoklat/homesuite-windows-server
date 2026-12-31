@@ -188,16 +188,6 @@ jobs:
           name: web
           path: web-dist
 
-      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
-      # and build line stay the same
-      - name: Cached tuwunel.exe
-        id: tuwunel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: tuwunel-bin/tuwunel.exe
-          # bump the last part when the build line below changes
-          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
-
       - name: Cached redlib.exe
         id: redlib-cache
         uses: actions/cache@v4
@@ -242,15 +232,7 @@ jobs:
           path: build-cache
           key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
 
-      # Chat server: Tuwunel and mautrix-whatsapp have no Windows release, so they are built here
-      - uses: actions/checkout@v5
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        with:
-          repository: ${{ steps.v.outputs.tuwunel_repo }}
-          ref: ${{ steps.v.outputs.tuwunel }}
-          path: tuwunel-src
-          fetch-depth: 1
-
+      # mautrix-whatsapp has no Windows release, so it is built here
       - uses: actions/checkout@v5
         if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.meta-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
@@ -319,29 +301,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # jemalloc and io_uring are Linux-only, so only the portable features
-      - name: Build tuwunel.exe (Matrix homeserver)
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        working-directory: tuwunel-src
-        shell: pwsh
-        env:
-          # no PDB: since Tuwunel 2.1 it overflows the linker's limit (LNK4319), and it is not shipped anyway
-          RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/DEBUG:NONE
-        run: |
-          $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-          cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          New-Item -ItemType Directory -Force ../tuwunel-bin | Out-Null
-          Copy-Item target/release/tuwunel.exe ../tuwunel-bin/
-          Get-Item ../tuwunel-bin/tuwunel.exe | Select-Object Name, Length
-
       # saved at once, so a later failing step does not throw the 30 minutes away
-      - name: Keep tuwunel.exe for the next runs
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: tuwunel-bin/tuwunel.exe
-          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
-
       - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
         if: steps.redlib-cache.outputs.cache-hit != 'true'
         working-directory: redlib-src
@@ -481,7 +441,6 @@ jobs:
           python build/build.py --platform windows --ffmpeg-zip ffmpeg-kecil/ffmpeg-win64.zip @need `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
-            --tuwunel-exe tuwunel-bin/tuwunel.exe `
             --whatsapp-exe go-bin/mautrix-whatsapp.exe `
             --bridge-exe go-bin/mautrix-instagram.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
@@ -680,7 +639,7 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node", "gomuks"
+          $names = "bun", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node", "gomuks"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
             $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "redlib", "yarr", "filebrowser" }
@@ -710,7 +669,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
@@ -838,7 +797,6 @@ jobs:
       - name: Sources
         run: |
           get() { git clone -q --depth 1 --branch "$2" "https://github.com/$1" "$3" 2>/dev/null || { git init -q "$3"; git -C "$3" fetch -q --depth 1 "https://github.com/$1" "$2"; git -C "$3" checkout -q FETCH_HEAD; }; }
-          get ${{ steps.v.outputs.tuwunel_repo }} ${{ steps.v.outputs.tuwunel }} tuwunel-src
           get ${{ steps.v.outputs.whatsapp_repo }} ${{ steps.v.outputs.whatsapp }} whatsapp-src
           get ${{ steps.v.outputs.meta_repo }} ${{ steps.v.outputs.meta }} bridges-src/meta
           get ${{ steps.v.outputs.degoog_repo }} ${{ steps.v.outputs.degoog }} degoog-src
@@ -872,27 +830,6 @@ jobs:
           sudo apt-get install -y -qq nasm clang libclang-dev > /dev/null
           python3 build/tubehaus/patch_redlib.py redlib-src
           (cd redlib-src && cargo build --release --locked --bin redlib)
-
-      - name: Cached tuwunel
-        id: tuwunel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: tuwunel-bin/tuwunel
-          key: tuwunel-linux-${{ steps.v.outputs.tuwunel }}-1
-
-      - name: Build tuwunel
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        working-directory: tuwunel-src
-        run: |
-          cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
-          mkdir -p ../tuwunel-bin && cp target/release/tuwunel ../tuwunel-bin/
-
-      - name: Keep tuwunel
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: tuwunel-bin/tuwunel
-          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
       - name: Cached whatsapp
         id: whatsapp-cache
@@ -988,7 +925,7 @@ jobs:
         run: |
           python3 build/build.py --platform linux \
             --office-dist web-dist/office-src/dist --degoog-dir degoog-src \
-            --tuwunel-exe tuwunel-bin/tuwunel --whatsapp-exe go-bin/mautrix-whatsapp \
+            --whatsapp-exe go-bin/mautrix-whatsapp \
             --bridge-exe go-bin/mautrix-instagram \
             --redlib-exe redlib-src/target/release/redlib --yarr-exe go-bin/yarr --gomuks-exe go-bin/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server

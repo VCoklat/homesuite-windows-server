@@ -435,6 +435,6 @@ CEK MASALAH
   - HomeSuite-Server.exe --help     (semua perintah)
 
 Isi folder: HomeSuite-Server.exe (launcher dan web server, ditulis dengan Rust), apps\ (aplikasi web),
-bin\ (bun, ffmpeg, tuwunel, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
+bin\ (bun, ffmpeg, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
 portabel + yt-dlp), tubehaus\, suwayomi\ (manga: Suwayomi-Server dengan Java-nya sendiri). Versi tiap komponen: VERSIONS.txt.
 Lisensi: LICENSES\NOTICES.txt

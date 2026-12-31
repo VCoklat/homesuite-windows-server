@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (gomuks, newoffice, degoog,
-Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
+the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
 web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Koma).
 
     python build/build.py --office-dist src-office/dist \
-        --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
+        --degoog-dir src-degoog --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
         --launcher-exe launcher/target/release/HomeSuite-Server.exe
 
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
@@ -128,7 +128,7 @@ def part_bin(out, v, args, record):
     chmod_x(os.path.join(bindir, "bun" + exe))
     record["bun"] = bv
 
-    for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
+    for flag, name, key in ((args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
                             (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR"),
                             (args.gomuks_exe, "gomuks", "GOMUKS")):
         if flag:
@@ -885,7 +885,6 @@ def main():
     ap.add_argument("--office-dist")
     ap.add_argument("--ffmpeg-zip", help="the small FFmpeg for Windows of build/ffmpeg/build.sh")
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
-    ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
     ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-instagram.exe); repeatable")
     ap.add_argument("--redlib-exe")

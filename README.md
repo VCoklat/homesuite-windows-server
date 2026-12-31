@@ -7,7 +7,7 @@ Satu folder portabel (`HomeSuite-Server.exe` di Windows, `HomeSuite-Server` di L
 | Aplikasi | Port | Isi |
 |---|---|---|
 | **Halaman awal & Desktop** | 9400 (http) | Portal semua aplikasi, **Desktop VH Suite** (`/desktop/`), status layanan, sertifikat HP, tombol backup |
-| **VH Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) dalam satu kotak masuk dengan telepon & video call: [gomuks](https://github.com/gomuks/gomuks) bertema WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) + mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
+| **VH Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) dalam satu kotak masuk dengan telepon & video call: [gomuks](https://github.com/gomuks/gomuks) bertema WhatsApp + penyimpan chat sendiri (`launcher/src/chat`) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) + mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
 | **VH AI** | di Chat & `/hs-asisten/` | Asisten AI pribadi lokal ([llama.cpp](https://github.com/ggml-org/llama.cpp), tanpa agent harness pihak ketiga): jadwal, pengingat, baca chat yang diizinkan, usulan balasan, dokumen + pencarian makna lintas bahasa, MCP, Skills, browser otomatis, dan pemeriksa laptop |
 | **VH Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (Word, Excel, PowerPoint di browser), bisa dipakai offline lengkap dengan font-nya |
 | **VH PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default `.pdf` |

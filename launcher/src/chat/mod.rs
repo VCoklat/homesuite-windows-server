@@ -57,7 +57,11 @@ impl Helper {
         // the list of users stands under namespaces: users:, each with regex: and exclusive: in either order
         let mut users: Vec<(Option<Regex>, bool)> = vec![];
         let mut here = false;
-        for l in t.lines().skip_while(|l| !l.starts_with("namespaces:")).skip(1) {
+        for l in t
+            .lines()
+            .skip_while(|l| !l.starts_with("namespaces:"))
+            .skip(1)
+        {
             if !l.starts_with([' ', '-']) && !l.is_empty() {
                 break;
             }
@@ -72,7 +76,10 @@ impl Helper {
             if s.starts_with('-') {
                 users.push((None, false));
             }
-            let (Some((k, v)), Some(u)) = (s.trim_start_matches(['-', ' ']).split_once(':'), users.last_mut()) else {
+            let (Some((k, v)), Some(u)) = (
+                s.trim_start_matches(['-', ' ']).split_once(':'),
+                users.last_mut(),
+            ) else {
                 continue;
             };
             match k {
@@ -91,7 +98,10 @@ impl Helper {
             as_token,
             hs_token,
             bot: format!("@{}:{server}", top("sender_localpart")),
-            users: users.into_iter().filter_map(|(r, x)| Some((r?, x))).collect(),
+            users: users
+                .into_iter()
+                .filter_map(|(r, x)| Some((r?, x)))
+                .collect(),
             ephemeral: top("receive_ephemeral") == "true",
         })
     }
@@ -145,7 +155,9 @@ pub fn main(args: &[String]) -> i32 {
         .enable_all()
         .build()
         .unwrap();
-    let word = std::env::var("HOMESUITE_CHAT_WORD").ok().filter(|w| !w.is_empty());
+    let word = std::env::var("HOMESUITE_CHAT_WORD")
+        .ok()
+        .filter(|w| !w.is_empty());
     match rt.block_on(serve(PathBuf::from(dir), port, mb, word)) {
         Ok(()) => 0,
         Err(e) => {
@@ -163,11 +175,18 @@ fn open(dir: &Path, mb: u64, word: Option<String>) -> Result<Arc<Chat>, String> 
     let mut st = Store::open(&dir.join(DIR), &server).map_err(|e| e.2)?;
     if st.meta("begun").map_err(|e| e.2)?.is_none() {
         if let Err(e) = import::from_before(&mut st, dir) {
-            return Err(format!("the chats of the other version could not be taken over: {}", e.2));
+            return Err(format!(
+                "the chats of the other version could not be taken over: {}",
+                e.2
+            ));
         }
     }
     let mut helpers = vec![];
-    for f in std::fs::read_dir(dir.join("appservices")).into_iter().flatten().flatten() {
+    for f in std::fs::read_dir(dir.join("appservices"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if f.path().extension().is_some_and(|e| e == "yaml") {
             match Helper::read(&f.path(), &server) {
                 Some(h) => helpers.push(Arc::new(h)),
@@ -188,7 +207,8 @@ fn open(dir: &Path, mb: u64, word: Option<String>) -> Result<Arc<Chat>, String> 
     });
     for h in &chat.helpers {
         let bot = h.bot.clone();
-        chat.write(|s| s.new_user(&bot, None, false)).map_err(|e| e.2)?;
+        chat.write(|s| s.new_user(&bot, None, false))
+            .map_err(|e| e.2)?;
     }
     Ok(chat)
 }
@@ -213,7 +233,12 @@ async fn serve(dir: PathBuf, port: u16, mb: u64, word: Option<String>) -> Result
     println!("chats on port {port}");
     loop {
         tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
-        let _ = chat.st.lock().unwrap().db.execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);");
+        let _ = chat
+            .st
+            .lock()
+            .unwrap()
+            .db
+            .execute_batch("PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);");
     }
 }
 

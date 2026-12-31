@@ -11,7 +11,9 @@ use serde_json::{json, Map, Value};
 use tokio::io::AsyncWriteExt;
 
 use super::hand;
-use super::store::{forbidden, known_by, no, random, Error, Event, New, Part, Power, Result, Store, EVENT};
+use super::store::{
+    forbidden, known_by, no, random, Error, Event, New, Part, Power, Result, Store, EVENT,
+};
 use super::sync::{Filter, Who};
 use super::{Chat, Helper};
 use crate::web::{self, set, FileOpts, Req, Resp};
@@ -35,7 +37,10 @@ struct Ask {
 
 impl Ask {
     fn q(&self, k: &str) -> Option<&str> {
-        self.query.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
+        self.query
+            .iter()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
     }
 
     fn word(&self, k: &str) -> &str {
@@ -64,7 +69,8 @@ pub async fn answer(chat: Arc<Chat>, req: Req) -> Resp {
                     println!("{status}: {why}");
                 }
                 if code == "UIA" {
-                    let v = json!({"flows": [{"stages": [why]}], "params": {}, "session": random(16)});
+                    let v =
+                        json!({"flows": [{"stages": [why]}], "params": {}, "session": random(16)});
                     return reply(status, &v);
                 }
                 reply(status, &json!({"errcode": code, "error": why}))
@@ -72,8 +78,16 @@ pub async fn answer(chat: Arc<Chat>, req: Req) -> Resp {
         }
     };
     set(&mut r, "access-control-allow-origin", "*");
-    set(&mut r, "access-control-allow-methods", "GET, POST, PUT, DELETE, OPTIONS");
-    set(&mut r, "access-control-allow-headers", "X-Requested-With, Content-Type, Authorization");
+    set(
+        &mut r,
+        "access-control-allow-methods",
+        "GET, POST, PUT, DELETE, OPTIONS",
+    );
+    set(
+        &mut r,
+        "access-control-allow-headers",
+        "X-Requested-With, Content-Type, Authorization",
+    );
     r
 }
 
@@ -124,7 +138,11 @@ async fn go(chat: Arc<Chat>, req: Req) -> Result<Resp> {
                 .lock()
                 .unwrap()
                 .db
-                .query_row("SELECT size IS NULL FROM file WHERE id=? AND user=?", [*id, &who.user], |r| r.get(0))
+                .query_row(
+                    "SELECT size IS NULL FROM file WHERE id=? AND user=?",
+                    [*id, &who.user],
+                    |r| r.get(0),
+                )
                 .optional()?;
             match mine {
                 Some(true) => {}
@@ -162,12 +180,20 @@ async fn go(chat: Arc<Chat>, req: Req) -> Result<Resp> {
             let t = Instant::now();
             let body = json!({"transaction_id": ask.body["transaction_id"]});
             return match hand::ask(&hand::http(), &h, "POST", "/_matrix/app/v1/ping", &body).await {
-                Ok(200..=299) => Ok(reply(200, &json!({"duration_ms": t.elapsed().as_millis() as u64}))),
-                Ok(s) => Ok(reply(502, &json!({"errcode": "M_BAD_STATUS", "error": "ping", "status": s, "body": ""}))),
+                Ok(200..=299) => Ok(reply(
+                    200,
+                    &json!({"duration_ms": t.elapsed().as_millis() as u64}),
+                )),
+                Ok(s) => Ok(reply(
+                    502,
+                    &json!({"errcode": "M_BAD_STATUS", "error": "ping", "status": s, "body": ""}),
+                )),
                 Err(e) => no(502, "M_CONNECTION_FAILED", &e),
             };
         }
-        ["client", "v3" | "r0", "login"] if ask.method == Method::POST => return chat.login(&ask).await.map(|v| reply(200, &v)),
+        ["client", "v3" | "r0", "login"] if ask.method == Method::POST => {
+            return chat.login(&ask).await.map(|v| reply(200, &v))
+        }
         ["client", "v3" | "r0", "register"] => return chat.register(&ask).await,
         _ => {}
     }
@@ -202,7 +228,10 @@ impl Chat {
 
     fn helper(&self, token: &str) -> Option<Arc<Helper>> {
         let t = known_by(token);
-        self.helpers.iter().find(|h| known_by(&h.as_token) == t).cloned()
+        self.helpers
+            .iter()
+            .find(|h| known_by(&h.as_token) == t)
+            .cloned()
     }
 
     fn who(&self, a: &Ask) -> Result<Asks> {
@@ -217,17 +246,28 @@ impl Chat {
             if !self.st.lock().unwrap().user_there(&user)? {
                 return forbidden("this user is not registered");
             }
-            let device = a.q("device_id").or(a.q("org.matrix.msc3202.device_id")).unwrap_or("").into();
-            return Ok(Asks { user, device, helper: Some(h) });
+            let device = a
+                .q("device_id")
+                .or(a.q("org.matrix.msc3202.device_id"))
+                .unwrap_or("")
+                .into();
+            return Ok(Asks {
+                user,
+                device,
+                helper: Some(h),
+            });
         }
         let s = self.st.lock().unwrap();
-        let got = s
-            .db
-            .prepare_cached("SELECT user, id FROM device WHERE token=?")?
-            .query_row([known_by(&a.token)], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
+        let got =
+            s.db.prepare_cached("SELECT user, id FROM device WHERE token=?")?
+                .query_row([known_by(&a.token)], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
         match got {
-            Some((user, device)) => Ok(Asks { user, device, helper: None }),
+            Some((user, device)) => Ok(Asks {
+                user,
+                device,
+                helper: None,
+            }),
             None => no(401, "M_UNKNOWN_TOKEN", "this sign-in is not known here"),
         }
     }
@@ -240,7 +280,11 @@ impl Chat {
             let mut w = self.wrong.lock().unwrap();
             w.retain(|_, (_, t)| t.elapsed() < quarter);
             if w.get(user).is_some_and(|(n, _)| *n >= TRIES) {
-                return no(429, "M_LIMIT_EXCEEDED", "too many wrong passwords: wait a quarter of an hour");
+                return no(
+                    429,
+                    "M_LIMIT_EXCEEDED",
+                    "too many wrong passwords: wait a quarter of an hour",
+                );
             }
         }
         let hash: Option<String> = self
@@ -274,7 +318,9 @@ impl Chat {
     }
 
     fn sign_in(&self, user: &str, a: &Ask) -> Result<Value> {
-        let device = Some(a.word("device_id")).filter(|d| !d.is_empty()).map_or_else(|| random(10).to_uppercase(), String::from);
+        let device = Some(a.word("device_id"))
+            .filter(|d| !d.is_empty())
+            .map_or_else(|| random(10).to_uppercase(), String::from);
         let token = random(48);
         self.write(|s| {
             s.db.execute(
@@ -283,11 +329,15 @@ impl Chat {
             )?;
             Ok(())
         })?;
-        Ok(json!({"user_id": user, "access_token": token, "device_id": device, "home_server": self.server}))
+        Ok(
+            json!({"user_id": user, "access_token": token, "device_id": device, "home_server": self.server}),
+        )
     }
 
     async fn login(&self, a: &Ask) -> Result<Value> {
-        let name = a.body["identifier"]["user"].as_str().unwrap_or(a.word("user"));
+        let name = a.body["identifier"]["user"]
+            .as_str()
+            .unwrap_or(a.word("user"));
         let user = full_name(name, &self.server);
         match a.word("type") {
             "m.login.password" => self.right_password(&user, a.word("password")).await?,
@@ -310,7 +360,9 @@ impl Chat {
         let fine = !local.is_empty()
             && user.len() < 250
             && user.ends_with(&format!(":{}", self.server))
-            && local.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._=-/+".contains(&b));
+            && local
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._=-/+".contains(&b));
         if let ("m.login.application_service", h) = (a.word("type"), self.helper(&a.token)) {
             let Some(h) = h else {
                 return no(401, "M_UNKNOWN_TOKEN", "not known here");
@@ -327,7 +379,11 @@ impl Chat {
             return forbidden("new accounts are switched off");
         };
         if !fine {
-            return no(400, "M_INVALID_USERNAME", "small letters, digits and . _ = - / + only");
+            return no(
+                400,
+                "M_INVALID_USERNAME",
+                "small letters, digits and . _ = - / + only",
+            );
         }
         if self.helpers.iter().any(|h| h.owns(&user)) {
             return no(400, "M_EXCLUSIVE", "this name is kept for a bridge");
@@ -337,7 +393,11 @@ impl Chat {
             .lock()
             .unwrap()
             .db
-            .query_row("SELECT password IS NOT NULL OR own=0 FROM user WHERE id=?", [&user], |r| r.get(0))
+            .query_row(
+                "SELECT password IS NOT NULL OR own=0 FROM user WHERE id=?",
+                [&user],
+                |r| r.get(0),
+            )
             .optional()?;
         // (an account that came from the other version has no password here yet: whoever knows the word gives it one)
         if there == Some(true) {
@@ -377,7 +437,10 @@ impl Chat {
 
     async fn sync(&self, a: &Ask) -> Result<Value> {
         let who = self.who(a)?;
-        let w = Who { user: &who.user, device: &who.device };
+        let w = Who {
+            user: &who.user,
+            device: &who.device,
+        };
         let since = match a.q("since") {
             None | Some("") => None,
             Some(t) => Some({
@@ -398,15 +461,21 @@ impl Chat {
         if let Some(n) = since {
             // what was delivered is not needed any more
             let s = self.st.lock().unwrap();
-            let old = s
-                .db
-                .prepare_cached("SELECT 1 FROM note WHERE user=? AND device=? AND seq<=?")?
-                .exists(params![w.user, w.device, n])?;
+            let old =
+                s.db.prepare_cached("SELECT 1 FROM note WHERE user=? AND device=? AND seq<=?")?
+                    .exists(params![w.user, w.device, n])?;
             if old {
-                s.db.execute("DELETE FROM note WHERE user=? AND device=? AND seq<=?", params![w.user, w.device, n])?;
+                s.db.execute(
+                    "DELETE FROM note WHERE user=? AND device=? AND seq<=?",
+                    params![w.user, w.device, n],
+                )?;
             }
         }
-        let wait = a.q("timeout").and_then(|t| t.parse().ok()).unwrap_or(0u64).min(120_000);
+        let wait = a
+            .q("timeout")
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0u64)
+            .min(120_000);
         let until = tokio::time::Instant::now() + Duration::from_millis(wait);
         let mut news = self.news.subscribe();
         let mut since_now = since;
@@ -427,7 +496,8 @@ impl Chat {
                 let mut v = json!({"next_batch": format!("s{n}")});
                 if !w.device.is_empty() {
                     let s = self.st.lock().unwrap();
-                    v["device_one_time_keys_count"] = json!({"signed_curve25519": s.keys_left(w.user, w.device)?});
+                    v["device_one_time_keys_count"] =
+                        json!({"signed_curve25519": s.keys_left(w.user, w.device)?});
                 }
                 return Ok(v);
             }
@@ -448,7 +518,9 @@ impl Chat {
         let io = |e: std::io::Error| Error(500, "M_UNKNOWN", e.to_string());
         let to = self.st.lock().unwrap().file_at(id);
         let part = to.with_extension("part");
-        tokio::fs::create_dir_all(to.parent().unwrap()).await.map_err(io)?;
+        tokio::fs::create_dir_all(to.parent().unwrap())
+            .await
+            .map_err(io)?;
         let mut f = tokio::fs::File::create(&part).await.map_err(io)?;
         let mut body = req.into_body();
         let mut n = 0u64;
@@ -485,7 +557,10 @@ impl Chat {
             )?;
             Ok(())
         })?;
-        Ok(reply(200, &json!({"content_uri": format!("mxc://{}/{id}", self.server)})))
+        Ok(reply(
+            200,
+            &json!({"content_uri": format!("mxc://{}/{id}", self.server)}),
+        ))
     }
 
     async fn give_file(&self, req: &Req, server: &str, id: &str) -> Result<Resp> {
@@ -493,7 +568,8 @@ impl Chat {
             let s = self.st.lock().unwrap();
             let sql = "SELECT mime, name FROM file WHERE id=? AND size IS NOT NULL";
             let f: Option<(Option<String>, Option<String>)> =
-                s.db.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+                s.db.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
             f.map(|(m, n)| (m, n, s.file_at(id)))
         } else {
             None
@@ -504,19 +580,34 @@ impl Chat {
         let mime = mime
             .filter(|m| header::HeaderValue::from_str(m).is_ok())
             .unwrap_or("application/octet-stream".into());
-        let o = FileOpts { content_type: Some(&mime), gzip: false, ..Default::default() };
+        let o = FileOpts {
+            content_type: Some(&mime),
+            gzip: false,
+            ..Default::default()
+        };
         let mut r = web::send_file(req.headers(), req.method(), &at, o).await;
         // only pictures, sound and video are shown where they are; nothing runs as a page of the chat's address
         let kind = mime.split(';').next().unwrap_or("").to_lowercase();
-        let shown = (["image/", "audio/", "video/"].iter().any(|k| kind.starts_with(k)) && !kind.contains("svg")) || kind == "text/plain";
+        let shown = (["image/", "audio/", "video/"]
+            .iter()
+            .any(|k| kind.starts_with(k))
+            && !kind.contains("svg"))
+            || kind == "text/plain";
         let mut d = String::from(if shown { "inline" } else { "attachment" });
         if let Some(n) = name.filter(|n| !n.is_empty()) {
-            d.push_str(&format!("; filename*=utf-8''{}", crate::email::matrix::enc(&n)));
+            d.push_str(&format!(
+                "; filename*=utf-8''{}",
+                crate::email::matrix::enc(&n)
+            ));
         }
         set(&mut r, "content-disposition", &d);
         set(&mut r, "content-security-policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; object-src 'self'");
         set(&mut r, "x-content-type-options", "nosniff");
-        set(&mut r, "cache-control", "private, max-age=31536000, immutable");
+        set(
+            &mut r,
+            "cache-control",
+            "private, max-age=31536000, immutable",
+        );
         Ok(r)
     }
 
@@ -533,7 +624,9 @@ impl Chat {
             return no(404, "M_UNRECOGNIZED", "not known here");
         };
         if let ("GET", ["login"]) = (m, rest) {
-            return Ok(json!({"flows": [{"type": "m.login.password"}, {"type": "m.login.application_service"}]}));
+            return Ok(
+                json!({"flows": [{"type": "m.login.password"}, {"type": "m.login.application_service"}]}),
+            );
         }
         let who = self.who(a)?;
         let me = who.user.as_str();
@@ -551,7 +644,9 @@ impl Chat {
                 "m.change_password": {"enabled": false}, "m.set_displayname": {"enabled": true}, "m.set_avatar_url": {"enabled": true}}})),
             ("GET", ["media", "config"]) => Ok(json!({"m.upload.size": self.largest})),
             ("GET", ["media", "preview_url"]) | ("GET", ["voip", "turnServer"]) => done,
-            ("GET", ["publicRooms"]) | ("POST", ["publicRooms"]) => Ok(json!({"chunk": [], "total_room_count_estimate": 0})),
+            ("GET", ["publicRooms"]) | ("POST", ["publicRooms"]) => {
+                Ok(json!({"chunk": [], "total_room_count_estimate": 0}))
+            }
             ("POST", ["logout"]) => self.sign_out(&who, &[who.device.clone()]),
             ("POST", ["logout", "all"]) => {
                 let l = self.st.lock().unwrap().devices(me)?;
@@ -559,7 +654,9 @@ impl Chat {
             }
             ("GET", ["devices"]) => {
                 let l = self.st.lock().unwrap().devices(me)?;
-                Ok(json!({"devices": l.iter().map(|(d, n)| json!({"device_id": d, "display_name": n})).collect::<Vec<_>>()}))
+                Ok(
+                    json!({"devices": l.iter().map(|(d, n)| json!({"device_id": d, "display_name": n})).collect::<Vec<_>>()}),
+                )
             }
             ("GET", ["devices", id]) => {
                 let l = self.st.lock().unwrap().devices(me)?;
@@ -569,7 +666,10 @@ impl Chat {
                 }
             }
             ("PUT", ["devices", id]) => self.write(|s| {
-                s.db.execute("UPDATE device SET name=? WHERE user=? AND id=?", params![a.word("display_name"), me, id])?;
+                s.db.execute(
+                    "UPDATE device SET name=? WHERE user=? AND id=?",
+                    params![a.word("display_name"), me, id],
+                )?;
                 Ok(json!({}))
             }),
             ("DELETE", ["devices", id]) => {
@@ -578,7 +678,8 @@ impl Chat {
             }
             ("POST", ["delete_devices"]) => {
                 self.sure(&who, a)?;
-                let l: Vec<String> = serde_json::from_value(a.body["devices"].clone()).unwrap_or_default();
+                let l: Vec<String> =
+                    serde_json::from_value(a.body["devices"].clone()).unwrap_or_default();
                 self.sign_out(&who, &l)
             }
             // names and pictures
@@ -595,16 +696,25 @@ impl Chat {
                 if *user != me {
                     return forbidden("not your profile");
                 }
-                let v = if m == "PUT" { a.body[*k].clone() } else { Value::Null };
+                let v = if m == "PUT" {
+                    a.body[*k].clone()
+                } else {
+                    Value::Null
+                };
                 self.write(|s| s.set_profile(me, &Map::from_iter([(k.to_string(), v)])))?;
                 done
             }
-            ("POST", ["user_directory", "search"]) => self.st.lock().unwrap().find_people(me, a.word("search_term")),
+            ("POST", ["user_directory", "search"]) => self
+                .st
+                .lock()
+                .unwrap()
+                .find_people(me, a.word("search_term")),
             // the person's own things
             ("POST", ["user", _, "filter"]) => self.write(|s| {
                 let t = a.body.to_string();
                 s.db.execute("INSERT OR IGNORE INTO filter (json) VALUES (?)", [&t])?;
-                let n: i64 = s.db.query_row("SELECT id FROM filter WHERE json=?", [&t], |r| r.get(0))?;
+                let n: i64 =
+                    s.db.query_row("SELECT id FROM filter WHERE json=?", [&t], |r| r.get(0))?;
                 Ok(json!({"filter_id": n.to_string()}))
             }),
             ("GET", ["user", _, "filter", id]) => self.st.lock().unwrap().filter(id),
@@ -622,11 +732,19 @@ impl Chat {
             // rooms
             ("GET", ["joined_rooms"]) => {
                 let s = self.st.lock().unwrap();
-                let l = s.rooms_of(me, "join")?.into_iter().map(|r| s.room_id(r)).collect::<Result<Vec<_>>>()?;
+                let l = s
+                    .rooms_of(me, "join")?
+                    .into_iter()
+                    .map(|r| s.room_id(r))
+                    .collect::<Result<Vec<_>>>()?;
                 Ok(json!({"joined_rooms": l}))
             }
             ("POST", ["createRoom"]) => {
-                let l = a.body["invite"].as_array().into_iter().flatten().filter_map(|u| u.as_str());
+                let l = a.body["invite"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|u| u.as_str());
                 self.expect(l)?;
                 self.write(|s| s.create(&who.user, &a.body))
             }
@@ -640,7 +758,9 @@ impl Chat {
             ("POST", ["search"]) => self.st.lock().unwrap().search(me, a),
             (_, ["rooms", room, more @ ..]) => self.room(m, &who, room, more, a),
             // keys: the chats are not encrypted here, but the chat page wants a place for its own
-            (_, ["keys", ..] | ["room_keys", ..] | ["sendToDevice", ..]) => self.keys(m, &who, &rest[..], a),
+            (_, ["keys", ..] | ["room_keys", ..] | ["sendToDevice", ..]) => {
+                self.keys(m, &who, &rest[..], a)
+            }
             _ => no(404, "M_UNRECOGNIZED", "not known here"),
         }
     }
@@ -656,13 +776,21 @@ impl Chat {
     }
 
     fn profile(&self, user: &str) -> Result<Value> {
-        self.st.lock().unwrap().profile(user)?.ok_or(Error(404, "M_NOT_FOUND", "no such user".into()))
+        self.st.lock().unwrap().profile(user)?.ok_or(Error(
+            404,
+            "M_NOT_FOUND",
+            "no such user".into(),
+        ))
     }
 
     fn sign_out(&self, who: &Asks, l: &[String]) -> Result<Value> {
         self.write(|s| {
             for d in l {
-                for t in ["device WHERE user=? AND id=?", "once WHERE user=? AND device=?", "note WHERE user=? AND device=?"] {
+                for t in [
+                    "device WHERE user=? AND id=?",
+                    "once WHERE user=? AND device=?",
+                    "note WHERE user=? AND device=?",
+                ] {
                     s.db.execute(&format!("DELETE FROM {t}"), [&who.user, d])?;
                 }
             }
@@ -676,12 +804,11 @@ impl Chat {
         if who.helper.is_some() {
             return Ok(());
         }
-        let hash: Option<String> = self
-            .st
-            .lock()
-            .unwrap()
-            .db
-            .query_row("SELECT password FROM user WHERE id=?", [&who.user], |r| r.get(0))?;
+        let hash: Option<String> = self.st.lock().unwrap().db.query_row(
+            "SELECT password FROM user WHERE id=?",
+            [&who.user],
+            |r| r.get(0),
+        )?;
         let Some(h) = hash else { return Ok(()) };
         let mut w = self.wrong.lock().unwrap();
         let tries = w.entry(who.user.clone()).or_insert((0, Instant::now()));
@@ -701,11 +828,18 @@ impl Chat {
     fn own(&self, m: &str, me: &str, more: &[&str], body: &Value) -> Result<Value> {
         let room = |s: &Store, r: &str| -> Result<i64> { s.rid(r) };
         match (m, more) {
-            ("GET", ["account_data", k]) => self.st.lock().unwrap().data(me, 0, k)?.ok_or(Error(404, "M_NOT_FOUND", "not set".into())),
-            ("PUT", ["account_data", k]) => self.write(|s| s.set_data(me, 0, k, body).map(|_| json!({}))),
+            ("GET", ["account_data", k]) => self.st.lock().unwrap().data(me, 0, k)?.ok_or(Error(
+                404,
+                "M_NOT_FOUND",
+                "not set".into(),
+            )),
+            ("PUT", ["account_data", k]) => {
+                self.write(|s| s.set_data(me, 0, k, body).map(|_| json!({})))
+            }
             ("GET", ["rooms", r, "account_data", k]) => {
                 let s = self.st.lock().unwrap();
-                s.data(me, room(&s, r)?, k)?.ok_or(Error(404, "M_NOT_FOUND", "not set".into()))
+                s.data(me, room(&s, r)?, k)?
+                    .ok_or(Error(404, "M_NOT_FOUND", "not set".into()))
             }
             ("PUT", ["rooms", r, "account_data", k]) => self.write(|s| {
                 let r = room(s, r)?;
@@ -735,7 +869,9 @@ impl Chat {
     fn rules(&self, m: &str, me: &str, more: &[&str], a: &Ask) -> Result<Value> {
         let gone = || Error(404, "M_NOT_FOUND", "no such rule".into());
         self.write(|s| {
-            let mut all = s.data(me, 0, "m.push_rules")?.unwrap_or_else(|| usual_rules(me));
+            let mut all = s
+                .data(me, 0, "m.push_rules")?
+                .unwrap_or_else(|| usual_rules(me));
             let (kind, id, part) = match more {
                 [] => return Ok(all),
                 ["global"] => return Ok(all["global"].take()),
@@ -762,10 +898,14 @@ impl Chat {
                     if let Some(i) = at {
                         l.remove(i);
                     }
-                    let to = |k: &str| a.q(k).and_then(|b| l.iter().position(|r| r["rule_id"] == b));
+                    let to = |k: &str| {
+                        a.q(k)
+                            .and_then(|b| l.iter().position(|r| r["rule_id"] == b))
+                    };
                     let i = to("before").or(to("after").map(|i| i + 1)).unwrap_or(0);
                     // the server's master switch stays the first
-                    let i = i.max(l.first().is_some_and(|r| r["rule_id"] == ".m.rule.master") as usize);
+                    let i =
+                        i.max(l.first().is_some_and(|r| r["rule_id"] == ".m.rule.master") as usize);
                     l.insert(i.min(l.len()), r);
                 }
                 ("DELETE", None, Some(i)) => {
@@ -781,13 +921,19 @@ impl Chat {
 
     fn room(&self, m: &str, who: &Asks, room: &str, more: &[&str], a: &Ask) -> Result<Value> {
         let me = who.user.as_str();
-        let ts = a.q("ts").filter(|_| who.helper.is_some()).and_then(|t| t.parse().ok());
+        let ts = a
+            .q("ts")
+            .filter(|_| who.helper.is_some())
+            .and_then(|t| t.parse().ok());
         let txn = |t: &str| Some(format!("{me} {} {t}", who.device));
         // whoever may see the room: also someone who was asked in, or was there
         let look = || -> Result<(std::sync::MutexGuard<Store>, i64)> {
             let s = self.st.lock().unwrap();
             let rid = s.rid(room)?;
-            let bot = who.helper.as_ref().is_some_and(|h| s.has_one_of(h, rid, &mut Default::default()).unwrap_or(false));
+            let bot = who.helper.as_ref().is_some_and(|h| {
+                s.has_one_of(h, rid, &mut Default::default())
+                    .unwrap_or(false)
+            });
             if !bot {
                 s.must_be_in(rid, me)?;
             }
@@ -798,31 +944,43 @@ impl Chat {
                 let t = rest.first().and_then(|t| txn(t));
                 self.write(|s| {
                     let rid = s.rid(room)?;
-                    s.send(rid, who, kind, None, a.body.clone(), ts, t).map(|e| json!({"event_id": e}))
+                    s.send(rid, who, kind, None, a.body.clone(), ts, t)
+                        .map(|e| json!({"event_id": e}))
                 })
             }
             ("PUT", ["redact", event, t]) => self.write(|s| {
                 let rid = s.rid(room)?;
                 let mut c = a.body.clone();
                 c["redacts"] = json!(event);
-                s.send(rid, who, "m.room.redaction", None, c, ts, txn(t)).map(|e| json!({"event_id": e}))
+                s.send(rid, who, "m.room.redaction", None, c, ts, txn(t))
+                    .map(|e| json!({"event_id": e}))
             }),
             ("GET", ["state"]) => {
                 let (s, rid) = look()?;
-                Ok(Value::Array(s.states(rid, 0)?.iter().map(|e| with_room(e.json(None), room)).collect()))
+                Ok(Value::Array(
+                    s.states(rid, 0)?
+                        .iter()
+                        .map(|e| with_room(e.json(None), room))
+                        .collect(),
+                ))
             }
             ("GET", ["state", kind, rest @ ..]) => {
                 let (s, rid) = look()?;
                 let e = s
                     .state(rid, kind, rest.first().copied().unwrap_or(""))?
                     .ok_or(Error(404, "M_NOT_FOUND", "not set".into()))?;
-                Ok(if a.q("format") == Some("event") { with_room(e.json(None), room) } else { e.content() })
+                Ok(if a.q("format") == Some("event") {
+                    with_room(e.json(None), room)
+                } else {
+                    e.content()
+                })
             }
             ("PUT", ["state", kind, rest @ ..]) => {
                 let key = rest.first().copied().unwrap_or("");
                 self.write(|s| {
                     let rid = s.rid(room)?;
-                    s.send(rid, who, kind, Some(key), a.body.clone(), ts, None).map(|e| json!({"event_id": e}))
+                    s.send(rid, who, kind, Some(key), a.body.clone(), ts, None)
+                        .map(|e| json!({"event_id": e}))
                 })
             }
             ("POST", [what @ ("invite" | "kick" | "ban" | "unban")]) => {
@@ -833,11 +991,16 @@ impl Chat {
                     if *what != "ban" && *what != "unban" && !s.user_there(user)? {
                         return no(404, "M_NOT_FOUND", "no such user here");
                     }
-                    let mut c = if *what == "invite" { s.member_content(user, "invite")? } else { json!({"membership": if *what == "ban" { "ban" } else { "leave" }}) };
+                    let mut c = if *what == "invite" {
+                        s.member_content(user, "invite")?
+                    } else {
+                        json!({"membership": if *what == "ban" { "ban" } else { "leave" }})
+                    };
                     if let Some(r) = a.body["reason"].as_str() {
                         c["reason"] = json!(r);
                     }
-                    s.send(rid, who, "m.room.member", Some(user), c, ts, None).map(|_| json!({}))
+                    s.send(rid, who, "m.room.member", Some(user), c, ts, None)
+                        .map(|_| json!({}))
                 })
             }
             ("POST", ["leave"]) => self.write(|s| {
@@ -847,7 +1010,15 @@ impl Chat {
                     if let Some(r) = a.body["reason"].as_str() {
                         c["reason"] = json!(r);
                     }
-                    s.add(New { rid, sender: me, kind: "m.room.member", key: Some(me), content: c, ts: None, txn: None })?;
+                    s.add(New {
+                        rid,
+                        sender: me,
+                        kind: "m.room.member",
+                        key: Some(me),
+                        content: c,
+                        ts: None,
+                        txn: None,
+                    })?;
                 }
                 Ok(json!({}))
             }),
@@ -861,7 +1032,11 @@ impl Chat {
             ("GET", ["joined_members"]) => {
                 let (s, rid) = look()?;
                 let mut l = Map::new();
-                for e in s.states(rid, 0)?.iter().filter(|e| e.kind == "m.room.member") {
+                for e in s
+                    .states(rid, 0)?
+                    .iter()
+                    .filter(|e| e.kind == "m.room.member")
+                {
                     let c = e.content();
                     if c["membership"] == "join" {
                         l.insert(e.key.clone().unwrap_or_default(), json!({"display_name": c["displayname"], "avatar_url": c["avatar_url"]}));
@@ -872,7 +1047,8 @@ impl Chat {
             ("GET", ["members"]) => {
                 let (s, rid) = look()?;
                 let fits = |c: &Value| {
-                    a.q("membership").map_or(true, |m| c["membership"] == m) && a.q("not_membership").map_or(true, |m| c["membership"] != m)
+                    a.q("membership").map_or(true, |m| c["membership"] == m)
+                        && a.q("not_membership").map_or(true, |m| c["membership"] != m)
                 };
                 let l: Vec<Value> = s
                     .states(rid, 0)?
@@ -884,9 +1060,17 @@ impl Chat {
             }
             ("GET", ["messages"]) => {
                 let (s, rid) = look()?;
-                let part: Value = a.q("filter").and_then(|f| serde_json::from_str(f).ok()).unwrap_or_default();
+                let part: Value = a
+                    .q("filter")
+                    .and_then(|f| serde_json::from_str(f).ok())
+                    .unwrap_or_default();
                 let part = Part::of(&part);
-                let most = a.q("limit").and_then(|l| l.parse().ok()).or(part.limit).unwrap_or(10usize).clamp(1, 1000);
+                let most = a
+                    .q("limit")
+                    .and_then(|l| l.parse().ok())
+                    .or(part.limit)
+                    .unwrap_or(10usize)
+                    .clamp(1, 1000);
                 let back = a.q("dir") != Some("f");
                 let from = match a.q("from").filter(|f| !f.is_empty()) {
                     None if back => s.seq,
@@ -897,7 +1081,8 @@ impl Chat {
                         None => return Ok(json!({"start": f, "chunk": [], "state": []})),
                     },
                 };
-                let (l, end, more) = s.page(rid, from, if back { 0 } else { s.seq }, most, &part, back)?;
+                let (l, end, more) =
+                    s.page(rid, from, if back { 0 } else { s.seq }, most, &part, back)?;
                 let mut v = json!({"start": format!("s{from}"), "chunk": l.iter().map(|e| with_room(e.json(Some((me, &who.device))), room)).collect::<Vec<_>>()});
                 if more {
                     v["end"] = json!(format!("s{end}"));
@@ -905,7 +1090,10 @@ impl Chat {
                 if part.lazy {
                     let mut st = vec![];
                     for u in l.iter().map(|e| e.sender.as_str()).collect::<HashSet<_>>() {
-                        st.extend(s.state(rid, "m.room.member", u)?.map(|e| with_room(e.json(None), room)));
+                        st.extend(
+                            s.state(rid, "m.room.member", u)?
+                                .map(|e| with_room(e.json(None), room)),
+                        );
                     }
                     v["state"] = json!(st);
                 }
@@ -920,27 +1108,54 @@ impl Chat {
             }
             ("GET", ["context", id]) => {
                 let (s, rid) = look()?;
-                let e = s.event(id)?.filter(|e| e.rid == rid).ok_or(Error(404, "M_NOT_FOUND", "no such event".into()))?;
-                let n = a.q("limit").and_then(|l| l.parse().ok()).unwrap_or(10usize).min(200) / 2;
+                let e = s.event(id)?.filter(|e| e.rid == rid).ok_or(Error(
+                    404,
+                    "M_NOT_FOUND",
+                    "no such event".into(),
+                ))?;
+                let n = a
+                    .q("limit")
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(10usize)
+                    .min(200)
+                    / 2;
                 let part = Part::default();
                 let (b, start, _) = s.page(rid, e.seq - 1, 0, n, &part, true)?;
                 let (f, end, _) = s.page(rid, e.seq, s.seq, n, &part, false)?;
-                let j = |l: &[Event]| l.iter().map(|e| with_room(e.json(Some((me, &who.device))), room)).collect::<Vec<_>>();
-                Ok(json!({"start": format!("s{start}"), "end": format!("s{end}"), "event": with_room(e.json(None), room), "events_before": j(&b), "events_after": j(&f),
-                          "state": s.states(rid, 0)?.iter().map(|e| with_room(e.json(None), room)).collect::<Vec<_>>()}))
+                let j = |l: &[Event]| {
+                    l.iter()
+                        .map(|e| with_room(e.json(Some((me, &who.device))), room))
+                        .collect::<Vec<_>>()
+                };
+                Ok(
+                    json!({"start": format!("s{start}"), "end": format!("s{end}"), "event": with_room(e.json(None), room), "events_before": j(&b), "events_after": j(&f),
+                          "state": s.states(rid, 0)?.iter().map(|e| with_room(e.json(None), room)).collect::<Vec<_>>()}),
+                )
             }
             ("GET", ["relations", id, more @ ..]) => {
                 let (s, rid) = look()?;
                 let back = a.q("dir") != Some("f");
-                let most = a.q("limit").and_then(|l| l.parse().ok()).unwrap_or(50i64).clamp(1, 500);
-                let from = a.q("from").and_then(|f| f.strip_prefix('s')?.parse().ok()).unwrap_or(if back { i64::MAX } else { 0 });
+                let most = a
+                    .q("limit")
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(50i64)
+                    .clamp(1, 500);
+                let from = a
+                    .q("from")
+                    .and_then(|f| f.strip_prefix('s')?.parse().ok())
+                    .unwrap_or(if back { i64::MAX } else { 0 });
                 let mut q = s.db.prepare_cached(&format!(
                     "SELECT {EVENT} FROM event e WHERE e.relates=?1 AND e.rid=?2 AND (?3='' OR e.rel=?3) AND (?4='' OR e.type=?4) AND e.seq{}?5 ORDER BY e.seq {} LIMIT ?6",
                     if back { "<" } else { ">" },
                     if back { "DESC" } else { "" }
                 ))?;
-                let (rel, kind) = (more.first().copied().unwrap_or(""), more.get(1).copied().unwrap_or(""));
-                let l: Vec<Event> = q.query_map(params![id, rid, rel, kind, from, most], Event::of)?.collect::<rusqlite::Result<_>>()?;
+                let (rel, kind) = (
+                    more.first().copied().unwrap_or(""),
+                    more.get(1).copied().unwrap_or(""),
+                );
+                let l: Vec<Event> = q
+                    .query_map(params![id, rid, rel, kind, from, most], Event::of)?
+                    .collect::<rusqlite::Result<_>>()?;
                 let mut v = json!({"chunk": l.iter().map(|e| with_room(e.json(None), room)).collect::<Vec<_>>()});
                 if l.len() as i64 == most {
                     v["next_batch"] = json!(format!("s{}", l.last().map_or(0, |e| e.seq)));
@@ -1023,14 +1238,23 @@ impl Chat {
         match (m, rest) {
             ("POST", ["keys", "upload"]) => self.write(|s| {
                 if a.body["device_keys"].is_object() {
-                    s.db.execute("UPDATE device SET keys=? WHERE user=? AND id=?", params![a.body["device_keys"].to_string(), me, dev])?;
+                    s.db.execute(
+                        "UPDATE device SET keys=? WHERE user=? AND id=?",
+                        params![a.body["device_keys"].to_string(), me, dev],
+                    )?;
                     s.keys_changed(me)?;
                 }
                 for (id, k) in a.body["one_time_keys"].as_object().into_iter().flatten() {
-                    s.db.execute("INSERT OR IGNORE INTO once VALUES (?,?,?,?)", params![me, dev, id, k.to_string()])?;
+                    s.db.execute(
+                        "INSERT OR IGNORE INTO once VALUES (?,?,?,?)",
+                        params![me, dev, id, k.to_string()],
+                    )?;
                 }
                 if a.body["fallback_keys"].is_object() {
-                    s.db.execute("UPDATE device SET fallback=? WHERE user=? AND id=?", params![a.body["fallback_keys"].to_string(), me, dev])?;
+                    s.db.execute(
+                        "UPDATE device SET fallback=? WHERE user=? AND id=?",
+                        params![a.body["fallback_keys"].to_string(), me, dev],
+                    )?;
                 }
                 Ok(json!({"one_time_key_counts": {"signed_curve25519": s.keys_left(me, dev)?}}))
             }),
@@ -1039,18 +1263,28 @@ impl Chat {
                 let mut out = json!({"device_keys": {}, "master_keys": {}, "self_signing_keys": {}, "user_signing_keys": {}, "failures": {}});
                 for (u, l) in a.body["device_keys"].as_object().into_iter().flatten() {
                     out["device_keys"][u] = json!({});
-                    let mut q = s.db.prepare("SELECT id, name, keys FROM device WHERE user=? AND keys IS NOT NULL")?;
+                    let mut q = s.db.prepare(
+                        "SELECT id, name, keys FROM device WHERE user=? AND keys IS NOT NULL",
+                    )?;
                     let mut rows = q.query([u])?;
                     while let Some(r) = rows.next()? {
                         let id: String = r.get(0)?;
-                        if l.as_array().is_some_and(|l| !l.is_empty() && !l.iter().any(|x| *x == id)) {
+                        if l.as_array()
+                            .is_some_and(|l| !l.is_empty() && !l.iter().any(|x| *x == id))
+                        {
                             continue;
                         }
-                        let mut k: Value = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
-                        k["unsigned"] = json!({"device_display_name": r.get::<_, Option<String>>(1)?});
+                        let mut k: Value =
+                            serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
+                        k["unsigned"] =
+                            json!({"device_display_name": r.get::<_, Option<String>>(1)?});
                         out["device_keys"][u][id] = k;
                     }
-                    for (to, kind) in [("master_keys", "master"), ("self_signing_keys", "self_signing"), ("user_signing_keys", "user_signing")] {
+                    for (to, kind) in [
+                        ("master_keys", "master"),
+                        ("self_signing_keys", "self_signing"),
+                        ("user_signing_keys", "user_signing"),
+                    ] {
                         if kind == "user_signing" && u != me {
                             continue;
                         }
@@ -1065,16 +1299,25 @@ impl Chat {
                 let mut out = json!({});
                 for (u, l) in a.body["one_time_keys"].as_object().into_iter().flatten() {
                     for d in l.as_object().into_iter().flat_map(|l| l.keys()) {
-                        let k: Option<(String, String)> = s
-                            .db
-                            .query_row("SELECT id, json FROM once WHERE user=? AND device=? LIMIT 1", [u, d], |r| Ok((r.get(0)?, r.get(1)?)))
+                        let k: Option<(String, String)> =
+                            s.db.query_row(
+                                "SELECT id, json FROM once WHERE user=? AND device=? LIMIT 1",
+                                [u, d],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
                             .optional()?;
                         if let Some((id, k)) = k {
-                            s.db.execute("DELETE FROM once WHERE user=? AND device=? AND id=?", [u, d, &id])?;
+                            s.db.execute(
+                                "DELETE FROM once WHERE user=? AND device=? AND id=?",
+                                [u, d, &id],
+                            )?;
                             out[u][d][id] = serde_json::from_str(&k).unwrap_or_default();
-                        } else if let Some(f) = s
-                            .db
-                            .query_row("SELECT fallback FROM device WHERE user=? AND id=?", [u, d], |r| r.get::<_, Option<String>>(0))
+                        } else if let Some(f) =
+                            s.db.query_row(
+                                "SELECT fallback FROM device WHERE user=? AND id=?",
+                                [u, d],
+                                |r| r.get::<_, Option<String>>(0),
+                            )
                             .optional()?
                             .flatten()
                         {
@@ -1112,19 +1355,31 @@ impl Chat {
                                 }
                             }
                         };
-                        let dk: Option<String> = s
-                            .db
-                            .query_row("SELECT keys FROM device WHERE user=? AND id=?", [u, id], |r| r.get(0))
+                        let dk: Option<String> =
+                            s.db.query_row(
+                                "SELECT keys FROM device WHERE user=? AND id=?",
+                                [u, id],
+                                |r| r.get(0),
+                            )
                             .optional()?
                             .flatten();
                         if let Some(d) = dk {
                             let mut v = serde_json::from_str(&d).unwrap_or_default();
                             add(&mut v);
-                            s.db.execute("UPDATE device SET keys=? WHERE user=? AND id=?", params![v.to_string(), u, id])?;
+                            s.db.execute(
+                                "UPDATE device SET keys=? WHERE user=? AND id=?",
+                                params![v.to_string(), u, id],
+                            )?;
                         } else if let Some(mut v) = s.cross_key(u, "master")? {
-                            if v["keys"].as_object().is_some_and(|o| o.values().any(|x| x == id)) {
+                            if v["keys"]
+                                .as_object()
+                                .is_some_and(|o| o.values().any(|x| x == id))
+                            {
                                 add(&mut v);
-                                s.db.execute("UPDATE cross_key SET json=? WHERE user=? AND kind='master'", params![v.to_string(), u])?;
+                                s.db.execute(
+                                    "UPDATE cross_key SET json=? WHERE user=? AND kind='master'",
+                                    params![v.to_string(), u],
+                                )?;
                             }
                         }
                     }
@@ -1135,11 +1390,18 @@ impl Chat {
             ("PUT", ["sendToDevice", kind, _]) => self.write(|s| {
                 for (u, l) in a.body["messages"].as_object().into_iter().flatten() {
                     for (d, c) in l.as_object().into_iter().flatten() {
-                        let to: Vec<String> = if d == "*" { s.devices(u)?.into_iter().map(|d| d.0).collect() } else { vec![d.clone()] };
+                        let to: Vec<String> = if d == "*" {
+                            s.devices(u)?.into_iter().map(|d| d.0).collect()
+                        } else {
+                            vec![d.clone()]
+                        };
                         for d in to {
                             let n = s.next();
                             let j = json!({"type": kind, "sender": me, "content": c});
-                            s.db.execute("INSERT INTO note VALUES (?,?,?,?)", params![n, u, d, j.to_string()])?;
+                            s.db.execute(
+                                "INSERT INTO note VALUES (?,?,?,?)",
+                                params![n, u, d, j.to_string()],
+                            )?;
                         }
                     }
                 }
@@ -1194,20 +1456,34 @@ impl Store {
             .execute(params![user, password, own])?;
         if n == 1 && own {
             let name = user[1..].split(':').next().unwrap_or("");
-            self.db.execute("UPDATE user SET profile=? WHERE id=?", params![json!({"displayname": name}).to_string(), user])?;
+            self.db.execute(
+                "UPDATE user SET profile=? WHERE id=?",
+                params![json!({"displayname": name}).to_string(), user],
+            )?;
             self.set_data(user, 0, "m.push_rules", &usual_rules(user))?;
         }
         Ok(n == 1)
     }
 
     fn filter(&self, id: &str) -> Result<Value> {
-        let j: Option<String> = self.db.query_row("SELECT json FROM filter WHERE id=?", [id], |r| r.get(0)).optional()?;
-        j.and_then(|j| serde_json::from_str(&j).ok()).ok_or(Error(404, "M_NOT_FOUND", "no such filter".into()))
+        let j: Option<String> = self
+            .db
+            .query_row("SELECT json FROM filter WHERE id=?", [id], |r| r.get(0))
+            .optional()?;
+        j.and_then(|j| serde_json::from_str(&j).ok()).ok_or(Error(
+            404,
+            "M_NOT_FOUND",
+            "no such filter".into(),
+        ))
     }
 
     fn devices(&self, user: &str) -> Result<Vec<(String, Option<String>)>> {
-        let mut q = self.db.prepare("SELECT id, name FROM device WHERE user=?")?;
-        let l = q.query_map([user], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut q = self
+            .db
+            .prepare("SELECT id, name FROM device WHERE user=?")?;
+        let l = q
+            .query_map([user], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(l)
     }
 
@@ -1221,7 +1497,11 @@ impl Store {
     fn cross_key(&self, user: &str, kind: &str) -> Result<Option<Value>> {
         let j: Option<String> = self
             .db
-            .query_row("SELECT json FROM cross_key WHERE user=? AND kind=?", [user, kind], |r| r.get(0))
+            .query_row(
+                "SELECT json FROM cross_key WHERE user=? AND kind=?",
+                [user, kind],
+                |r| r.get(0),
+            )
             .optional()?;
         Ok(j.and_then(|j| serde_json::from_str(&j).ok()))
     }
@@ -1229,7 +1509,9 @@ impl Store {
     fn read_to(&mut self, rid: i64, me: &str, kind: &str, thread: &str, event: &str) -> Result<()> {
         match kind {
             "m.fully_read" => self.set_data(me, rid, kind, &json!({"event_id": event})),
-            "m.read" | "m.read.private" => self.set_receipt(rid, me, kind, thread, event, crate::email::now_ms()),
+            "m.read" | "m.read.private" => {
+                self.set_receipt(rid, me, kind, thread, event, crate::email::now_ms())
+            }
             _ => no(400, "M_INVALID_PARAM", "no such receipt"),
         }
     }
@@ -1260,9 +1542,18 @@ impl Store {
         let id = format!("!{}:{}", random(18), self.server);
         let rid = self.new_room(&id)?;
         let empty = vec![];
-        let invite: Vec<&str> = b["invite"].as_array().unwrap_or(&empty).iter().filter_map(|u| u.as_str()).collect();
+        let invite: Vec<&str> = b["invite"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .filter_map(|u| u.as_str())
+            .collect();
         let public = b["visibility"] == "public";
-        let preset = b["preset"].as_str().unwrap_or(if public { "public_chat" } else { "private_chat" });
+        let preset = b["preset"].as_str().unwrap_or(if public {
+            "public_chat"
+        } else {
+            "private_chat"
+        });
         let mut c = b["creation_content"].clone();
         if !c.is_object() {
             c = json!({});
@@ -1276,22 +1567,44 @@ impl Store {
                 power["users"][*u] = json!(100);
             }
         }
-        for (k, v) in b["power_level_content_override"].as_object().into_iter().flatten() {
+        for (k, v) in b["power_level_content_override"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
             power[k] = v.clone();
         }
         let given: Vec<(&str, &str, &Value)> = b["initial_state"]
             .as_array()
             .unwrap_or(&empty)
             .iter()
-            .filter_map(|e| Some((e["type"].as_str()?, e["state_key"].as_str().unwrap_or(""), &e["content"])))
+            .filter_map(|e| {
+                Some((
+                    e["type"].as_str()?,
+                    e["state_key"].as_str().unwrap_or(""),
+                    &e["content"],
+                ))
+            })
             .collect();
         let mut l: Vec<(&str, &str, Value)> = vec![
             ("m.room.create", "", c),
             ("m.room.member", me, self.member_content(me, "join")?),
             ("m.room.power_levels", "", power),
-            ("m.room.join_rules", "", json!({"join_rule": if preset == "public_chat" { "public" } else { "invite" }})),
-            ("m.room.history_visibility", "", json!({"history_visibility": "shared"})),
-            ("m.room.guest_access", "", json!({"guest_access": if preset == "public_chat" { "forbidden" } else { "can_join" }})),
+            (
+                "m.room.join_rules",
+                "",
+                json!({"join_rule": if preset == "public_chat" { "public" } else { "invite" }}),
+            ),
+            (
+                "m.room.history_visibility",
+                "",
+                json!({"history_visibility": "shared"}),
+            ),
+            (
+                "m.room.guest_access",
+                "",
+                json!({"guest_access": if preset == "public_chat" { "forbidden" } else { "can_join" }}),
+            ),
         ];
         for (t, k, c) in given {
             if matches!(t, "m.room.create" | "m.room.member") {
@@ -1309,7 +1622,15 @@ impl Store {
             l.push(("m.room.topic", "", json!({"topic": t})));
         }
         for (kind, key, content) in l {
-            self.add(New { rid, sender: me, kind, key: Some(key), content, ts: None, txn: None })?;
+            self.add(New {
+                rid,
+                sender: me,
+                kind,
+                key: Some(key),
+                content,
+                ts: None,
+                txn: None,
+            })?;
         }
         for u in invite {
             if u == me || !self.user_there(u)? {
@@ -1319,7 +1640,15 @@ impl Store {
             if b["is_direct"] == true {
                 c["is_direct"] = json!(true);
             }
-            self.add(New { rid, sender: me, kind: "m.room.member", key: Some(u), content: c, ts: None, txn: None })?;
+            self.add(New {
+                rid,
+                sender: me,
+                kind: "m.room.member",
+                key: Some(u),
+                content: c,
+                ts: None,
+                txn: None,
+            })?;
         }
         Ok(json!({"room_id": id}))
     }
@@ -1337,7 +1666,9 @@ impl Store {
         if is == "join" {
             return Ok(());
         }
-        let open = self.state(rid, "m.room.join_rules", "")?.is_some_and(|e| e.content()["join_rule"] == "public");
+        let open = self
+            .state(rid, "m.room.join_rules", "")?
+            .is_some_and(|e| e.content()["join_rule"] == "public");
         if is == "ban" || !(is == "invite" || open || self.lets_in(rid, me, h)?) {
             return forbidden("nobody asked you into this room");
         }
@@ -1352,26 +1683,55 @@ impl Store {
                 c[k] = v.clone();
             }
         }
-        self.add(New { rid, sender: me, kind: "m.room.member", key: Some(me), content: c, ts: None, txn: None })?;
+        self.add(New {
+            rid,
+            sender: me,
+            kind: "m.room.member",
+            key: Some(me),
+            content: c,
+            ts: None,
+            txn: None,
+        })?;
         Ok(())
     }
 
     /// whatever someone puts into a room: may they?
     #[allow(clippy::too_many_arguments)]
-    fn send(&mut self, rid: i64, who: &Asks, kind: &str, key: Option<&str>, content: Value, ts: Option<i64>, txn: Option<String>) -> Result<String> {
+    fn send(
+        &mut self,
+        rid: i64,
+        who: &Asks,
+        kind: &str,
+        key: Option<&str>,
+        content: Value,
+        ts: Option<i64>,
+        txn: Option<String>,
+    ) -> Result<String> {
         let me = who.user.as_str();
         if !content.is_object() {
             return no(400, "M_BAD_JSON", "not an object");
         }
-        if let Some(e) = txn.as_deref().map(|t| self.done_before(t)).transpose()?.flatten() {
+        if let Some(e) = txn
+            .as_deref()
+            .map(|t| self.done_before(t))
+            .transpose()?
+            .flatten()
+        {
             return Ok(e);
         }
-        if kind == "m.room.member" && key == Some(me) && content["membership"] == "join" && !self.joined(rid, me)? {
+        if kind == "m.room.member"
+            && key == Some(me)
+            && content["membership"] == "join"
+            && !self.joined(rid, me)?
+        {
             self.join(rid, me, who.helper.as_deref(), &content)?;
             return Ok(self.state(rid, kind, me)?.map(|e| e.id).unwrap_or_default());
         }
         if !self.joined(rid, me)? {
-            let leaves = kind == "m.room.member" && key == Some(me) && content["membership"] == "leave" && self.membership(rid, me)? == "invite";
+            let leaves = kind == "m.room.member"
+                && key == Some(me)
+                && content["membership"] == "leave"
+                && self.membership(rid, me)? == "invite";
             if self.lets_in(rid, me, who.helper.as_deref())? {
                 self.join(rid, me, who.helper.as_deref(), &json!({}))?;
             } else if !leaves {
@@ -1391,15 +1751,27 @@ impl Store {
                 if t.sender != me && mine < p.takes("redact") {
                     return forbidden("not yours to take back");
                 }
-                let e = self.add(New { rid, sender: me, kind, key: None, content, ts, txn })?;
+                let e = self.add(New {
+                    rid,
+                    sender: me,
+                    kind,
+                    key: None,
+                    content,
+                    ts,
+                    txn,
+                })?;
                 if t.redacted.is_none() {
                     self.redact(&t, &e)?;
                 }
                 return Ok(e);
             }
-            _ if mine < p.to_send(kind, key.is_some()) => return forbidden("you may not do this in this room"),
+            _ if mine < p.to_send(kind, key.is_some()) => {
+                return forbidden("you may not do this in this room")
+            }
             // a setting named after a user is that user's
-            (_, Some(k)) if k.starts_with('@') && k != me && mine < 100 => return forbidden("not yours to set"),
+            (_, Some(k)) if k.starts_with('@') && k != me && mine < 100 => {
+                return forbidden("not yours to set")
+            }
             _ => {}
         }
         if let Some(k) = key {
@@ -1409,7 +1781,15 @@ impl Store {
                 }
             }
         }
-        self.add(New { rid, sender: me, kind, key, content, ts, txn })
+        self.add(New {
+            rid,
+            sender: me,
+            kind,
+            key,
+            content,
+            ts,
+            txn,
+        })
     }
 
     fn may_move(&self, rid: i64, me: &str, u: &str, p: &Power, c: &Value) -> Result<()> {
@@ -1432,7 +1812,10 @@ impl Store {
 
     /// The last one of the people here who forgets a room takes it away
     fn forget(&mut self, rid: i64, me: &str) -> Result<()> {
-        self.db.execute("UPDATE member SET forgotten=1 WHERE rid=? AND user=?", params![rid, me])?;
+        self.db.execute(
+            "UPDATE member SET forgotten=1 WHERE rid=? AND user=?",
+            params![rid, me],
+        )?;
         let left: i64 = self.db.query_row(
             "SELECT count(*) FROM member m JOIN user u ON u.id=m.user WHERE m.rid=? AND u.own=1 AND (m.is_ IN ('join','invite') OR m.forgotten=0)",
             [rid],
@@ -1440,7 +1823,8 @@ impl Store {
         )?;
         if left == 0 {
             for t in ["event", "state", "member", "receipt", "data"] {
-                self.db.execute(&format!("DELETE FROM {t} WHERE rid=?"), [rid])?;
+                self.db
+                    .execute(&format!("DELETE FROM {t} WHERE rid=?"), [rid])?;
             }
             self.db.execute("DELETE FROM room WHERE rid=?", [rid])?;
         }
@@ -1459,8 +1843,14 @@ impl Store {
             .collect();
         let part = Part::of(&c["filter"]);
         let most = part.limit.unwrap_or(10).min(100);
-        let (before, after) = (c["event_context"]["before_limit"].as_u64(), c["event_context"]["after_limit"].as_u64());
-        let from = a.q("next_batch").and_then(|n| n.strip_prefix('s')?.parse().ok()).unwrap_or(i64::MAX);
+        let (before, after) = (
+            c["event_context"]["before_limit"].as_u64(),
+            c["event_context"]["after_limit"].as_u64(),
+        );
+        let from = a
+            .q("next_batch")
+            .and_then(|n| n.strip_prefix('s')?.parse().ok())
+            .unwrap_or(i64::MAX);
         let mut rooms = std::collections::HashMap::new();
         for r in self.rooms_of(me, "join")? {
             let id = self.room_id(r)?;
@@ -1481,7 +1871,11 @@ impl Store {
                 }
                 let raw = r.get_ref(7)?.as_str().unwrap_or("");
                 // (quick look first: most messages are passed over without being taken apart)
-                if raw.is_ascii() && !words.iter().all(|w| !w.is_ascii() || has(raw.as_bytes(), w.as_bytes())) {
+                if raw.is_ascii()
+                    && !words
+                        .iter()
+                        .all(|w| !w.is_ascii() || has(raw.as_bytes(), w.as_bytes()))
+                {
                     continue;
                 }
                 let e = Event::of(r)?;
@@ -1501,16 +1895,35 @@ impl Store {
             let room = &rooms[&e.rid];
             let mut v = json!({"rank": 1, "result": with_room(e.json(None), room)});
             if c["event_context"].is_object() {
-                let (b, start, _) = self.page(e.rid, e.seq - 1, 0, before.unwrap_or(5).min(20) as usize, &all, true)?;
-                let (f, end, _) = self.page(e.rid, e.seq, self.seq, after.unwrap_or(5).min(20) as usize, &all, false)?;
+                let (b, start, _) = self.page(
+                    e.rid,
+                    e.seq - 1,
+                    0,
+                    before.unwrap_or(5).min(20) as usize,
+                    &all,
+                    true,
+                )?;
+                let (f, end, _) = self.page(
+                    e.rid,
+                    e.seq,
+                    self.seq,
+                    after.unwrap_or(5).min(20) as usize,
+                    &all,
+                    false,
+                )?;
                 let mut names = json!({});
                 for x in b.iter().chain(&f).chain([e]) {
                     if let Some(m) = self.state(e.rid, "m.room.member", &x.sender)? {
                         let c = m.content();
-                        names[&x.sender] = json!({"displayname": c["displayname"], "avatar_url": c["avatar_url"]});
+                        names[&x.sender] =
+                            json!({"displayname": c["displayname"], "avatar_url": c["avatar_url"]});
                     }
                 }
-                let j = |l: &[Event]| l.iter().map(|e| with_room(e.json(None), room)).collect::<Vec<_>>();
+                let j = |l: &[Event]| {
+                    l.iter()
+                        .map(|e| with_room(e.json(None), room))
+                        .collect::<Vec<_>>()
+                };
                 v["context"] = json!({"start": format!("s{start}"), "end": format!("s{end}"), "events_before": j(&b), "events_after": j(&f), "profile_info": names});
             }
             l.push(v);
@@ -1527,14 +1940,26 @@ impl Store {
         let gone = || Error(404, "M_NOT_FOUND", "no such backup".into());
         let get = |s: &Store, v: Option<&str>| -> Result<(i64, Value, i64)> {
             let sql = "SELECT version, json, etag FROM backup WHERE user=?1 AND gone=0 AND (?2 IS NULL OR version=?2) ORDER BY version DESC LIMIT 1";
-            s.db.query_row(sql, params![me, v.map(|v| v.parse::<i64>().unwrap_or(-1))], |r| {
-                Ok((r.get(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(), r.get(2)?))
-            })
+            s.db.query_row(
+                sql,
+                params![me, v.map(|v| v.parse::<i64>().unwrap_or(-1))],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+                        r.get(2)?,
+                    ))
+                },
+            )
             .optional()?
             .ok_or_else(gone)
         };
         let count = |s: &Store, v: i64| -> Result<i64> {
-            Ok(s.db.query_row("SELECT count(*) FROM backup_key WHERE user=? AND version=?", params![me, v], |r| r.get(0))?)
+            Ok(s.db.query_row(
+                "SELECT count(*) FROM backup_key WHERE user=? AND version=?",
+                params![me, v],
+                |r| r.get(0),
+            )?)
         };
         match (m, more) {
             ("GET", ["version", rest @ ..]) => {
@@ -1545,18 +1970,34 @@ impl Store {
                 Ok(v)
             }
             ("POST", ["version"]) => {
-                let n: i64 = self.db.query_row("SELECT coalesce(max(version),0)+1 FROM backup WHERE user=?", [me], |r| r.get(0))?;
-                self.db.execute("INSERT INTO backup (user,version,json) VALUES (?,?,?)", params![me, n, a.body.to_string()])?;
+                let n: i64 = self.db.query_row(
+                    "SELECT coalesce(max(version),0)+1 FROM backup WHERE user=?",
+                    [me],
+                    |r| r.get(0),
+                )?;
+                self.db.execute(
+                    "INSERT INTO backup (user,version,json) VALUES (?,?,?)",
+                    params![me, n, a.body.to_string()],
+                )?;
                 Ok(json!({"version": n.to_string()}))
             }
             ("PUT", ["version", v]) => {
                 let (n, ..) = get(self, Some(v))?;
-                self.db.execute("UPDATE backup SET json=? WHERE user=? AND version=?", params![a.body.to_string(), me, n])?;
+                self.db.execute(
+                    "UPDATE backup SET json=? WHERE user=? AND version=?",
+                    params![a.body.to_string(), me, n],
+                )?;
                 Ok(json!({}))
             }
             ("DELETE", ["version", v]) => {
-                self.db.execute("UPDATE backup SET gone=1 WHERE user=? AND version=?", params![me, v.parse::<i64>().unwrap_or(-1)])?;
-                self.db.execute("DELETE FROM backup_key WHERE user=? AND version=?", params![me, v.parse::<i64>().unwrap_or(-1)])?;
+                self.db.execute(
+                    "UPDATE backup SET gone=1 WHERE user=? AND version=?",
+                    params![me, v.parse::<i64>().unwrap_or(-1)],
+                )?;
+                self.db.execute(
+                    "DELETE FROM backup_key WHERE user=? AND version=?",
+                    params![me, v.parse::<i64>().unwrap_or(-1)],
+                )?;
                 Ok(json!({}))
             }
             (_, ["keys", at @ ..]) => {
@@ -1595,7 +2036,8 @@ impl Store {
                         let mut rows = q.query(params![me, n, room, session])?;
                         while let Some(r) = rows.next()? {
                             let (rm, id): (String, String) = (r.get(0)?, r.get(1)?);
-                            out[rm]["sessions"][id] = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
+                            out[rm]["sessions"][id] =
+                                serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
                         }
                         return match (room, session) {
                             (Some(r), Some(id)) => match out[r]["sessions"][id].take() {
@@ -1611,8 +2053,15 @@ impl Store {
                     }
                     _ => return no(404, "M_UNRECOGNIZED", "not known here"),
                 }
-                self.db.execute("UPDATE backup SET etag=etag+1 WHERE user=? AND version=?", params![me, n])?;
-                let etag: i64 = self.db.query_row("SELECT etag FROM backup WHERE user=? AND version=?", params![me, n], |r| r.get(0))?;
+                self.db.execute(
+                    "UPDATE backup SET etag=etag+1 WHERE user=? AND version=?",
+                    params![me, n],
+                )?;
+                let etag: i64 = self.db.query_row(
+                    "SELECT etag FROM backup WHERE user=? AND version=?",
+                    params![me, n],
+                    |r| r.get(0),
+                )?;
                 Ok(json!({"etag": etag.to_string(), "count": count(self, n)?}))
             }
             _ => no(404, "M_UNRECOGNIZED", "not known here"),

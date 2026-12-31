@@ -158,9 +158,7 @@ pub struct New<'a> {
 pub fn random(n: usize) -> String {
     const L: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut r = rand::rngs::OsRng;
-    (0..n)
-        .map(|_| L[r.gen_range(0..L.len())] as char)
-        .collect()
+    (0..n).map(|_| L[r.gen_range(0..L.len())] as char).collect()
 }
 
 /// a sign-in's word is not kept, only what it can be known by
@@ -213,7 +211,9 @@ impl Store {
 
     pub fn set_meta(&self, k: &str, v: i64) -> Result<()> {
         self.db
-            .prepare_cached("INSERT INTO meta VALUES (?,?) ON CONFLICT (k) DO UPDATE SET v=excluded.v")?
+            .prepare_cached(
+                "INSERT INTO meta VALUES (?,?) ON CONFLICT (k) DO UPDATE SET v=excluded.v",
+            )?
             .execute(params![k, v])?;
         Ok(())
     }
@@ -309,9 +309,13 @@ impl Store {
         for rid in self.rooms_of(user, "join")? {
             let mut c = self.member_content(user, "join")?;
             // what else stood there stays
-            if let Some(Value::Object(o)) = self.state(rid, "m.room.member", user)?.map(|e| e.content()) {
+            if let Some(Value::Object(o)) =
+                self.state(rid, "m.room.member", user)?.map(|e| e.content())
+            {
                 for (k, v) in o {
-                    if !matches!(k.as_str(), "displayname" | "avatar_url" | "reason") && c[&k].is_null() {
+                    if !matches!(k.as_str(), "displayname" | "avatar_url" | "reason")
+                        && c[&k].is_null()
+                    {
                         c[&k] = v;
                     }
                 }
@@ -375,7 +379,9 @@ impl Store {
         let mut q = self
             .db
             .prepare_cached("SELECT rid FROM member WHERE user=? AND is_=?")?;
-        let l = q.query_map([user, is], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let l = q
+            .query_map([user, is], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(l)
     }
 
@@ -383,7 +389,9 @@ impl Store {
         let mut q = self
             .db
             .prepare_cached("SELECT user FROM member WHERE rid=? AND is_=?")?;
-        let l = q.query_map(params![rid, is], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let l = q
+            .query_map(params![rid, is], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(l)
     }
 
@@ -402,7 +410,9 @@ impl Store {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT {EVENT} FROM state s JOIN event e ON e.seq=s.seq WHERE s.rid=? AND s.seq>? ORDER BY e.seq"
         ))?;
-        let l = q.query_map([rid, after], Event::of)?.collect::<rusqlite::Result<_>>()?;
+        let l = q
+            .query_map([rid, after], Event::of)?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(l)
     }
 
@@ -465,9 +475,18 @@ impl Store {
         Ok(seq)
     }
 
-    pub fn now_so(&mut self, rid: i64, kind: &str, key: &str, seq: i64, content: &Value) -> Result<()> {
+    pub fn now_so(
+        &mut self,
+        rid: i64,
+        kind: &str,
+        key: &str,
+        seq: i64,
+        content: &Value,
+    ) -> Result<()> {
         self.db
-            .prepare_cached("INSERT INTO state VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET seq=excluded.seq")?
+            .prepare_cached(
+                "INSERT INTO state VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET seq=excluded.seq",
+            )?
             .execute(params![rid, kind, key, seq])?;
         if kind == "m.room.member" {
             let is = content["membership"].as_str().unwrap_or("leave");
@@ -485,7 +504,13 @@ impl Store {
     pub fn redact(&mut self, target: &Event, by: &str) -> Result<()> {
         let left = match (target.kind.as_str(), &target.content()) {
             ("m.room.member", c) => json!({"membership": c["membership"]}),
-            ("m.room.create" | "m.room.power_levels" | "m.room.join_rules" | "m.room.history_visibility", c) => c.clone(),
+            (
+                "m.room.create"
+                | "m.room.power_levels"
+                | "m.room.join_rules"
+                | "m.room.history_visibility",
+                c,
+            ) => c.clone(),
             _ => json!({}),
         };
         self.db
@@ -517,10 +542,20 @@ impl Store {
     }
 
     /// read up to here; never back again
-    pub fn set_receipt(&mut self, rid: i64, user: &str, kind: &str, thread: &str, event: &str, ts: i64) -> Result<()> {
+    pub fn set_receipt(
+        &mut self,
+        rid: i64,
+        user: &str,
+        kind: &str,
+        thread: &str,
+        event: &str,
+        ts: i64,
+    ) -> Result<()> {
         let was: Option<String> = self
             .db
-            .prepare_cached("SELECT event FROM receipt WHERE rid=? AND user=? AND type=? AND thread=?")?
+            .prepare_cached(
+                "SELECT event FROM receipt WHERE rid=? AND user=? AND type=? AND thread=?",
+            )?
             .query_row(params![rid, user, kind, thread], |r| r.get(0))
             .optional()?;
         if let Some(w) = was {
@@ -544,7 +579,8 @@ impl Store {
         let mut out = json!({});
         let mut rows = q.query(params![rid, after, to, who])?;
         while let Some(r) = rows.next()? {
-            let (u, k, th, e): (String, String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            let (u, k, th, e): (String, String, String, String) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
             let mut v = json!({"ts": r.get::<_, i64>(4)?});
             if !th.is_empty() {
                 v["thread_id"] = json!(th);
@@ -591,7 +627,13 @@ impl Power {
 
     pub fn to_send(&self, kind: &str, state: bool) -> i64 {
         num(&self.levels["events"][kind])
-            .or_else(|| num(&self.levels[if state { "state_default" } else { "events_default" }]))
+            .or_else(|| {
+                num(&self.levels[if state {
+                    "state_default"
+                } else {
+                    "events_default"
+                }])
+            })
             .unwrap_or(if state && self.made.is_none() { 50 } else { 0 })
     }
 }
@@ -618,8 +660,11 @@ fn fits(l: &[String], t: &str) -> bool {
 impl Part {
     pub fn of(v: &Value) -> Part {
         let l = |k: &str| {
-            v[k].as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>())
+            v[k].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect::<Vec<_>>()
+            })
         };
         Part {
             types: l("types"),
@@ -637,7 +682,11 @@ impl Part {
     }
 
     pub fn takes_from(&self, e: &Event) -> bool {
-        self.takes(&e.kind) && self.senders.as_ref().map_or(true, |l| l.contains(&e.sender))
+        self.takes(&e.kind)
+            && self
+                .senders
+                .as_ref()
+                .map_or(true, |l| l.contains(&e.sender))
     }
 
     pub fn takes_room(&self, id: &str) -> bool {
@@ -646,6 +695,8 @@ impl Part {
 
     /// nothing at all: not worth a look
     pub fn nothing(&self) -> bool {
-        self.types.as_ref().is_some_and(|l| l.is_empty()) || self.not_rooms.iter().any(|r| r == "*") || self.not.iter().any(|r| r == "*")
+        self.types.as_ref().is_some_and(|l| l.is_empty())
+            || self.not_rooms.iter().any(|r| r == "*")
+            || self.not.iter().any(|r| r == "*")
     }
 }

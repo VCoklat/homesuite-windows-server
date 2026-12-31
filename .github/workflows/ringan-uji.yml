@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ringan]
-    paths: ["web/office/**", "build/office/**", "build/ffmpeg/**", "build/banding/**", ".github/workflows/ringan-uji.yml"]
+    paths: ["web/office/**", "build/office/**", "build/ffmpeg/**", "build/banding/**", "launcher/src/chat/**", "build/chat-uji.py", ".github/workflows/ringan-uji.yml"]
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,18 @@ jobs:
       - run: |
           pip install -q playwright python-docx openpyxl python-pptx pillow --break-system-packages && python3 -m playwright install --with-deps chromium >/dev/null
           python3 build/office/ringan-uji.py
+  # the chat store, with the real bridge and chat page of 0.13.0, and chats that its server kept
+  chat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: launcher }
+      - run: |
+          (cd launcher && cargo build --release --locked)
+          curl -sSL https://github.com/${{ github.repository }}/releases/download/v0.13.0/HomeSuite-Server-linux-x64.tar.gz | tar xz --wildcards '*/bin/tuwunel' '*/bin/gomuks' '*/bin/mautrix-whatsapp'
+          pip install -q websocket-client bcrypt --break-system-packages
+          b=HomeSuite-Server/bin; python3 build/chat-uji.py launcher/target/release/HomeSuite-Server $b/mautrix-whatsapp $b/gomuks $b/tuwunel
   ffmpeg-windows:
     needs: ffmpeg
     runs-on: windows-latest

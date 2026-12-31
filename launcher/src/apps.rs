@@ -92,45 +92,19 @@ pub struct Chat {
     pub door: String,
 }
 
-/// The chat server's database puts away every finished journal, up to a gigabyte of files of a few kilobytes: for
-/// followers of the database, which there are none of. What is in them is in its tables. They made backups take
-/// hours; so they go at the start, and once an hour those that came since.
-pub fn clear_journals(hsdir: PathBuf) {
-    let (archive, old) = (hsdir.join("archive"), hsdir.join("archive.old"));
-    // the chat server starts right after this: moved away in one step, removed in the background
-    let _ = fs::rename(&archive, &old);
-    std::thread::spawn(move || {
-        background_thread();
-        let _ = fs::remove_dir_all(&old);
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
-            for e in fs::read_dir(&archive).into_iter().flatten().flatten() {
-                let age = e
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok());
-                if age.is_some_and(|a| a > Duration::from_secs(3600)) {
-                    let _ = fs::remove_file(e.path());
-                }
-            }
-        }
-    });
-}
-
 /// None = off
 fn calls_port(cfg: &Cfg) -> Option<u16> {
     let p = cfg.port("CHAT_CALLS_PORT", 9419);
     (cfg.on("CHAT_CALLS_ENABLE") && cfg.on("CHAT_WHATSAPP_ENABLE") && p < u16::MAX).then_some(p)
 }
 
-/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Instagram), always running
+/// The chats: their store (src/chat, this program again) + the mautrix bridges (WhatsApp, Instagram), always running
 pub fn chat(e: &Env) -> Option<Chat> {
     let cfg = e.cfg;
-    let hs_exe = e.bin("tuwunel");
-    if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() {
+    if !cfg.on("CHAT_ENABLE") {
         return None;
     }
+    let hs_exe = std::env::current_exe().ok()?;
     let hport = cfg.port("CHAT_HS_PORT", 9411);
     let bport = cfg.port("CHAT_BRIDGE_PORT", 9412);
     for (p, what) in [(hport, "CHAT_HS_PORT"), (bport, "CHAT_BRIDGE_PORT")] {
@@ -143,9 +117,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         }
     }
     let cdir = mkdir(&e.data.join("chat"));
-    let hsdir = mkdir(&cdir.join("homeserver"));
     let asdir = mkdir(&cdir.join("appservices"));
-    clear_journals(hsdir.clone());
 
     let name_file = cdir.join("server_name.txt");
     let server_name = match fs::read_to_string(&name_file) {
@@ -246,39 +218,23 @@ pub fn chat(e: &Env) -> Option<Chat> {
         bots.push(format!("@asisten:{server_name} (the assistant)"));
     }
 
-    let hs_cfg = cdir.join("tuwunel.toml");
-    let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
-    // the largest file that a chat takes; the server itself refuses to start with less than 10
+    // the largest file that a chat takes
     let file_mb = cfg.num("CHAT_MAX_UPLOAD_MB", 100).clamp(10, 2000);
-    let _ = fs::write(
-        &hs_cfg,
-        format!(
-            "# made by HomeSuite-Server.exe at every start; put changes in tuwunel-extra.toml next to it\n[global]\nserver_name = {}\n\
-             database_path = {}\nappservice_dir = {}\n\n[global.http]\nmax_request_size = \"{file_mb} MiB\"\n\n[global.http.listen]\naddress = [\"127.0.0.1\"]\nport = {hport}\n\n\
-             [global.federation]\nenable = false\n\n[global.registration]\nenable = {registration}\ntoken = {}\ndisplayname_suffix = \"\"\n\n\
-             [global.encryption]\nallow = false\n\n[global.presence]\nallow_local = false\nallow_incoming = false\nallow_outgoing = false\n\n\
-             [global.media.url_preview]\ndomain_explicit_allowlist = []\n\n[global.cache]\ncapacity_modifier = 0.25\n\n\
-             [global.rocksdb]\ncache_capacity_mb = {cache_mb}\nwrite_buffer_capacity_mb = 16\ndirect_io = false\n\n\
-             [global.logging]\nfilter = \"info\"\ncolors = false\n",
-            toml_str(&server_name),
-            toml_str(&hsdir.to_string_lossy()),
-            toml_str(&asdir.to_string_lossy()),
-            toml_str(&token)
-        ),
-    );
-    let mut args: Vec<OsString> = vec!["-c".into(), hs_cfg.into()];
-    let extra = cdir.join("tuwunel-extra.toml");
-    if extra.exists() {
-        args.extend(["-c".into(), extra.into()]);
-    }
-    let mut env = e.base_env("chat");
-    env.push(("RUST_LOG_STYLE".into(), "never".into()));
     let mut specs = vec![Spec {
         name: "matrix".into(),
         label: "Chat server".into(),
         program: hs_exe,
-        args,
-        env: env.clone(),
+        args: vec![
+            "--chat".into(),
+            cdir.clone().into(),
+            hport.to_string().into(),
+            file_mb.to_string().into(),
+        ],
+        env: if registration {
+            vec![("HOMESUITE_CHAT_WORD".into(), token.clone())]
+        } else {
+            vec![]
+        },
         cwd: cdir.clone(),
         port: hport,
         health: Some("/_matrix/client/versions".into()),

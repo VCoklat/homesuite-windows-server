@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The chat server of the light version (launcher/src/chat), asked as the chat page and the bridges ask it.
 
-  chat-uji.py HomeSuite-Server mautrix-whatsapp [gomuks]        (Linux; the real bridge answers on it)
+  chat-uji.py HomeSuite-Server mautrix-whatsapp [gomuks [tuwunel]]        (Linux; the real bridge answers on it, the real
+                                                                          page reads it, and the old server's chats come over)
 """
 import json, os, re, socket, sqlite3, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SRV, WA, GO = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else None
+SRV, WA, GO, TU = (*map(os.path.abspath, sys.argv[1:]), None, None)[:4]
 D = tempfile.mkdtemp(); AS = D + "/appservices"; os.makedirs(AS); os.makedirs(D + "/whatsapp")
 open(D + "/server_name.txt", "w").write("home.lan\n")
 bad, PW, WORD = 0, "kata-sandi-uji", "undangan-uji"
@@ -167,33 +168,100 @@ for i in range(n // 4): mx("PUT", f"{rr}/send/m.room.message/c{i}", {"msgtype": 
 rate = (time.time() - t) / (n // 4) * 1000; rss = int(re.search(r"VmRSS:\s+(\d+)", open(f"/proc/{srv.pid}/status").read())[1]) / 1024
 ok(f"a message takes {rate:.1f} ms, the program {rss:.0f} MB", rate < 15 and rss < 60)
 # ---- the chat page
+import base64, hashlib
+n, heard = [0], []
+
+
+def page(d):
+    import bcrypt, websocket
+    c = d + "/gomuks/config/config.yaml"
+    if not os.path.exists(c):
+        os.makedirs(os.path.dirname(c)); h = bcrypt.hashpw(b"p", bcrypt.gensalt(4)).decode()
+        open(c, "w").write(f"web:\n    listen_address: 127.0.0.1:{WEB}\n    username: u\n    password_hash: '{h}'\n    origin_patterns: ['*']\n")
+    p = subprocess.Popen([GO], env={**os.environ, "GOMUKS_ROOT": d + "/gomuks"}, stdout=open(d + "/go.log", "a"), stderr=subprocess.STDOUT)
+    def auth():
+        r = urllib.request.Request(f"http://127.0.0.1:{WEB}/_gomuks/auth", b"", {"Authorization": "Basic " + base64.b64encode(b"u:p").decode()}, method="POST")
+        return urllib.request.urlopen(r).headers["set-cookie"].split(";")[0]
+    heard.clear(); c = until(auth)
+    return p, websocket.create_connection(f"ws://127.0.0.1:{WEB}/_gomuks/websocket", cookie=c, timeout=40)
+
+
+def rpc(w, cmd, data):
+    n[0] += 1; w.send(json.dumps({"command": cmd, "request_id": n[0], "data": data}))
+    while True:
+        m = json.loads(w.recv())
+        if m.get("request_id") == n[0] and m["command"] in ("response", "error"): return m
+        heard.append(m)
+
+
+def hear(w, f, s=20):
+    import websocket
+    t = time.time(); w.settimeout(1); i = 0
+    while time.time() - t < s:
+        while i < len(heard):
+            if f(heard[i]): w.settimeout(40); return heard[i]
+            i += 1
+        try: heard.append(json.loads(w.recv()))
+        except websocket.WebSocketTimeoutException: pass
+    w.settimeout(40)
+
+
+def keys(w):
+    r = rpc(w, "generate_recovery_key", {})
+    return rpc(w, "reset_encryption", {**r["data"], "password": PW}) if r["command"] == "response" else r
+
+
 if GO:
-    os.makedirs(D + "/gomuks/config")
-    open(D + "/gomuks/config/config.yaml", "w").write(f"web:\n    listen_address: 127.0.0.1:{WEB}\n    username: u\n    password_hash: {json.dumps(subprocess.check_output([sys.executable, '-c', 'import bcrypt;print(bcrypt.hashpw(b\"p\",bcrypt.gensalt(4)).decode())'], text=True).strip())}\n    origin_patterns: ['*']\n")
-    import base64, websocket
-    def page():
-        p = subprocess.Popen([GO], env={**os.environ, "GOMUKS_ROOT": D + "/gomuks"}, stdout=open(D + "/go.log", "a"), stderr=subprocess.STDOUT)
-        def auth():
-            r = urllib.request.Request(f"http://127.0.0.1:{WEB}/_gomuks/auth", b"", {"Authorization": "Basic " + base64.b64encode(b"u:p").decode()}, method="POST")
-            return urllib.request.urlopen(r).headers["set-cookie"].split(";")[0]
-        w = websocket.create_connection(f"ws://127.0.0.1:{WEB}/_gomuks/websocket", cookie=until(auth), timeout=40); return p, w
-    n = [0]; heard = []
-    def rpc(w, cmd, data):
-        n[0] += 1; w.send(json.dumps({"command": cmd, "request_id": n[0], "data": data}))
-        while True:
-            m = json.loads(w.recv())
-            if m.get("request_id") == n[0] and m["command"] in ("response", "error"): return m
-            heard.append(m)
-    def hear(w, f, s=30):
-        t = time.time()
-        while time.time() - t < s:
-            for m in heard:
-                if f(m): return m
-            heard.append(json.loads(w.recv()))
-    p, w = page()
+    p, w = page(D)
     r = rpc(w, "login", {"homeserver_url": f"http://127.0.0.1:{HS}", "username": "budi", "password": PW}); ok("the page signs in", r["command"] == "response", r)
-    r = rpc(w, "reset_encryption" if "reset" in sys.argv else "generate_recovery_key" if "gen" in sys.argv else "verify", {"recovery_key": ""}); print("     keys:", str(r)[:300])
-    print(open(D + "/go.log").read()[-1500:]); p.kill()
+    r = keys(w); ok("its keys", r["command"] == "response", r)
+    ok("it has the rooms", hear(w, lambda m: m["command"] == "sync_complete" and R in (m["data"].get("rooms") or {})), open(D + "/go.log").read()[-1500:])
+    r = rpc(w, "paginate", {"room_id": R, "max_timeline_id": 0, "limit": 50}); ok("and their messages", r["command"] == "response" and len(r["data"]["events"]) == 50, r)
+    r = rpc(w, "send_message", {"room_id": R, "text": "dari halaman"}); ok("it writes", until(lambda: any(e["content"].get("body") == "dari halaman" for e in mx("GET", rr + "/messages?dir=b&limit=5", token=A)["chunk"])), r)
+    mx("PUT", rr + "/send/m.room.message/hal", {"msgtype": "m.text", "body": "ke halaman"}, A); ok("and hears", hear(w, lambda m: "ke halaman" in json.dumps(m)))
+    p.kill(); p.wait(); p, w = page(D); s = hear(w, lambda m: m["command"] == "client_state"); ok("still signed in", s and s["data"]["is_logged_in"] and s["data"]["is_verified"], s); p.kill()
+wa.kill()
+# ---- chats of 0.13.0
+if TU:
+    srv.kill(); srv.wait(); D0, D = D, tempfile.mkdtemp(); AS = D + "/appservices"
+    subprocess.run(["cp", "-r", D0 + "/appservices", D0 + "/server_name.txt", D]); os.makedirs(D + "/homeserver"); os.makedirs(D + "/whatsapp")
+    c = open(conf).read().replace(D0, D); conf = D + "/whatsapp/config.yaml"; open(conf, "w").write(c)
+    open(D + "/t.toml", "w").write(f'[global]\nserver_name = "home.lan"\ndatabase_path = "{D}/homeserver"\nappservice_dir = "{AS}"\n[global.http.listen]\naddress = ["127.0.0.1"]\nport = {HS}\n[global.federation]\nenable = false\n[global.registration]\nenable = true\ntoken = "{WORD}"\n[global.encryption]\nallow = false\n')
+    old = subprocess.Popen([TU, "-c", D + "/t.toml"], stdout=open(D + "/old.log", "w"), stderr=subprocess.STDOUT); until(lambda: mx("GET", "/client/versions")["versions"])
+    def new(u):
+        r = mx("POST", C + "/register", {"username": u, "password": PW}); body = {"username": u, "password": PW, "auth": {"type": "m.login.registration_token", "token": WORD, "session": r["session"]}}
+        return mx("POST", C + "/register", body)["access_token"]
+    B, A = new("budi"), new("ani")
+    wab = lambda: subprocess.Popen([WA, "-c", conf, "-r", AS + "/whatsapp.yaml", "--no-update"], cwd=D + "/whatsapp", stdout=open(D + "/wa.log", "a"), stderr=subprocess.STDOUT)
+    wa = wab(); W = until(lambda: mx("GET", f"{C}/profile/{q(bot)}", token=B).get("displayname") and mx("POST", C + "/createRoom", {"invite": [bot], "is_direct": True, "preset": "trusted_private_chat"}, B)["room_id"])
+    until(lambda: bot in mx("GET", f"{C}/rooms/{q(W)}/joined_members", token=B)["joined"], 60)
+    R = mx("POST", C + "/createRoom", {"name": "Lama", "preset": "private_chat", "invite": [ani]}, B)["room_id"]; rr = f"{C}/rooms/{q(R)}"; mx("POST", f"{C}/join/{q(R)}", {}, A)
+    for i in range(30): mx("PUT", f"{rr}/send/m.room.message/l{i}", {"msgtype": "m.text", "body": f"lama {i}"}, A if i % 2 else B)
+    pics = {}
+    for name, kind in [("foto liburan.jpg", "image/jpeg"), ("laporan é.pdf", "application/pdf"), ("suara.ogg", "audio/ogg; codecs=opus"), ("", "image/png"), ("a:b?.txt", "text/plain")]:
+        b = os.urandom(5000); u = mx("POST", "/media/v3/upload" + (f"?filename={q(name)}" if name else ""), b, B, head={"Content-Type": kind})["content_uri"]; pics[u] = (b, name)
+        mx("PUT", f"{rr}/send/m.room.message/{q('f' + name)}", {"msgtype": "m.file", "body": name or "gambar", "url": u, "info": {"mimetype": kind}}, B)
+    mx("PUT", f"{C}/user/{q(budi)}/rooms/{q(R)}/tags/m.favourite", {"order": .5}, B)
+    p, w = page(D); r = rpc(w, "login", {"homeserver_url": f"http://127.0.0.1:{HS}", "username": "budi", "password": PW}); r = keys(w); ok("the old version: the page", r["command"] == "response", r)
+    hear(w, lambda m: m["command"] == "sync_complete" and R in (m["data"].get("rooms") or {})); time.sleep(2)
+    t = time.time()
+    for i in range(300): mx("PUT", f"{C}/rooms/{q(W)}/send/m.dummy/c{i}", {"x": "y" * 100}, B)
+    cost = lambda x: (int(re.search(r"VmRSS:\s+(\d+)", open(f"/proc/{x.pid}/status").read())[1]) // 1024, sum(map(int, open(f"/proc/{x.pid}/stat").read().rsplit(")", 1)[1].split()[11:13])))
+    print(f"     the old server: {(time.time() - t) / .3:.1f} ms a message, {cost(old)[0]} MB, {cost(old)[1] / 100:.1f} s of processor")
+    for x in (p, wa): x.terminate(); x.wait()
+    old.terminate(); old.wait()
+    def swap(): c = sqlite3.connect(D + "/gomuks/data/gomuks.db"); return c.execute("SELECT access_token FROM account").fetchone()[0], c.execute("SELECT count(*) FROM event").fetchone()[0]
+    G, had = swap(); srv = start(); print(open(D + "/log").read())
+    ok("the page's sign-in counts here", mx("GET", C + "/account/whoami", token=G).get("user_id") == budi)
+    m = [e for e in mx("GET", rr + "/messages?dir=b&limit=100", token=G)["chunk"] if e["type"] == "m.room.message"]; ok("all messages, in order", [e["content"]["body"] for e in m][5:] == [f"lama {i}" for i in range(29, -1, -1)], [e["content"]["body"] for e in m])
+    for u, (b, name) in pics.items(): x = mx("GET", "/client/v1/media/download/" + u[6:], token=G, raw=True); ok(f"the file {name!r}", isinstance(x, tuple) and x[0] == b, x)
+    ok("pinned", "m.favourite" in mx("GET", f"{C}/user/{q(budi)}/rooms/{q(R)}/tags", token=G)["tags"]); ok("who is in it", set(mx("GET", rr + "/joined_members", token=G)["joined"]) == {budi, ani})
+    wa = wab(); mx("PUT", f"{C}/rooms/{q(W)}/send/m.room.message/h9", {"msgtype": "m.text", "body": "help"}, G); t = time.time() * 1000 - 3000
+    ok("the bridge goes on in its room", until(lambda: any(e["sender"] == bot and e["type"] == "m.room.message" and e["origin_server_ts"] > t for e in mx("GET", f"{C}/rooms/{q(W)}/messages?dir=b&limit=20", token=G)["chunk"]), 40), open(D + "/wa.log").read()[-1500:])
+    p, w = page(D); s = hear(w, lambda m: m["command"] == "client_state"); ok("the page is still signed in", s and s["data"]["is_logged_in"] and s["data"]["is_verified"], (s, open(D + "/go.log").read()[-1500:]))
+    r = rpc(w, "track_user_devices", {"user_id": budi}); ok("and knows itself", r["command"] == "response" and r["data"]["devices"][0]["trust_state"] in ("verified", "cross-signed-verified", "cross-signed-tofu"), r)
+    mx("PUT", rr + "/send/m.room.message/baru", {"msgtype": "m.text", "body": "baru di sini"}, G); ok("and hears what is new", hear(w, lambda m: "baru di sini" in json.dumps(m)), open(D + "/go.log").read()[-1500:])
+    time.sleep(1); ok("nothing twice", swap()[1] < had + 20, (had, swap()[1])); p.kill()
 print(open(D + "/log").read()[-1500:]); [x.kill() for x in (srv, wa)]
 c = sqlite3.connect(D + "/simpan/chat.db"); ok("the file is whole", c.execute("PRAGMA integrity_check").fetchone()[0] == "ok")
 sys.exit(bad > 0)
