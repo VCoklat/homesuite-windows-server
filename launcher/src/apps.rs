@@ -92,45 +92,19 @@ pub struct Chat {
     pub door: String,
 }
 
-/// The chat server's database puts away every finished journal, up to a gigabyte of files of a few kilobytes: for
-/// followers of the database, which there are none of. What is in them is in its tables. They made backups take
-/// hours; so they go at the start, and once an hour those that came since.
-pub fn clear_journals(hsdir: PathBuf) {
-    let (archive, old) = (hsdir.join("archive"), hsdir.join("archive.old"));
-    // the chat server starts right after this: moved away in one step, removed in the background
-    let _ = fs::rename(&archive, &old);
-    std::thread::spawn(move || {
-        background_thread();
-        let _ = fs::remove_dir_all(&old);
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
-            for e in fs::read_dir(&archive).into_iter().flatten().flatten() {
-                let age = e
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok());
-                if age.is_some_and(|a| a > Duration::from_secs(3600)) {
-                    let _ = fs::remove_file(e.path());
-                }
-            }
-        }
-    });
-}
-
 /// None = off
 fn calls_port(cfg: &Cfg) -> Option<u16> {
     let p = cfg.port("CHAT_CALLS_PORT", 9419);
     (cfg.on("CHAT_CALLS_ENABLE") && cfg.on("CHAT_WHATSAPP_ENABLE") && p < u16::MAX).then_some(p)
 }
 
-/// Chat over Matrix: Tuwunel (homeserver) + the mautrix bridges (WhatsApp, Instagram), always running
+/// The chats: their store (src/chat, this program again) + the mautrix bridges (WhatsApp, Instagram), always running
 pub fn chat(e: &Env) -> Option<Chat> {
     let cfg = e.cfg;
-    let hs_exe = e.bin("tuwunel");
-    if !cfg.on("CHAT_ENABLE") || !hs_exe.exists() {
+    if !cfg.on("CHAT_ENABLE") {
         return None;
     }
+    let hs_exe = std::env::current_exe().ok()?;
     let hport = cfg.port("CHAT_HS_PORT", 9411);
     let bport = cfg.port("CHAT_BRIDGE_PORT", 9412);
     for (p, what) in [(hport, "CHAT_HS_PORT"), (bport, "CHAT_BRIDGE_PORT")] {
@@ -143,9 +117,7 @@ pub fn chat(e: &Env) -> Option<Chat> {
         }
     }
     let cdir = mkdir(&e.data.join("chat"));
-    let hsdir = mkdir(&cdir.join("homeserver"));
     let asdir = mkdir(&cdir.join("appservices"));
-    clear_journals(hsdir.clone());
 
     let name_file = cdir.join("server_name.txt");
     let server_name = match fs::read_to_string(&name_file) {
@@ -246,39 +218,23 @@ pub fn chat(e: &Env) -> Option<Chat> {
         bots.push(format!("@asisten:{server_name} (the assistant)"));
     }
 
-    let hs_cfg = cdir.join("tuwunel.toml");
-    let cache_mb = cfg.num("CHAT_CACHE_MB", 64);
-    // the largest file that a chat takes; the server itself refuses to start with less than 10
+    // the largest file that a chat takes
     let file_mb = cfg.num("CHAT_MAX_UPLOAD_MB", 100).clamp(10, 2000);
-    let _ = fs::write(
-        &hs_cfg,
-        format!(
-            "# made by HomeSuite-Server.exe at every start; put changes in tuwunel-extra.toml next to it\n[global]\nserver_name = {}\n\
-             database_path = {}\nappservice_dir = {}\n\n[global.http]\nmax_request_size = \"{file_mb} MiB\"\n\n[global.http.listen]\naddress = [\"127.0.0.1\"]\nport = {hport}\n\n\
-             [global.federation]\nenable = false\n\n[global.registration]\nenable = {registration}\ntoken = {}\ndisplayname_suffix = \"\"\n\n\
-             [global.encryption]\nallow = false\n\n[global.presence]\nallow_local = false\nallow_incoming = false\nallow_outgoing = false\n\n\
-             [global.media.url_preview]\ndomain_explicit_allowlist = []\n\n[global.cache]\ncapacity_modifier = 0.25\n\n\
-             [global.rocksdb]\ncache_capacity_mb = {cache_mb}\nwrite_buffer_capacity_mb = 16\ndirect_io = false\n\n\
-             [global.logging]\nfilter = \"info\"\ncolors = false\n",
-            toml_str(&server_name),
-            toml_str(&hsdir.to_string_lossy()),
-            toml_str(&asdir.to_string_lossy()),
-            toml_str(&token)
-        ),
-    );
-    let mut args: Vec<OsString> = vec!["-c".into(), hs_cfg.into()];
-    let extra = cdir.join("tuwunel-extra.toml");
-    if extra.exists() {
-        args.extend(["-c".into(), extra.into()]);
-    }
-    let mut env = e.base_env("chat");
-    env.push(("RUST_LOG_STYLE".into(), "never".into()));
     let mut specs = vec![Spec {
         name: "matrix".into(),
         label: "Chat server".into(),
         program: hs_exe,
-        args,
-        env: env.clone(),
+        args: vec![
+            "--chat".into(),
+            cdir.clone().into(),
+            hport.to_string().into(),
+            file_mb.to_string().into(),
+        ],
+        env: if registration {
+            vec![("HOMESUITE_CHAT_WORD".into(), token.clone())]
+        } else {
+            vec![]
+        },
         cwd: cdir.clone(),
         port: hport,
         health: Some("/_matrix/client/versions".into()),
@@ -382,6 +338,42 @@ fn sync_tokens(conf: &Path, reg: &Path) {
     lines.insert(i + 1, format!("    hs_token: {ht}"));
     lines.insert(i + 1, format!("    as_token: {at}"));
     let _ = fs::write(conf, lines.join("\n") + "\n");
+}
+
+/// Is this the light test version, installed beside the usual one?
+pub fn is_light(root: &Path) -> bool {
+    fs::read_to_string(root.join("VERSIONS.txt"))
+        .is_ok_and(|t| t.lines().next().is_some_and(|l| l.contains("-ringan")))
+}
+
+/// The light version works with a copy of the usual one's data. Its WhatsApp link must not be a copy too: two programs
+/// that write under one link confuse its keys, and WhatsApp drops both. So the first time with data from elsewhere the link
+/// is taken out of the copy; the chats stay, and WhatsApp is linked again as a device of its own.
+fn own_link(py: &Path, dir: &Path) -> Result<(), String> {
+    let mark = dir.join("ringan.txt");
+    if mark.exists() {
+        return Ok(());
+    }
+    let db = dir.join("whatsapp.db");
+    if db.exists() {
+        const TAKE_OUT: &str = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1],timeout=20)\nc.execute('PRAGMA foreign_keys=ON')\nif c.execute(\"SELECT 1 FROM sqlite_master WHERE name='whatsmeow_device'\").fetchone(): c.execute('DELETE FROM whatsmeow_device')\nc.commit()\nc.close()";
+        let out = hidden_command(py)
+            .args(["-c", TAKE_OUT])
+            .arg(&db)
+            .output()
+            .map_err(|e| format!("the WhatsApp link could not be taken out: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the WhatsApp link could not be taken out: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        say!(
+            "launcher",
+            "WhatsApp: link it again in this version (it is a device of its own)"
+        );
+    }
+    fs::write(&mark, "WhatsApp di versi ringan ini ditautkan sendiri.\n").map_err(|e| e.to_string())
 }
 
 /// One bridge's settings (made once; the bridge fills in every default), its registration with
@@ -517,7 +509,11 @@ fn bridge(
         port,
         health: None,
         start_timeout: Duration::from_secs(120),
-        prepare: None,
+        prepare: (b.key == "WHATSAPP" && is_light(e.root)).then(|| {
+            let (py, dir) = (python(e), dir.to_path_buf());
+            Box::new(move || own_link(&py, &dir))
+                as Box<dyn Fn() -> Result<(), String> + Send + Sync>
+        }),
         stop: None,
     })
 }
@@ -746,7 +742,7 @@ pub fn search(e: &Env) -> Option<Spec> {
             env.push((k.clone(), v.clone()));
         }
     }
-    // HomeSuite's plugin (always the bundled one) and the Google engines (once: then they are yours)
+    // HomeSuite's plugin (always the bundled one) and the engines for Google's results (once: then they are yours)
     let seed = app.join("homesuite-seed");
     if seed.is_dir() {
         if let Ok(rd) = fs::read_dir(seed.join("engines")) {
@@ -905,6 +901,10 @@ pub fn tubehaus(e: &Env, public_port: u16) -> Option<Spec> {
             env.push(("HT_YTDLP".into(), py.to_string_lossy().into()));
             env.push(("HT_YTDLP_CMD".into(), cmd.to_string()));
         }
+    }
+    // the SABR helper makes its tokens by itself (240 MB), not in a hidden Chrome that stays open (630 MB)
+    if cfg.get("HT_SABR_CHROME").is_none() {
+        env.push(("HT_SABR_CHROME".into(), String::new()));
     }
     let wdir = e.root.join("bin/whisper");
     let (wbin, wmodel) = (
@@ -1231,7 +1231,49 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
     ))
 }
 
+/// Koma, the manga server in Rust: the page, the addresses and the settings of Suwayomi without Java, in a tenth of the
+/// memory. Java only runs while a source that comes as an .apk is asked, and is fetched when the first one is installed.
+fn koma(e: &Env, exe: PathBuf) -> Spec {
+    let port = e.cfg.port("MANGA_INTERNAL_PORT", 9424);
+    let dir = mkdir(&e.data.join("manga"));
+    let prop = |k: &str, v: &str| format!("-Dsuwayomi.tachidesk.config.server.{k}={v}");
+    let mut args = vec![
+        prop("ip", "127.0.0.1"),
+        prop("port", &port.to_string()),
+        prop("rootDir", &dir.to_string_lossy()),
+        prop("systemTrayEnabled", "false"),
+        prop("initialOpenInBrowserEnabled", "false"),
+        prop("webUIChannel", "BUNDLED"),
+        prop("webUIUpdateCheckInterval", "0"),
+        prop("maxSourcesInParallel", &e.cfg.str("MANGA_PARALLEL", "3")),
+    ];
+    if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
+        args.extend([
+            prop("authMode", "basic_auth"),
+            prop("authUsername", u),
+            prop("authPassword", p),
+        ]);
+    }
+    Spec {
+        name: "manga".into(),
+        label: "Manga".into(),
+        program: exe,
+        args: args.into_iter().map(OsString::from).collect(),
+        env: e.base_env("manga"),
+        cwd: dir.clone(),
+        port,
+        health: Some("/".into()),
+        start_timeout: Duration::from_secs(90),
+        prepare: Some(Box::new(move || crate::moving::manga_from_java(&dir))),
+        stop: Some(Box::new(crate::proc::ask_to_end)),
+    }
+}
+
 pub fn manga(e: &Env) -> Option<Spec> {
+    let small = e.bin("koma-server");
+    if e.cfg.on("MANGA_ENABLE") && small.exists() {
+        return Some(koma(e, small));
+    }
     let sw = e.root.join("suwayomi");
     let jar = sw.join("bin/Suwayomi-Server.jar");
     let java = sw.join("jre/bin").join(format!("java{EXE}"));
@@ -1308,4 +1350,40 @@ pub fn manga(e: &Env) -> Option<Spec> {
         prepare: None,
         stop: Some(Box::new(crate::proc::ask_to_end)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_of_its_own() {
+        let d = std::env::temp_dir().join(format!("hs-tautan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let py = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        let run = |s: &str| {
+            let o = hidden_command(py)
+                .args(["-c", s])
+                .arg(d.join("whatsapp.db"))
+                .output();
+            o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let made = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.executescript('CREATE TABLE whatsmeow_device(jid TEXT PRIMARY KEY);CREATE TABLE s(j TEXT REFERENCES whatsmeow_device(jid) ON DELETE CASCADE);CREATE TABLE portal(id TEXT);INSERT INTO whatsmeow_device VALUES(1);INSERT INTO s VALUES(1);INSERT INTO portal VALUES(1)')\nprint('ok')";
+        if run(made).map_or(true, |o| o != "ok") {
+            return; // no Python here
+        }
+        let count = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nprint(*[c.execute('SELECT count(*) FROM '+t).fetchone()[0] for t in ('whatsmeow_device','s','portal')])";
+        own_link(py, &d).unwrap();
+        assert_eq!(run(count).unwrap(), "0 0 1");
+        // linked since: left alone
+        run("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute('INSERT INTO whatsmeow_device VALUES(2)')\nc.commit()").unwrap();
+        own_link(py, &d).unwrap();
+        assert_eq!(run(count).unwrap(), "1 0 1");
+        // a file that cannot be read: the bridge must not start with it
+        fs::remove_file(d.join("ringan.txt")).unwrap();
+        fs::write(d.join("whatsapp.db"), "rusak ".repeat(500)).unwrap();
+        assert!(own_link(py, &d).is_err() && !d.join("ringan.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

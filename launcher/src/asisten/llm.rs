@@ -22,6 +22,17 @@ pub struct Mind {
 /// how much it may think, in tokens: a small model goes round in circles after that
 const THOUGHT: u64 = 600;
 
+/// ASISTEN_PIKIR=<tokens>: another measure, to try with (trial.rs)
+fn thought() -> u64 {
+    static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let set = std::env::var("ASISTEN_PIKIR").ok();
+        set.and_then(|v| v.parse().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(THOUGHT)
+    })
+}
+
 impl Mind {
     /// Lets the model here think before it answers `body`, or not. What it thinks comes apart from the answer, which has as
     /// much room as before.
@@ -31,10 +42,10 @@ impl Mind {
         }
         body["chat_template_kwargs"] = json!({"enable_thinking": self.thinks});
         if self.thinks {
-            body["reasoning_budget_tokens"] = json!(THOUGHT);
+            body["reasoning_budget_tokens"] = json!(thought());
             body["reasoning_budget_message"] = json!("\nCukup, sekarang jawab.");
             if let Some(n) = body["max_tokens"].as_u64() {
-                body["max_tokens"] = json!(n + THOUGHT + 50);
+                body["max_tokens"] = json!(n + thought() + 50);
             }
         }
     }
@@ -47,9 +58,21 @@ pub struct Call {
     pub args: Value,
 }
 
+/// The turn in which it took tools, as it goes back to it. With what it thought, or it thinks all of that again after
+/// every tool.
+pub fn took(said: &Said, calls: &[Value]) -> Value {
+    let mut m = json!({"role": "assistant", "content": said.text, "tool_calls": calls});
+    if !said.thought.is_empty() && std::env::var("ASISTEN_LUPA_PIKIR").is_err() {
+        m["reasoning_content"] = json!(said.thought);
+    }
+    m
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Said {
     pub text: String,
+    /// what the AI on the PC thought before it took a tool: it gets that back with what the tool brought
+    pub thought: String,
     pub calls: Vec<Call>,
     /// the room ran out before it had finished
     pub cut: bool,
@@ -82,6 +105,50 @@ pub fn ask(
     ask_in_form(mind, body, "", stop, on)
 }
 
+/// What opens a door does not leave the house: codes to sign in, passwords and keys in what goes to an AI elsewhere.
+fn hush(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            if let std::borrow::Cow::Owned(t) = hushed(s) {
+                *s = t;
+            }
+        }
+        Value::Array(l) => l.iter_mut().for_each(hush),
+        // a part of a message: {"type": "text", "text": ...}; pictures stay as they are
+        Value::Object(m) => {
+            if let Some(t) = m.get_mut("text") {
+                hush(t);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn hushed(s: &str) -> std::borrow::Cow<'_, str> {
+    use regex_lite::Regex;
+    static ALL: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let re = |r: &str| Regex::new(r).expect("a pattern");
+        const CODE: &str = r"(?:otp|kode (?:verifikasi|rahasia|keamanan|masuk|login|otp|akses)|(?:verification|security|login|access) code|passcode|pin (?:atm|anda|kamu|saya|bank))";
+        vec![
+            (re(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"), "[kunci disembunyikan]"),
+            (re(r"\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{30,}|gh[opsu]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"), "[kunci disembunyikan]"),
+            (re(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{16,}"), "${1}[kunci disembunyikan]"),
+            // "Kode OTP Anda 482913", "482 913 adalah kode verifikasi"
+            (re(&format!(r"(?i)\b({CODE}\b[^\d\n]{{0,40}})\d(?:[ -]?\d){{3,7}}\b")), "${1}[kode disembunyikan]"),
+            (re(&format!(r"(?i)\b\d(?:[ -]?\d){{3,7}}\b([^\d\n]{{0,30}}\b{CODE}\b)")), "[kode disembunyikan]${1}"),
+            (re(r"(?i)\b((?:password|passwd|pwd|kata sandi|sandi|api[ _-]?key|secret|token)(?:nya)?(?: \w{1,12})?\s*(?:[:=]|\badalah\b)\s*)[^\s,;]{4,}"), "${1}[disembunyikan]"),
+        ]
+    });
+    let mut out = std::borrow::Cow::Borrowed(s);
+    for (r, to) in all {
+        if r.is_match(&out) {
+            out = std::borrow::Cow::Owned(r.replace_all(&out, *to).into_owned());
+        }
+    }
+    out
+}
+
 /// closed by the other side before it answered
 fn was_closed(t: &ureq::Transport) -> bool {
     use std::io::ErrorKind::*;
@@ -107,6 +174,11 @@ fn ask_in_form(
 ) -> Result<Said, String> {
     body["model"] = json!(mind.model);
     body["stream"] = json!(true);
+    if !mind.local {
+        if let Some(l) = body["messages"].as_array_mut() {
+            l.iter_mut().for_each(|m| hush(&mut m["content"]));
+        }
+    }
     if mind.local {
         body["cache_prompt"] = json!(true);
         body["return_progress"] = json!(true);
@@ -178,6 +250,7 @@ fn ask_in_form(
     // (a test of the speed has it write on, whatever it is)
     let watch = form.is_empty() && body["ignore_eos"] != true;
     let mut looked = 0;
+    let keep = mind.local;
     let mut read = |line: &str, said: &mut Said| -> Result<bool, String> {
         let Some(d) = line.strip_prefix("data:") else {
             return Ok(true);
@@ -220,6 +293,9 @@ fn ask_in_form(
         } else if delta["reasoning_content"].is_string() || delta["reasoning"].is_string() {
             first.get_or_insert_with(Instant::now);
             bits += 1;
+            if let Some(t) = delta["reasoning_content"].as_str().filter(|_| keep) {
+                said.thought.push_str(t);
+            }
             on(Bit::Thinking);
         }
         for t in delta["tool_calls"].as_array().into_iter().flatten() {
@@ -444,6 +520,38 @@ pub fn object_in(s: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_that_opens_a_door() {
+        for (s, gone) in [
+            ("Kode OTP Anda 482913, berlaku 5 menit", "482913"),
+            ("482 913 adalah kode verifikasi WhatsApp Anda", "913"),
+            ("Your verification code is: 48-29-13.", "29"),
+            ("password wifi: Rahasia99!", "Rahasia99"),
+            ("kata sandinya adalah kucing123", "kucing123"),
+            (
+                "Authorization: Bearer abcdefghijklmnop1234",
+                "abcdefghijklmnop",
+            ),
+            ("pakai sk-abcdefghijklmnopqrstuv ya", "abcdefgh"),
+        ] {
+            let t = hushed(s);
+            assert!(!t.contains(gone) && t.contains("disembunyikan"), "{t}");
+        }
+        for s in [
+            "Rapat jam 10.30 tanggal 28-12-2026 di ruang 402",
+            "harga SSD 1TB Rp899.000, nomor saya 081234567890",
+            "otp itu apa sih",
+            "bagaimana membuat kata sandi yang kuat?",
+            "kode booking 7XK2PQ, kursi 1204",
+        ] {
+            assert_eq!(hushed(s), s);
+        }
+        let mut v = json!([{"type": "text", "text": "OTP 1234"}, {"type": "image_url", "image_url": {"url": "data:x"}}]);
+        hush(&mut v);
+        assert_eq!(v[0]["text"], "OTP [kode disembunyikan]");
+        assert_eq!(v[1]["image_url"]["url"], "data:x");
+    }
 
     #[test]
     fn stuck_or_not() {

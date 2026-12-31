@@ -1,17 +1,32 @@
-### Baru
+### Panggilan WhatsApp
 
-- **Halaman Laptop melihat lebih dalam.** Isi laptop (prosesor, kartu grafis, RAM per slot, disk dan sisa ruangnya), driver bermasalah, layar biru atau driver layar yang berhenti dalam 30 hari terakhir, status Microsoft Defender, dan program yang sedang tersambung ke internet. Semuanya hanya dibaca, tidak ada yang diubah.
-- **Peringatan yang perlu dilihat:** disk mulai rusak, disk hampir penuh, memori hampir habis, program yang memakai RAM makin banyak selama beberapa jam, dan server DNS yang tiba-tiba berubah. Hanya disk rusak dan perlindungan yang mati yang masuk ke laporan pagi.
-- **Tombol ke driver resmi** pembuat kartu grafis, dengan catatan untuk GeForce lama: tetap di cabang 580.
-- **Tanya asisten satu bagian saja,** misalnya "driver VGA laptopku perlu diperbarui?" atau "RAM laptopku berapa keping?". Alamat internet dan letak file tidak pernah diberikan ke AI; hanya tampil di halaman Laptop.
+- **Suara lawan bicara yang hening diperbaiki.** Sebagian HP mengirim suaranya dalam bungkus cadangan. VH Suite membacanya sebagai "diam", jadi panggilan tersambung normal tetapi tidak terdengar apa-apa.
 
-### Diperbaiki
+### Chat tanpa server Matrix
 
-- **Video call: lawan bicara tidak lagi terbalik (kepala di bawah).** Arah putaran gambarnya dibetulkan. Kalau ada HP yang tetap miring, tekan **Putar** di gambarnya; pilihannya diingat untuk orang itu.
-- **Baterai HP setelah panggilan:** pengolah suara tetap menyala setelah panggilan selesai. Sekarang ditidurkan.
+- **Server chat yang besar diganti penyimpan chat buatan sendiri** di dalam program VH Suite. Dalam uji yang sama ia memakai 15 MB RAM, sebelumnya 146 MB, dan satu pesan selesai disimpan sepuluh kali lebih cepat.
+- **Tampilan dan fitur chat tetap sama:** WhatsApp, Instagram, email, telepon, video call, dan VH AI.
+- **Riwayat chat ikut pindah** dari 0.13.0: ruang chat, pesan, sematan, tanda baca, foto, dan berkas yang pernah dimuat halaman Chat. Anda tetap masuk tanpa kata sandi baru.
+- Akun chat orang lain di server yang sama perlu didaftarkan ulang dengan nama yang sama.
+
+### Dokumen ringan
+
+- **Word, Excel, PowerPoint, dan CSV langsung terbuka** di aplikasi sekitar 140 KB, bukan 70 MB. Berkas dari halaman awal dan Desktop dibuka di sini.
+- **Yang bisa diubah:** teks dan huruf tebal/miring/garis bawah, isi sel dan rumus, teks slide dan tabelnya. Slide bisa digandakan, dipindah, dihapus, dan ditampilkan selayar penuh.
+- **Bagian yang tidak ditampilkan tidak hilang** saat disimpan, misalnya bagan, animasi, dan catatan pembicara. Untuk mengubahnya, tekan **Lengkap**; VH Office lengkap tetap ada.
+
+### VH AI
+
+- **Pencari makna baru:** jawaban yang benar ada di urutan pertama pada 83% pertanyaan uji bahasa Indonesia, sebelumnya 64%, dan unduhannya 76 MB. Model lama dihapus sendiri setelah yang baru bekerja.
+- **Mengingat jalan pikirannya di antara langkah** saat memakai beberapa alat berturut-turut, tidak memikirkan semuanya dari awal lagi.
+- **Nemotron versi kecil** bisa dipilih di daftar model: hampir seteliti yang besar, dengan berkas utama 4,5 GB, bukan 5,1 GB.
+- **Tugas latar menunggu** saat kartu grafis terlalu panas (84 derajat ke atas).
+- **Kode OTP, kata sandi, dan kunci disamarkan** sebelum teks dikirim ke AI online.
+- **Unduhan Qwen4 35B diperbaiki:** alamat berkasnya berubah di pembuatnya, sehingga gagal di 0.13.0.
 
 ### Lebih ringan
 
-- AI online: pertanyaan berikutnya memakai sambungan yang sudah terbuka, tidak membuka yang baru setiap kali.
-- TubeHaus lebih jarang menulis ke penyimpanan saat memutar video.
-- Gambar dan video dikirim tanpa mencari salinan terkompresi yang memang tidak pernah ada.
+- **Manga memakai Koma**, tanpa Java: memorinya sekitar sepersepuluh. Pustaka lama ikut pindah.
+- **FFmpeg kecil buatan sendiri**, dan pemutar TubeHaus tidak lagi membuka Chrome tersembunyi.
+- **Desktop dan halaman awal beristirahat** saat tidak terlihat. Jendela Desktop bisa ditempel ke sisi layar.
+- **Pencarian Google** lewat Startpage kalau Google menolak langsung.

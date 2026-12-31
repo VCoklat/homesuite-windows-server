@@ -7,7 +7,7 @@ Satu folder portabel (`HomeSuite-Server.exe` di Windows, `HomeSuite-Server` di L
 | Aplikasi | Port | Isi |
 |---|---|---|
 | **Halaman awal & Desktop** | 9400 (http) | Portal semua aplikasi, **Desktop VH Suite** (`/desktop/`), status layanan, sertifikat HP, tombol backup |
-| **VH Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) dalam satu kotak masuk dengan telepon & video call: [gomuks](https://github.com/gomuks/gomuks) bertema WhatsApp + [Tuwunel](https://github.com/matrix-construct/tuwunel) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) + mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
+| **VH Chat** | 9401 | WhatsApp, Instagram, dan email (Gmail, Yahoo, IMAP) dalam satu kotak masuk dengan telepon & video call: [gomuks](https://github.com/gomuks/gomuks) bertema WhatsApp + penyimpan chat sendiri (`launcher/src/chat`) + [mautrix-whatsapp](https://github.com/mautrix/whatsapp) + mautrix-instagram ([meta](https://github.com/mautrix/meta)) |
 | **VH AI** | di Chat & `/hs-asisten/` | Asisten AI pribadi lokal ([llama.cpp](https://github.com/ggml-org/llama.cpp), tanpa agent harness pihak ketiga): jadwal, pengingat, baca chat yang diizinkan, usulan balasan, dokumen + pencarian makna lintas bahasa, MCP, Skills, browser otomatis, dan pemeriksa laptop |
 | **VH Office** | 9402 | [newoffice](https://github.com/InledGroup/newoffice) (Word, Excel, PowerPoint di browser), bisa dipakai offline lengkap dengan font-nya |
 | **VH PDF** | 9403 | [PdfCraft](https://github.com/storytold/pdfcraft) versi web, bisa jadi aplikasi default `.pdf` |
@@ -18,7 +18,7 @@ Satu folder portabel (`HomeSuite-Server.exe` di Windows, `HomeSuite-Server` di L
 | **VH Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) tanpa pelacakan |
 | **VH RSS** | 7070 (http) | [yarr](https://github.com/nkanaev/yarr) dengan patch *Auto full text* |
 | **VH File** | 8585 (http) | [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) |
-| **VH Manga** | 4567 (http) | [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server) *(tidak ikut di paket Lite)* |
+| **VH Manga** | 4567 (http) | [Koma](https://github.com/koma-reader/koma-server) *(tidak ikut di paket Lite)* |
 
 ---
 
@@ -79,7 +79,7 @@ Berjalan sebagai proses terpisah dari launcher ([`launcher/src/asisten`](launche
   - Perintah pasti (pengingat, daftar, ingatan, tanggal/jam) ditangani kode deterministik tanpa menunggu model ([`orders.rs`](launcher/src/asisten/orders.rs), [`dates.rs`](launcher/src/asisten/dates.rs)).
   - Saat membaca chat, model lokal berjalan **tanpa alat apa pun** dan hanya mengeluarkan JSON terstruktur sehingga pesan orang lain tidak bisa memicu *prompt injection*. Chat pribadi dibedakan dari grup (di grup hanya pesan yang menyebut `@Anda` yang dicatat), **status & siaran WhatsApp diabaikan**, ajakan yang ditolak/belum dijawab tidak dijadikan rencana, dan perubahan jadwal memperbarui satu catatan yang sama (`ways.rs`).
   - Setiap tindakan keluar atas nama Anda (mengirim pesan, menekan tombol kirim/beli/ubah/hapus di [`browser.rs`](launcher/src/asisten/browser.rs) / [`browse.rs`](launcher/src/asisten/browse.rs)) **selalu meminta konfirmasi** dengan isi persis. Sandi, OTP, dan nomor kartu tidak pernah diisi.
-- **Fitur kerja lengkap**: *Dokumen saya* (`docs.rs`) + pencarian makna lintas bahasa (`meaning.rs`, `potion-multilingual-128M` 1 byte/angka di disk tanpa ONNX runtime), 15 [`SKILL.md`](launcher/src/asisten/skill) bawaan, koneksi layanan **MCP + OAuth** (`connect.rs`), usulan & draf balasan WhatsApp/IG berbasis gaya penulisan Anda (`reply.rs`, dengan penanda opsional `dikirim oleh VHAI assistant`), serta **pemeriksa fakta** sebelum menjawab.
+- **Fitur kerja lengkap**: *Dokumen saya* (`docs.rs`) + pencarian makna lintas bahasa (`meaning.rs`, `blink-multilingual-64M` 1 byte/angka di disk tanpa ONNX runtime), 15 [`SKILL.md`](launcher/src/asisten/skill) bawaan, koneksi layanan **MCP + OAuth** (`connect.rs`), usulan & draf balasan WhatsApp/IG berbasis gaya penulisan Anda (`reply.rs`, dengan penanda opsional `dikirim oleh VHAI assistant`), serta **pemeriksa fakta** sebelum menjawab.
 - **AI Online opsional**: bisa ditambah atau dihapus kapan saja di pengaturan; mode rahasia (`/lokal`) menjaga percakapan tetap di PC.
 - **Pemeriksa Laptop** ([`launcher/src/laptop`](launcher/src/laptop)): memantau proses, layanan, dan startup tiap dua menit, memberi saran dari tabel yang dikenal, dan mencatat perubahan satu per satu agar bisa dikembalikan.
 - **Evaluasi internal**: [`build/asisten`](build/asisten) (`asisten-uji.yml`, `asisten-nyata.yml`, `ai-online-uji.yml`, `berkas-model.yml`).
@@ -97,7 +97,7 @@ Emulator berjalan sepenuhnya di browser ([`web/game`](web/game)) sehingga tidak 
 - **Versi saat ini**: lihat [`RELEASE_VERSION`](RELEASE_VERSION) (`0.12.13`) dan catatan perubahan di [`RELEASE_NOTES.md`](RELEASE_NOTES.md) (`build/release-notes.sh`).
 - **Paket Windows & Linux**: `.github/workflows/build.yml` membangun aset `web` (`gomuks` web + patch dan `newoffice`) di Linux, lalu membangun launcher & seluruh layanan di Windows (`win64`, `win64-lite` tanpa Manga, dan `component-*.zip`) serta Linux (`HomeSuite-Server-linux-x64.tar.gz`). Di Linux, Python 3 + `yt-dlp` diambil dari sistem (`pip install yt-dlp`), `ffmpeg` sudah ikut, dan tersedia `update.sh` serta `install-service.sh` (systemd).
 - **Uji otomatis sebelum rilis**: seluruh komponen dijalankan dari folder berspasi, diperiksa endpoint HTTPS, pendaftaran chat & bot WhatsApp/IG, konversi video `ffmpeg`, PWA offline di Chrome, backup/restore saat berjalan, pembersihan proses saat launcher ditutup, ditambah workflow ketat [`launcher-uji.yml`](.github/workflows/launcher-uji.yml), [`telepon-uji.yml`](.github/workflows/telepon-uji.yml) (panggilan asli di Chrome), [`tubehaus-uji.yml`](.github/workflows/tubehaus-uji.yml), dan [`pindah.yml`](.github/workflows/pindah.yml). Pekerjaan publikasi menunggu seluruh uji lulus.
-- **Rilis mingguan**: setiap Senin 03:23 UTC (10:23 WIB) membangun ulang dengan `yt-dlp`, `ffmpeg`, dan `MinGit` terbaru menjadi `vX.Y.Z-weekly.TANGGAL`; versi komponen lain mengikuti [`UPSTREAM.env`](UPSTREAM.env).
+- **Rilis mingguan**: setiap Senin 03:23 UTC (10:23 WIB) membangun ulang dengan `yt-dlp` dan `ffmpeg` terbaru menjadi `vX.Y.Z-weekly.TANGGAL`; versi komponen lain mengikuti [`UPSTREAM.env`](UPSTREAM.env).
 
 ---
 

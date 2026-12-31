@@ -82,6 +82,7 @@ type participantAudioReceiver struct {
 	srtcp          *mediaSrtcpReceiver
 	decoder        participantAudioDecoder
 	audioTimestamp audioTimestampAdmission
+	sound          soundCount
 }
 
 type installedGroupRawEpoch struct {
@@ -1035,7 +1036,18 @@ func (r *participantReceiveRegistry) DecodeAudio(packet []byte) (decodedParticip
 	if !receiver.audioTimestamp.accept(authenticatedHeader.Timestamp) {
 		return decodedParticipantAudio{}, false
 	}
+	wrapped := authenticatedHeader.PayloadType == rtp.RtpPayloadTypeOpusRED
+	if wrapped {
+		// HomeSuite, after purpshell/meowcaller#77: taken for a bare frame, the wrapping says "silence", and nobody is heard
+		frames, err := mlow.DepackSplitRed(payload, r.log)
+		if err != nil {
+			r.log.Debug().Err(err).Uint32("ssrc", header.Ssrc).Msg("dropping malformed RED audio")
+			return decodedParticipantAudio{}, false
+		}
+		payload = frames[len(frames)-1].Data // the current frame is the last, after the copies
+	}
 	pcm := receiver.decoder.Decode(payload)
+	receiver.sound.count(wrapped, payload, pcm)
 	if len(pcm) == 0 {
 		return decodedParticipantAudio{}, false
 	}
@@ -1047,6 +1059,50 @@ func (r *participantReceiveRegistry) DecodeAudio(packet []byte) (decodedParticip
 		PID: receiver.pid, HasPID: receiver.hasPID, SSRC: authenticatedHeader.Ssrc,
 		Timestamp: authenticatedHeader.Timestamp, PCM: pcm,
 	}, true
+}
+
+// soundCount is for the log: what kind of packets somebody's sound came in, and whether there was anything in them.
+type soundCount struct {
+	bare, wrapped, silent int
+	// the first byte of the first silent packet that was too long for silence
+	odd  int
+	oddB byte
+}
+
+func (s *soundCount) count(wrapped bool, payload []byte, pcm []float32) {
+	if wrapped {
+		s.wrapped++
+	} else {
+		s.bare++
+	}
+	for _, v := range pcm {
+		if v > 0.0005 || v < -0.0005 {
+			return
+		}
+	}
+	s.silent++
+	if len(payload) > 20 {
+		if s.odd++; s.odd == 1 {
+			s.oddB = payload[0]
+		}
+	}
+}
+
+func (r *participantReceiveRegistry) soundCounts() (all soundCount) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, one := range r.bySSRC {
+		one.mu.Lock()
+		all.bare += one.sound.bare
+		all.wrapped += one.sound.wrapped
+		all.silent += one.sound.silent
+		all.odd += one.sound.odd
+		if one.sound.odd > 0 {
+			all.oddB = one.sound.oddB
+		}
+		one.mu.Unlock()
+	}
+	return all
 }
 
 // soundRestarts counts how often somebody's sound began anew in this call.

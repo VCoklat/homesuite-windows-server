@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Assembles dist/HomeSuite-Server from parts the workflow built (gomuks, newoffice, degoog,
-Tuwunel, the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
-web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Suwayomi-Server, MinGit).
+the mautrix bridges, Redlib, yarr, the Rust launcher) plus release downloads (Bun, PdfCraft
+web, TubeHaus, Python + yt-dlp, ffmpeg, FileBrowser, Koma).
 
     python build/build.py --office-dist src-office/dist \
-        --degoog-dir src-degoog --tuwunel-exe ... --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
+        --degoog-dir src-degoog --whatsapp-exe ... --redlib-exe ... --yarr-exe ... \
         --launcher-exe launcher/target/release/HomeSuite-Server.exe
 
 Any part left out is skipped (the launcher then skips that app). Runs on Windows and Linux;
@@ -128,7 +128,7 @@ def part_bin(out, v, args, record):
     chmod_x(os.path.join(bindir, "bun" + exe))
     record["bun"] = bv
 
-    for flag, name, key in ((args.tuwunel_exe, "tuwunel", "TUWUNEL"), (args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
+    for flag, name, key in ((args.whatsapp_exe, "mautrix-whatsapp", "WHATSAPP"),
                             (args.redlib_exe, "redlib", "REDLIB"), (args.yarr_exe, "yarr", "YARR"),
                             (args.gomuks_exe, "gomuks", "GOMUKS")):
         if flag:
@@ -233,6 +233,15 @@ def part_ffmpeg(out, record, args):
                     chmod_x(os.path.join(bindir, os.path.basename(m.name)))
         record["ffmpeg"] = "BtbN master-latest linux64-gpl"
         return
+    # a build of our own (build/ffmpeg/build.sh): a fifth of the size, with every reader and only the writers in use
+    if args.ffmpeg_zip:
+        with zipfile.ZipFile(args.ffmpeg_zip) as z:
+            z.extractall(bindir)
+            got = set(z.namelist())
+        if not {"ffmpeg.exe", "ffprobe.exe"} <= got:
+            sys.exit(f"{args.ffmpeg_zip}: got {sorted(got)}")
+        record["ffmpeg"] = "8.0.1, small (build/ffmpeg/build.sh)"
+        return
     with zipfile.ZipFile(io.BytesIO(ffmpeg_archive("win64-gpl-shared.zip"))) as z:
         got = set()
         for m in z.infolist():
@@ -248,7 +257,7 @@ def part_ffmpeg(out, record, args):
 
 
 def part_tools(out, v, args, record):
-    """yarr (when the workflow did not build it), FileBrowser, Suwayomi-Server, MinGit, whisper.cpp (optional)."""
+    """yarr (when the workflow did not build it), FileBrowser, Koma, whisper.cpp (optional)."""
     bindir = os.path.join(out, "bin")
     win = args.platform == "windows"
     exe = ".exe" if win else ""
@@ -288,55 +297,22 @@ def part_tools(out, v, args, record):
     print(f"  files: icons {len(font) >> 10} KB -> {len(light) >> 10} KB", flush=True)
 
     if not args.no_manga:
-        repo, tag = v["SUWAYOMI"].split()
-        # Suwayomi-Server (Java) with its own Java; only the jar and the Java are kept
-        swdir = os.path.join(out, "suwayomi")
-        keep = lambda r: r.startswith("jre/") or r == "bin/Suwayomi-Server.jar"
+        # Koma: the manga server in Rust, with Suwayomi's page and addresses
+        repo, tag = v["KOMA"].split()
+        kind = "x86_64-pc-windows-msvc.zip" if win else "x86_64-unknown-linux-gnu.tar.gz"
+        blob = io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/koma-server-{tag}-{kind}"))
         if win:
-            with zipfile.ZipFile(io.BytesIO(fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-windows-x64.zip"))) as z:
-                for m in z.infolist():
-                    parts = m.filename.split("/", 1)
-                    if len(parts) < 2 or m.is_dir() or not keep(parts[1]):
-                        continue
-                    d = os.path.join(swdir, *safe_rel(parts[1]).split("/"))
-                    os.makedirs(os.path.dirname(d), exist_ok=True)
-                    with z.open(m) as src, open(d, "wb") as o:
-                        shutil.copyfileobj(src, o)
+            with zipfile.ZipFile(blob) as z:
+                files = {os.path.basename(m): z.read(m) for m in z.namelist() if not m.endswith("/")}
         else:
             import tarfile
-            blob = fetch(f"https://github.com/{repo}/releases/download/{tag}/Suwayomi-Server-{tag}-linux-x64.tar.gz")
-            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
-                for m in t.getmembers():
-                    parts = m.name.split("/", 1)
-                    if len(parts) < 2 or not m.isfile() or not keep(parts[1]):
-                        continue
-                    d = os.path.join(swdir, *safe_rel(parts[1]).split("/"))
-                    os.makedirs(os.path.dirname(d), exist_ok=True)
-                    with t.extractfile(m) as src, open(d, "wb") as o:
-                        shutil.copyfileobj(src, o)
-                    os.chmod(d, m.mode | 0o200)
-        if not os.path.exists(os.path.join(swdir, "bin", "Suwayomi-Server.jar")) or not os.path.exists(os.path.join(swdir, "jre", "bin", "java" + exe)):
-            sys.exit("Suwayomi package: no bin/Suwayomi-Server.jar or jre/bin/java")
-        record["suwayomi"] = tag
-        if args.jdk:
-            jlink_manga(swdir, args.jdk, record)
-
-    if v.get("MINGIT") and win:
-        repo, tag = v["MINGIT"].split()
-        rel = gh_release(repo, tag)
-        asset = next((a for a in rel["assets"] if re.match(r"^MinGit-[0-9.]+(\.windows\.\d+)?-64-bit\.zip$", a["name"])), None)
-        if not asset:
-            sys.exit(f"no MinGit 64-bit zip in {repo} {rel['tag_name']}")
-        gdir = os.path.join(bindir, "git")
-        with zipfile.ZipFile(io.BytesIO(fetch(asset["browser_download_url"]))) as z:
-            for m in z.infolist():
-                if m.is_dir():
-                    continue
-                d = os.path.join(gdir, *safe_rel(m.filename).split("/"))
-                os.makedirs(os.path.dirname(d), exist_ok=True)
-                with z.open(m) as src, open(d, "wb") as o:
-                    shutil.copyfileobj(src, o)
-        record["git"] = rel["tag_name"] + " (MinGit)"
+            with tarfile.open(fileobj=blob, mode="r:gz") as tar:
+                files = {os.path.basename(m.name): tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
+        for name, to in (("koma-server" + exe, "koma-server" + exe), ("LICENSE", "LICENSE-koma.txt")):
+            with open(os.path.join(bindir, to), "wb") as o:
+                o.write(files[name])
+        chmod_x(os.path.join(bindir, "koma-server" + exe))
+        record["koma"] = tag
 
     if args.with_whisper and win:
         rel = gh_release("ggml-org/whisper.cpp")
@@ -355,38 +331,6 @@ def part_tools(out, v, args, record):
         with open(os.path.join(wdir, "ggml-base-q5_1.bin"), "wb") as f:
             f.write(fetch("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"))
         record["whisper.cpp"] = rel["tag_name"]
-
-
-# What Suwayomi's own Java has, less the developer tools (debugger, compiler, attach, RMI)
-MANGA_MODULES = ("java.base,java.datatransfer,java.xml,java.prefs,java.desktop,java.instrument,java.logging,java.management,"
-                 "java.security.sasl,java.naming,java.net.http,java.scripting,java.security.jgss,java.transaction.xa,java.sql,"
-                 "java.sql.rowset,java.xml.crypto,jdk.crypto.ec,jdk.management,jdk.net,jdk.unsupported,jdk.unsupported.desktop,"
-                 "jdk.zipfs,jdk.localedata,jdk.charsets")
-
-
-def jlink_manga(swdir, jdk, record):
-    """A smaller Java for the manga server: only the modules it uses, no debug symbols, compressed."""
-    jre = os.path.join(swdir, "jre")
-    want = open(os.path.join(jre, "release"), encoding="utf-8").read()
-    have = subprocess.check_output([os.path.join(jdk, "bin", "java"), "-version"], stderr=subprocess.STDOUT, text=True)
-    major = lambda t: (re.search(r'(?:JAVA_VERSION="|version ")(\d+)', t) or [None, "?"])[1]
-    if major(want) != major(have):
-        print(f"  manga: JDK {major(have)} differs from Suwayomi's Java {major(want)}; its own Java is kept", flush=True)
-        return
-    before = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(jre) for f in fs)
-    new = os.path.join(swdir, "jre-new")
-    subprocess.check_call([os.path.join(jdk, "bin", "jlink"), "--add-modules", MANGA_MODULES, "--strip-debug", "--no-header-files",
-                           "--no-man-pages", "--compress", "zip-6", "--include-locales", "en,id", "--output", new])
-    after = sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(new) for f in fs)
-    shutil.rmtree(jre)
-    os.rename(new, jre)
-    record["manga java"] = f"jlink {major(have)} ({before >> 20} MB -> {after >> 20} MB)"
-    # the class archive for the launcher's flags: Java starts faster and shares that memory
-    dump = [os.path.join(swdir, "jre", "bin", "java"), "-XX:+UseSerialGC", "-XX:+IgnoreUnrecognizedVMOptions",
-            "-XX:+UseCompactObjectHeaders", "-Xshare:dump"]
-    if subprocess.call(dump, stdout=subprocess.DEVNULL):
-        print("  manga: no class archive could be made (Java still runs, it starts a little slower)", flush=True)
-    print(f"  manga: Java {before >> 20} MB -> {after >> 20} MB", flush=True)
 
 
 def finish_worker(path, kept_first=False, **values):
@@ -704,6 +648,8 @@ def part_office(out, v, args, record):
     dest = os.path.join(out, "apps", "office")
     copytree(args.office_dist, dest, skip=lambda r: r in ("_headers", "_redirects", "sitemap.xml", "robots.txt"))
     icons(os.path.join(dest, "hs"), "office")
+    # the light Office: Word, Excel and CSV files at once, 100 KB of our own
+    copytree(os.path.join(REPO, "web", "office", "ringan"), os.path.join(dest, "ringan"))
     # no visitor statistics from your own server, and no logo fetched from the internet
     stats = re.compile(r'<script[^>]*src="https://stats\.inled\.es/[^"]*"[^>]*>\s*</script>')
     changed = 0
@@ -918,7 +864,7 @@ def part_search(out, v, args, record):
     json.dump(m, open(man, "w", encoding="utf-8"), indent=2)
     record["degoog"] = v["DEGOOG"]
     # put into data\search by the launcher: HomeSuite's own plugin (!yt/!r/!m, links into TubeHaus and
-    # Redlib), and the Google engines so Google results show from the first search
+    # Redlib), and the engines of Google and Startpage so Google's results show from the first search
     seed = os.path.join(dest, "homesuite-seed")
     copytree(os.path.join(REPO, "web", "search-plugin"), os.path.join(seed, "plugins", "homesuite"))
     repo, ref = v["DEGOOG_EXT"].split()
@@ -926,9 +872,10 @@ def part_search(out, v, args, record):
     if not os.path.isdir(ext):
         subprocess.check_call(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", f"https://github.com/{repo}", ext])
         subprocess.check_call(["git", "-C", ext, "checkout", "--quiet", ref])
-    for e in ("google", "google-images", "google-videos"):
+    # Startpage shows Google's results and answers where Google itself turns a program away (10 of 10 on 2026-12-31)
+    for e in ("google", "google-images", "google-videos", "startpage", "startpage-images"):
         copytree(os.path.join(ext, "engines", e), os.path.join(seed, "engines", e), skip=lambda r: r.startswith("screenshots/"))
-    record["degoog-extensions"] = f"{repo} {ref[:12]} (google, google-images, google-videos)"
+    record["degoog-extensions"] = f"{repo} {ref[:12]} (google, startpage)"
 
 
 def main():
@@ -936,12 +883,11 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "dist", "HomeSuite-Server"))
     ap.add_argument("--platform", choices=("windows", "linux"), default="windows" if os.name == "nt" else "linux")
     ap.add_argument("--office-dist")
+    ap.add_argument("--ffmpeg-zip", help="the small FFmpeg for Windows of build/ffmpeg/build.sh")
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
-    ap.add_argument("--tuwunel-exe")
     ap.add_argument("--whatsapp-exe")
     ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-instagram.exe); repeatable")
     ap.add_argument("--redlib-exe")
-    ap.add_argument("--jdk", help="a JDK of the same major version as Suwayomi's Java, to trim it with jlink")
     ap.add_argument("--gomuks-exe", help="gomuks (the chat's web client, built by the workflow)")
     ap.add_argument("--yarr-exe", help="yarr built with build/tubehaus/patch_yarr.py (else the plain release)")
     ap.add_argument("--launcher-exe", help="the Rust launcher (cargo build --release in launcher/)")

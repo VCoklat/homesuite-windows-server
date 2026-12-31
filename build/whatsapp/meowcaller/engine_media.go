@@ -1427,7 +1427,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	var soundTwice uint64
 	defer func() {
 		// "I hear nothing": what came of the other side's sound, and what became of it
-		log.Info().Uint64("played", rtpIn).Uint64("left_out", unprotectFail).Uint64("came_twice", soundTwice).
+		kinds := audioReceivers.soundCounts()
+		log.Info().Uint64("played", rtpIn).Int("bare", kinds.bare).Int("wrapped", kinds.wrapped).Int("silent", kinds.silent).
+			Int("silent_but_long", kinds.odd).Uint8("begins", kinds.oddB).Stringer("codec", audioConfig.codec).Uint64("left_out", unprotectFail).Uint64("came_twice", soundTwice).
 			Int("begun_anew", audioReceivers.soundRestarts()).Msg("sound of the other side")
 		if call != nil && (call.IsVideo() || pictureParts+videoUnprotectFail+videoShut > 0) {
 			log.Info().Uint64("packets", pictureParts).Uint64("not_unlocked", videoUnprotectFail).Uint64("while_off", videoShut).

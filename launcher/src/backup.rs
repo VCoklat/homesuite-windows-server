@@ -52,11 +52,13 @@ pub fn excluded(rel: &str) -> bool {
         || (top == "chat" && two == "gomuks" && matches!(three, "cache" | "logs"))
         // journals whose contents are in the chat server's tables already: hundreds of thousands of little files
         || (top == "chat" && two == "homeserver" && three.starts_with("archive"))
+        // a file that is still being sent
+        || (rel.starts_with("chat/simpan/media/") && rel.ends_with(".part"))
         || (top == "manga" && (matches!(two, "tmp" | "cache" | "logs") || rel.starts_with("manga/appdata/cache/") || rel.starts_with("manga/appdata/logs/")))
         || (top == "search" && two == "cache")
         // the assistant's model: gigabytes, and fetched again when it is needed; its browser's profile, which only opens
         // on this PC
-        || (top == "asisten" && matches!(two, "model" | "browser" | "tmp-gambar"))
+        || (top == "asisten" && matches!(two, "model" | "browser" | "tmp-gambar" | "makna.bin" | "makna2.bin"))
         || (top == "code" && matches!(two, "cli" | "cli-data"))
         // the Android emulator of a 0.4 test build: gigabytes
         || top == "android"
@@ -505,7 +507,8 @@ fn remove_tree(p: &Path) {
 /// data folder and its backups as a hard link
 fn write_once(rel: &str) -> bool {
     // the chat server's pictures and files, its database's tables, and downloaded manga
-    rel.starts_with("chat/homeserver/media/")
+    rel.starts_with("chat/simpan/media/")
+        || rel.starts_with("chat/homeserver/media/")
         || (rel.starts_with("chat/homeserver/")
             && (rel.ends_with(".sst") || rel.ends_with(".blob")))
         || rel.starts_with("manga/downloads/")

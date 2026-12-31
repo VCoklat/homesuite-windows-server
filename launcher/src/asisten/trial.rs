@@ -279,7 +279,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 .iter()
                 .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
                 .collect();
-            msgs.push(json!({"role": "assistant", "content": s.text, "tool_calls": l}));
+            msgs.push(llm::took(&s, &l));
             for c in &s.calls {
                 used.push(c.name.clone());
                 // a tool that is used more than once brings one thing after the other

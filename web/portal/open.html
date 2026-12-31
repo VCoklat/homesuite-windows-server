@@ -18,6 +18,8 @@ const KIND = {
   pdf: /\.pdf$/i,
   player: /\.(mp4|m4v|mkv|webm|avi|mov|wmv|flv|ts|m2ts|3gp|mpg|mpeg|mp3|m4a|aac|flac|ogg|oga|opus|wav|wma|alac|aiff?)$/i,
 };
+// what the light Office shows and changes itself; it hands on to the full one what it cannot
+const LIGHT = /\.(docx|docm|dotx|xlsx|xlsm|xltx|csv|pptx|pptm|ppsx|potx)$/i;
 const OPEN = { office: '/editor?open=local', pdf: '/?hs-open=1', player: '/?hs-open=1' };
 let ports = {};
 const origin = (port, scheme = 'https') => `${scheme}://${location.hostname.includes(':') ? `[${location.hostname}]` : location.hostname}:${port}`;
@@ -45,7 +47,7 @@ async function handFiles(files) {
   document.body.append(frame);
   try {
     await stored;
-    location.replace(target + OPEN[app]);
+    location.replace(target + (app === 'office' && LIGHT.test(files[0].name) ? '/ringan/?open=local' : OPEN[app]));
   } catch (err) {
     msg(`Gagal membuka: ${err.message}. Pastikan sertifikat VH Suite sudah dipasang.`);
   }

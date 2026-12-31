@@ -1,0 +1,78 @@
+name: ringan-uji
+# The lighter parts, tried before they come in: a small FFmpeg, Koma beside Suwayomi, RustXNG beside degoog.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ringan]
+    paths: ["web/office/**", "build/office/**", "build/ffmpeg/**", "build/banding/**", "launcher/src/chat/**", "build/chat-uji.py", ".github/workflows/ringan-uji.yml"]
+permissions:
+  contents: read
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash build/ffmpeg/build.sh
+      - uses: actions/upload-artifact@v5
+        with: { name: ffmpeg-kecil, path: build/ffmpeg/ffmpeg-win64.zip }
+  office:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          pip install -q playwright python-docx openpyxl python-pptx pillow --break-system-packages && python3 -m playwright install --with-deps chromium >/dev/null
+          python3 build/office/ringan-uji.py
+  # the chat store, with the real bridge and chat page of 0.13.0, and chats that its server kept
+  chat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: launcher }
+      - run: |
+          (cd launcher && cargo build --release --locked)
+          curl -sSfL --retry 5 --retry-all-errors -C - -o lama.tgz https://github.com/${{ github.repository }}/releases/download/v0.13.0/HomeSuite-Server-linux-x64.tar.gz
+          tar xzf lama.tgz --wildcards '*/bin/tuwunel' '*/bin/gomuks' '*/bin/mautrix-whatsapp'
+          pip install -q websocket-client bcrypt --break-system-packages
+          b=HomeSuite-Server/bin; python3 build/chat-uji.py launcher/target/release/HomeSuite-Server $b/mautrix-whatsapp $b/gomuks $b/tuwunel
+  ffmpeg-windows:
+    needs: ffmpeg
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: ffmpeg-kecil, path: ff }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: launcher }
+      - name: The launcher's own tests, with this FFmpeg
+        shell: pwsh
+        run: |
+          Expand-Archive ff/ffmpeg-win64.zip ffbin
+          $env:PATH = "$pwd/ffbin;$env:PATH"
+          (Get-Command ffmpeg).Source; ffmpeg -hide_banner -encoders | Select-String "h264|aac|opus|webp"; ffprobe -hide_banner -version | Select-Object -First 1
+          cd launcher; $env:HS_AVIF = "1"; cargo test 2>&1 | Select-Object -Last 40; if ($LASTEXITCODE -ne 0) { exit 1 }
+  banding:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: "1.5.0" }
+      - name: Get both
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          pip install -q psutil
+          gh release view -R koma-reader/koma-server --json tagName,assets -q '.tagName,(.assets[]|"\(.name) \(.size)")'
+          gh release view -R RustXNG/RustXNG --json tagName,assets -q '.tagName,(.assets[]|"\(.name) \(.size)")'
+          gh release download -R koma-reader/koma-server -p '*x86_64-pc-windows-msvc.zip' -D k
+          gh release download -R RustXNG/RustXNG -p '*x86_64-pc-windows-msvc.exe' -O rustxng.exe
+          gh release download v0.13.0 -R VCoklat/homesuite-windows-server -p component-manga.zip -p component-search.zip -D h
+          git clone -q https://github.com/degoog-org/official-extensions dgx
+          for d in k h; do (cd $d; for z in *.zip; do 7z x -y -bso0 "$z"; done; find . -maxdepth 3 | head -30); done
+      - shell: bash
+        run: python -u build/banding/banding.py manga . "$(find h -name java.exe | head -1)" "$(find h -name 'Suwayomi-Server.jar' | head -1)" "$(find k -name 'koma*.exe' | head -1)"
+      - if: always()
+        shell: bash
+        run: python -u build/banding/banding.py cari . "$(which bun)" "$(dirname "$(find h -path '*apps/search/package.json' -not -path '*node_modules*' | head -1)")" "$(pwd -W)/rustxng.exe"

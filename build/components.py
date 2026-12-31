@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 PARTS = [
     ("launcher", [r"HomeSuite-Server(\.exe)?"]),
     ("portal", [r"apps/portal"]),
-    ("chat", [r"bin/tuwunel(\.exe)?", r"bin/mautrix-[a-z]+(\.exe)?"]),
+    ("chat", [r"bin/mautrix-[a-z]+(\.exe)?"]),
     ("chat-web", [r"bin/gomuks(\.exe)?"]),
     ("office", [r"apps/office"]),
     ("pdf", [r"apps/pdf"]),
@@ -28,12 +28,11 @@ PARTS = [
     # yt-dlp changes often (YouTube changes often): its packages are their own part
     ("yt-dlp", [r"python/Lib"]),
     ("python", [r"python/.*"]),
-    ("ffmpeg", [r"bin/ff(mpeg|probe)(\.exe)?", r"bin/[^/]+\.dll"]),
+    ("ffmpeg", [r"bin/ff(mpeg|probe)(\.exe)?", r"bin/[^/]+\.dll", r"bin/LICENSE-ffmpeg\.txt"]),
     ("reddit", [r"bin/redlib(\.exe)?"]),
     ("rss", [r"bin/yarr(\.exe)?"]),
     ("files", [r"bin/filebrowser(\.exe)?", r"apps/files"]),
-    ("manga", [r"suwayomi"]),
-    ("git", [r"bin/git"]),
+    ("manga", [r"bin/koma-server(\.exe)?", r"bin/LICENSE-koma\.txt"]),
     ("whisper", [r"bin/whisper"]),
     ("docs", [r"[^/]+\.(txt|cmd|ps1|example|md)", r"LICENSES"]),
 ]

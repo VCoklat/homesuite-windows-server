@@ -6,6 +6,7 @@ mod apps;
 mod asisten;
 mod backup;
 mod calls;
+mod chat;
 mod email;
 mod games;
 mod laptop;
@@ -86,6 +87,9 @@ fn parse_args() -> Result<Args, String> {
 fn main() -> ExitCode {
     // the email part of the chat: this program again, started by itself
     let own: Vec<String> = std::env::args().skip(1).collect();
+    if own.first().is_some_and(|a| a == "--chat") {
+        return ExitCode::from(chat::main(&own[1..]) as u8);
+    }
     if own.first().is_some_and(|a| a == "--email") {
         return ExitCode::from(email::main(&own[1..]) as u8);
     }
@@ -738,6 +742,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     if let Some(s) = services.iter().find(|s| s.spec.name == "manga").cloned() {
         let sign_in = cfg.get("MANGA_AUTH").map(String::from);
         std::thread::spawn(move || {
+            moving::manga_library(s.spec.port, sign_in.as_deref(), &s.spec.cwd);
             moving::reader_defaults(s.spec.port, sign_in.as_deref(), &s.spec.cwd);
             moving::find_covers(s.spec.port, sign_in.as_deref(), &s.spec.cwd)
         });
@@ -821,13 +826,14 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             precompress::run(
                 &root,
                 &[
+                    // the small ones first: they are opened first, and Office takes minutes
+                    "apps/portal",
+                    "apps/asisten",
+                    "apps/player",
+                    "tubehaus/web",
+                    "apps/game",
                     "apps/pdf",
                     "apps/office",
-                    "apps/portal",
-                    "apps/player",
-                    "apps/game",
-                    "apps/asisten",
-                    "tubehaus/web",
                 ],
             )
         });

@@ -370,6 +370,97 @@ fn ask_manga(port: u16, sign_in: Option<&str>, query: &str) -> Option<serde_json
     serde_json::from_str(&got.into_string().ok()?).ok()
 }
 
+/// where the library of the manga server in Java is put aside
+const JAVA_LIBRARY: &str = "suwayomi-lama";
+
+/// The library that the manga server in Java left: Koma cannot open it without Java, and would not start beside it. It is
+/// put aside, never deleted; [manga_library] then brings what is in it back from Suwayomi's own daily backup.
+pub fn manga_from_java(dir: &Path) -> Result<(), String> {
+    let old = dir.join("database.mv.db");
+    if !old.exists() || dir.join("database.turso.db").exists() {
+        return Ok(());
+    }
+    let aside = dir.join(JAVA_LIBRARY);
+    fs::create_dir_all(&aside).map_err(|e| e.to_string())?;
+    fs::rename(&old, aside.join("database.mv.db")).map_err(|e| e.to_string())
+}
+
+/// the newest backup that Suwayomi made of its library
+fn newest_manga_backup(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut l: Vec<_> = fs::read_dir(dir.join("backups"))
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "tachibk"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    l.sort();
+    l.pop().map(|(_, p)| p)
+}
+
+/// once: the manga, chapters read and categories of the server in Java
+pub fn manga_library(port: u16, sign_in: Option<&str>, dir: &Path) {
+    let aside = dir.join(JAVA_LIBRARY);
+    let done = aside.join("dipindahkan.txt");
+    if !aside.join("database.mv.db").exists() || done.exists() {
+        return;
+    }
+    let Some(from) = newest_manga_backup(dir) else {
+        say!("manga", "no backup of the old library in manga\\backups: make one in Suwayomi (Settings, Backup) and put it there");
+        return;
+    };
+    let Ok(what) = fs::read(&from) else {
+        return;
+    };
+    // a file goes to it the way its own page sends one
+    const LINE: &str = "hs-koleksi-manga-7f3a";
+    let mut body = vec![];
+    for (name, words) in [
+        (
+            "operations",
+            r#"{"query":"mutation($b:Upload!){restoreBackup(input:{backup:$b}){id}}","variables":{"b":null}}"#,
+        ),
+        ("map", r#"{"0":["variables.b"]}"#),
+    ] {
+        body.extend(
+            format!(
+                "--{LINE}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{words}\r\n"
+            )
+            .bytes(),
+        );
+    }
+    body.extend(format!("--{LINE}\r\nContent-Disposition: form-data; name=\"0\"; filename=\"lama.tachibk\"\r\nContent-Type: application/octet-stream\r\n\r\n").bytes());
+    body.extend(what);
+    body.extend(format!("\r\n--{LINE}--\r\n").bytes());
+    let mut req = ureq::post(&format!("http://127.0.0.1:{port}/api/graphql"))
+        .timeout(Duration::from_secs(600))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={LINE}"),
+        );
+    if let Some(s) = sign_in {
+        use base64::Engine;
+        let s = base64::engine::general_purpose::STANDARD.encode(s);
+        req = req.set("Authorization", &format!("Basic {s}"));
+    }
+    let said = req
+        .send_bytes(&body)
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.into_string().map_err(|e| e.to_string()));
+    match said {
+        Ok(t) if t.contains("\"id\"") && !t.contains("\"errors\"") => {
+            say!(
+                "manga",
+                "the old library is brought in from {}",
+                from.display()
+            );
+            let _ = fs::write(done, from.to_string_lossy().as_bytes());
+        }
+        // the next start tries it again
+        Ok(t) => say!("manga", "the old library was not brought in: {:.200}", t),
+        Err(e) => say!("manga", "the old library was not brought in: {e}"),
+    }
+}
+
 /// How the manga reader shows its pages until the person chooses otherwise: one below the other without gaps (webtoon),
 /// as wide as the screen. Done once; what was chosen before stays, and so does what is chosen later.
 pub fn reader_defaults(port: u16, sign_in: Option<&str>, dir: &Path) {
@@ -589,5 +680,28 @@ mod tests {
         );
         assert!(root.join("homesuite.env.dari-backup").exists());
         let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn the_java_library_is_put_aside() {
+        let d = std::env::temp_dir().join(format!("hs-manga-{}", std::process::id()));
+        fs::create_dir_all(d.join("backups")).unwrap();
+        assert!(manga_from_java(&d).is_ok()); // nothing there
+        fs::write(d.join("database.mv.db"), "h2").unwrap();
+        fs::write(d.join("backups/a.tachibk"), "old").unwrap();
+        fs::write(d.join("backups/x.txt"), "no").unwrap();
+        manga_from_java(&d).unwrap();
+        assert!(!d.join("database.mv.db").exists());
+        assert_eq!(
+            fs::read_to_string(d.join(JAVA_LIBRARY).join("database.mv.db")).unwrap(),
+            "h2"
+        );
+        assert!(newest_manga_backup(&d).unwrap().ends_with("a.tachibk"));
+        // with a library of its own, an old one that turns up again is left alone
+        fs::write(d.join("database.turso.db"), "").unwrap();
+        fs::write(d.join("database.mv.db"), "again").unwrap();
+        manga_from_java(&d).unwrap();
+        assert!(d.join("database.mv.db").exists());
+        fs::remove_dir_all(d).unwrap();
     }
 }

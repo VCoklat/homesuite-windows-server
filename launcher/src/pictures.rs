@@ -32,8 +32,9 @@ const MAX: usize = 40 << 20;
 /// a page made ahead is not looked at again for so long
 const AHEAD: Duration = Duration::from_secs(600);
 const COOKIE: &str = "hs-pic";
-/// the page's part: the cookie is set once a tiny AVIF picture could be shown
-const SCRIPT: &str = "<script>(function(){try{var t=matchMedia('(pointer:coarse)').matches,w=Math.round(Math[t?'min':'max'](screen.width,screen.height)*(devicePixelRatio||1)),i=new Image;i.onload=function(){document.cookie='hs-pic='+w+';path=/;max-age=31536000;samesite=lax'};i.src='data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAASAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAabWRhdAoFGAA2QCAyCR8AAABAAACwAg=='}catch(e){}})()</script>";
+/// the page's part: the cookie is set once a tiny AVIF picture could be shown; an older browser (Chromium before 85, as on
+/// an Android 5 whose WebView was never renewed) gets WebP, for which a "w" stands behind the width
+const SCRIPT: &str = "<script>(function(){try{var t=matchMedia('(pointer:coarse)').matches,w=Math.round(Math[t?'min':'max'](screen.width,screen.height)*(devicePixelRatio||1)),i=new Image;i.onload=function(){document.cookie='hs-pic='+w+';path=/;max-age=31536000;samesite=lax'};i.onerror=function(){var o=new Image;o.onload=function(){document.cookie='hs-pic='+w+'w;path=/;max-age=2592000;samesite=lax'};o.src='data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA'};i.src='data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAASAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAabWRhdAoFGAA2QCAyCR8AAABAAACwAg=='}catch(e){}})()</script>";
 
 /// The manga reader asks for six pages at once, and on a slow line the one to be read comes as late as the sixth. This
 /// has them come one after another, in the order they were asked for (three at a time once they come fast).
@@ -72,7 +73,7 @@ pub struct Pictures {
     turns: Semaphore,
     made: AtomicU32,
     /// the manga pages that were made ahead lately (address, width): each is the next one of three others
-    ahead: Mutex<HashMap<(String, u32), Instant>>,
+    ahead: Mutex<HashMap<(String, Screen), Instant>>,
 }
 
 impl Pictures {
@@ -120,9 +121,7 @@ impl Pictures {
                 if value(h, "accept").contains("text/html") || dest == "document" {
                     return page(req, ctx, inner, reader.is_some()).await;
                 }
-                let width = cookie(h, COOKIE)
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .filter(|w| (240..=8000).contains(w));
+                let width = cookie(h, COOKIE).and_then(screen_of);
                 // what a page shows says that it takes pictures; a download or a script's own request does not
                 let shown = dest == "image" || value(h, "accept").starts_with("image/");
                 let (Some(width), true) = (width, shown && !h.contains_key(header::RANGE)) else {
@@ -153,7 +152,7 @@ impl Pictures {
     }
 
     /// The three pages after this one, made in the background: the reader will ask for them in a moment.
-    fn ahead(self: &Arc<Self>, cookie: Option<HeaderValue>, port: u16, uri: String, width: u32) {
+    fn ahead(self: &Arc<Self>, cookie: Option<HeaderValue>, port: u16, uri: String, width: Screen) {
         let Some((before, n, after)) = page_number(&uri) else {
             return;
         };
@@ -187,7 +186,7 @@ impl Pictures {
         }
     }
 
-    async fn lighter(&self, r: Resp, screen: u32, what: What, have: &str) -> Resp {
+    async fn lighter(&self, r: Resp, screen: Screen, what: What, have: &str) -> Resp {
         let min = if what == What::Cover { MIN / 3 } else { MIN };
         let h = r.headers();
         let kind = value(h, "content-type").to_ascii_lowercase();
@@ -229,12 +228,19 @@ impl Pictures {
             return Resp::from_parts(parts, crate::web::empty());
         }
         h.insert(header::CONTENT_LENGTH, HeaderValue::from(light.len()));
-        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/avif"));
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(if screen.old {
+                "image/webp"
+            } else {
+                "image/avif"
+            }),
+        );
         Resp::from_parts(parts, full(light))
     }
 
     /// The light picture, kept or made now; None: the original is as good (or it could not be made in time).
-    async fn make(&self, key: &str, raw: &Bytes, screen: u32, what: What) -> Option<Bytes> {
+    async fn make(&self, key: &str, raw: &Bytes, screen: Screen, what: What) -> Option<Bytes> {
         let turn = plain(raw)?;
         let dir = self.dir.join(&key[..2]);
         let file = dir.join(format!("{key}.avif"));
@@ -257,9 +263,10 @@ impl Pictures {
                 &self.ffmpeg,
                 raw.clone(),
                 &tmp,
-                what.width(screen),
+                what.width(screen.width),
                 what,
                 turn,
+                screen.old,
             ),
         )
         .await;
@@ -297,13 +304,31 @@ impl Pictures {
 }
 
 /// what a picture is kept under: by its content, so a page that was changed at its source is made anew
-fn key(raw: &[u8], screen: u32, what: What) -> String {
+fn key(raw: &[u8], screen: Screen, what: What) -> String {
     format!(
-        "{}-{}{}",
+        "{}-{}{}{}",
         hex(&Sha256::digest(raw)[..12]),
         what.mark(),
-        what.width(screen).0
+        what.width(screen.width).0,
+        if screen.old { "w" } else { "" }
     )
+}
+
+/// how wide a device's screen is, and whether its browser is one from before AVIF
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct Screen {
+    width: u32,
+    old: bool,
+}
+
+/// "1080", or "1080w"
+fn screen_of(cookie: &str) -> Option<Screen> {
+    let n = cookie.strip_suffix('w');
+    let width = n.unwrap_or(cookie).parse().ok()?;
+    (240..=8000).contains(&width).then_some(Screen {
+        width,
+        old: n.is_some(),
+    })
 }
 
 fn h_of(req: &Req) -> Option<HeaderValue> {
@@ -344,6 +369,7 @@ async fn convert(
     (width, from): (u32, u32),
     what: What,
     turn: u8,
+    old: bool,
 ) -> bool {
     let upright = match turn {
         2 => "hflip,",
@@ -356,15 +382,24 @@ async fn convert(
         _ => "",
     };
     let scale = format!(
-        "{upright}scale=w='if(gt(iw,{from}),{width},iw)':h=-1:flags=lanczos+accurate_rnd+full_chroma_int:out_range=full:out_color_matrix=bt601,format=yuv420p"
+        "{upright}scale=w='if(gt(iw,{from}),{width},iw)':h=-1:flags=lanczos+accurate_rnd+full_chroma_int:out_range={}:out_color_matrix=bt601,format=yuv420p",
+        if old { "limited" } else { "full" }
     );
     let mut cmd = tokio::process::Command::new(ffmpeg);
     cmd.args(["-v", "error", "-y", "-noautorotate", "-i", "pipe:0"])
         .args(["-frames:v", "1", "-vf"])
         .arg(&scale)
-        .args([
-            "-map_metadata",
-            "-1",
+        .args(["-map_metadata", "-1"]);
+    if old {
+        let q = if what == What::Cover { "60" } else { "70" };
+        cmd.args(["-c:v", "libwebp", "-quality", q]).args([
+            "-compression_level",
+            "4",
+            "-f",
+            "webp",
+        ]);
+    } else {
+        cmd.args([
             "-color_range",
             "pc",
             "-colorspace",
@@ -393,8 +428,9 @@ async fn convert(
             "4",
             "-f",
             "avif",
-        ])
-        .arg(out)
+        ]);
+    }
+    cmd.arg(out)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -639,6 +675,17 @@ mod tests {
     }
 
     #[test]
+    fn the_screen() {
+        let s = |c| screen_of(c).map(|s| (s.width, s.old));
+        assert_eq!(s("1080"), Some((1080, false)));
+        assert_eq!(s("720w"), Some((720, true)));
+        assert_eq!(
+            (s("w"), s("99"), s("9000w"), s("x")),
+            (None, None, None, None)
+        );
+    }
+
+    #[test]
     fn pages_ahead() {
         assert_eq!(
             page_number("/api/v1/manga/1/chapter/12/page/9?sourceId=0"),
@@ -751,8 +798,17 @@ mod tests {
             .args(["-hide_banner", "-encoders"])
             .output();
         if !all.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("libaom-av1")) {
+            // on the server that builds a release it has to
+            assert!(
+                std::env::var("HS_AVIF").is_err(),
+                "this ffmpeg writes no AVIF"
+            );
             return;
         }
+        const NEW: Screen = Screen {
+            width: 1080,
+            old: false,
+        };
         let Some(raw) = picture(
             "testsrc2=s=1600x2300,noise=alls=12",
             &["-q:v", "2", "-f", "mjpeg"],
@@ -776,19 +832,27 @@ mod tests {
             let n = |i: usize| u32::from_be_bytes(b[i..i + 4].try_into().unwrap());
             (n(at), n(at + 4))
         };
-        let a = p.make("abc", &raw, 1080, What::Page).await.expect("made");
+        let a = p.make("abc", &raw, NEW, What::Page).await.expect("made");
         assert!(a.len() * 2 < raw.len(), "{} {}", a.len(), raw.len());
         assert_eq!(&a[4..12], b"ftypavif");
         assert_eq!(size(&a), (1080, 1553));
         // kept
-        assert_eq!(p.make("abc", &raw, 1080, What::Page).await, Some(a.clone()));
+        assert_eq!(p.make("abc", &raw, NEW, What::Page).await, Some(a.clone()));
+        // a browser from before AVIF
+        let was = Screen {
+            width: 1080,
+            old: true,
+        };
+        let w = p.make("abw", &raw, was, What::Page).await.expect("made");
+        assert!(w.len() * 2 < raw.len(), "{} {}", w.len(), raw.len());
+        assert_eq!((&w[..4], &w[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
         // a photo keeps what is needed to look closely, and is upright
         let photo = p
-            .make("abp", &with_exif(&raw, 6), 1080, What::Photo)
+            .make("abp", &with_exif(&raw, 6), NEW, What::Photo)
             .await
             .expect("made");
         assert_eq!(size(&photo), (2160, 1503));
-        let cover = p.make("abq", &raw, 1080, What::Cover).await.expect("made");
+        let cover = p.make("abq", &raw, NEW, What::Cover).await.expect("made");
         assert_eq!(size(&cover), (486, 699));
         // what gains nothing stays, and that is remembered
         let poor = picture(
@@ -796,7 +860,7 @@ mod tests {
             &["-q:v", "31", "-f", "mjpeg"],
         )
         .unwrap();
-        assert_eq!(p.make("abd", &poor, 1080, What::Page).await, None);
+        assert_eq!(p.make("abd", &poor, NEW, What::Page).await, None);
         assert_eq!(std::fs::metadata(dir.join("ab/abd.avif")).unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }

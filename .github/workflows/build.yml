@@ -8,13 +8,17 @@ on:
     paths-ignore: ["build/asisten/**", ".github/workflows/asisten-uji.yml", ".github/workflows/asisten-nyata.yml"]
   pull_request:
   # every Monday 03:23 UTC (10:23 WIB): the same versions from UPSTREAM.env with the newest yt-dlp,
-  # ffmpeg and MinGit, released as vX.Y.Z-weekly.YYYYMMDD if every test passes
+  # ffmpeg, released as vX.Y.Z-weekly.YYYYMMDD if every test passes
   schedule:
     - cron: "23 3 * * 1"
   workflow_dispatch:
     inputs:
       weekly:
         description: "Publish a weekly rebuild release now (main only)"
+        type: boolean
+        default: false
+      ringan:
+        description: "Publish the light version for trying (branch ringan only): a pre-release, not offered as an update"
         type: boolean
         default: false
 
@@ -39,6 +43,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           WEEKLY: ${{ inputs.weekly }}
+          LIGHT: ${{ inputs.ringan }}
         run: |
           version=$(tr -d '[:space:]' < RELEASE_VERSION)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::RELEASE_VERSION says '$version'"; exit 1; }
@@ -51,7 +56,14 @@ jobs:
             elif [[ $EVENT == push ]]; then
               publish=true
             fi
+          elif [[ $REF == refs/heads/ringan ]]; then
+            n=$(git ls-remote --tags origin "refs/tags/v$version-ringan.*" | grep -vc '\^{}' || true)
+            version="$version-ringan.$((n + 1))"
+            if [[ $LIGHT == true ]]; then publish=true; fi
           fi
+          # "[no release]" in the newest message: built and tested only, and no weekly one before the version is out itself
+          if [[ $EVENT == push && "$(git log -1 --format=%B)" == *"[no release]"* ]]; then publish=false; fi
+          if [[ $version == *-weekly.* && -z "$(git ls-remote --tags origin "refs/tags/v${version%%-weekly*}")" ]]; then publish=false; fi
           printf 'tag=v%s\nversion=%s\npublish=%s\n' "$version" "$version" "$publish" | tee -a "$GITHUB_OUTPUT"
 
       - name: Upstream versions
@@ -85,9 +97,22 @@ jobs:
           go-version-file: gomuks-src/go.mod
           cache-dependency-path: gomuks-src/go.sum
 
+      # both pages are the same as long as their source and what is changed in it are: built again only then
+      - id: chat-page
+        uses: actions/cache@v4
+        with:
+          path: gomuks-src/web/dist
+          key: chat-page-${{ steps.v.outputs.gomuks }}-${{ hashFiles('build/gomuks/**', 'web/gomuks/**') }}-1
+      - id: office-page
+        uses: actions/cache@v4
+        with:
+          path: office-src/dist
+          key: office-page-${{ steps.v.outputs.newoffice }}-${{ hashFiles('patches/office/**') }}-1
+
       # the chat page (gomuks' web part, with HomeSuite's chat list: pin, star, archive, filters): the same
       # files for Windows and Linux, built once here; each system then builds only gomuks' program around them
       - name: Build Chat (gomuks web + HomeSuite patch)
+        if: steps.chat-page.outputs.cache-hit != 'true'
         working-directory: gomuks-src
         env:
           GOTOOLCHAIN: auto
@@ -97,10 +122,12 @@ jobs:
           du -sh web/dist
 
       - uses: pnpm/action-setup@v4
+        if: steps.office-page.outputs.cache-hit != 'true'
         with:
           package_json_file: office-src/package.json
 
       - name: Build Office (newoffice)
+        if: steps.office-page.outputs.cache-hit != 'true'
         working-directory: office-src
         run: |
           git apply --whitespace=nowarn ../patches/office/homesuite.patch
@@ -117,8 +144,26 @@ jobs:
             office-src/dist/
           retention-days: 3
 
+  # a small FFmpeg for Windows; built again only when its recipe changes
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        id: c
+        with:
+          path: build/ffmpeg/ffmpeg-win64.zip
+          key: ffmpeg-kecil-${{ hashFiles('build/ffmpeg/build.sh') }}
+      - if: steps.c.outputs.cache-hit != 'true'
+        run: bash build/ffmpeg/build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-kecil
+          path: build/ffmpeg/ffmpeg-win64.zip
+          retention-days: 3
+
   windows:
-    needs: web
+    needs: [web, ffmpeg]
     runs-on: windows-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -145,16 +190,6 @@ jobs:
         with:
           name: web
           path: web-dist
-
-      # Tuwunel takes most of the build time (about 30 minutes); its exe is kept between runs while its version
-      # and build line stay the same
-      - name: Cached tuwunel.exe
-        id: tuwunel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: tuwunel-bin/tuwunel.exe
-          # bump the last part when the build line below changes
-          key: tuwunel-exe-${{ steps.v.outputs.tuwunel }}-1
 
       - name: Cached redlib.exe
         id: redlib-cache
@@ -200,15 +235,7 @@ jobs:
           path: build-cache
           key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
 
-      # Chat server: Tuwunel and mautrix-whatsapp have no Windows release, so they are built here
-      - uses: actions/checkout@v5
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        with:
-          repository: ${{ steps.v.outputs.tuwunel_repo }}
-          ref: ${{ steps.v.outputs.tuwunel }}
-          path: tuwunel-src
-          fetch-depth: 1
-
+      # mautrix-whatsapp has no Windows release, so it is built here
       - uses: actions/checkout@v5
         if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.meta-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'
         with:
@@ -262,6 +289,7 @@ jobs:
         shell: pwsh
         env:
           RUSTFLAGS: -C target-feature=+crt-static
+          HOMESUITE_VERSION: ${{ needs.web.outputs.version }}
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -276,29 +304,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       # jemalloc and io_uring are Linux-only, so only the portable features
-      - name: Build tuwunel.exe (Matrix homeserver)
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        working-directory: tuwunel-src
-        shell: pwsh
-        env:
-          # no PDB: since Tuwunel 2.1 it overflows the linker's limit (LNK4319), and it is not shipped anyway
-          RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/DEBUG:NONE
-        run: |
-          $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-          cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          New-Item -ItemType Directory -Force ../tuwunel-bin | Out-Null
-          Copy-Item target/release/tuwunel.exe ../tuwunel-bin/
-          Get-Item ../tuwunel-bin/tuwunel.exe | Select-Object Name, Length
-
       # saved at once, so a later failing step does not throw the 30 minutes away
-      - name: Keep tuwunel.exe for the next runs
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: tuwunel-bin/tuwunel.exe
-          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
-
       - name: Build redlib.exe (BoringSSL needs NASM; CMake and LLVM are on the runner)
         if: steps.redlib-cache.outputs.cache-hit != 'true'
         working-directory: redlib-src
@@ -420,11 +426,10 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # only to trim the manga server's Java (jlink); nothing of this JDK ships
-      - uses: actions/setup-java@v5
+      - uses: actions/download-artifact@v7
         with:
-          distribution: temurin
-          java-version: ${{ steps.v.outputs.java }}
+          name: ffmpeg-kecil
+          path: ffmpeg-kecil
 
       - name: Assemble the folder
         shell: pwsh
@@ -436,10 +441,9 @@ jobs:
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Write-Host "C++ runtime: $($crt.FullName)"
           $need = "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { "--vcredist=" + (Join-Path $crt.FullName $_) }
-          python build/build.py --platform windows --jdk "$env:JAVA_HOME" @need `
+          python build/build.py --platform windows --ffmpeg-zip ffmpeg-kecil/ffmpeg-win64.zip @need `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
-            --tuwunel-exe tuwunel-bin/tuwunel.exe `
             --whatsapp-exe go-bin/mautrix-whatsapp.exe `
             --bridge-exe go-bin/mautrix-instagram.exe `
             --redlib-exe redlib-src/target/release/redlib.exe `
@@ -450,15 +454,22 @@ jobs:
           Get-Content dist/HomeSuite-Server/VERSIONS.txt
 
       - name: The bundled tools run from the folder
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $r = "dist/HomeSuite-Server"
           $ok = $true
           & "$r/python/python.exe" -m yt_dlp --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/python/python.exe" -c "import yt_dlp_ejs, Cryptodome, brotli, websockets; print('yt-dlp extras ok')"; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/bin/git/cmd/git.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          # all that VH Suite writes with it: one that is missing shows nowhere, the thing just does not happen
+          $has = (& "$r/bin/ffmpeg.exe" -hide_banner -encoders) -join "`n"
+          foreach ($e in "libaom-av1", "libwebp", "libx264", "h264_nvenc", "h264_qsv", "h264_amf", "aac", "libopus", "mjpeg", "png", "pcm_s16le") {
+            if ($has -notmatch " $e ") { Write-Host "::error::ffmpeg does not write $e"; $ok = $false }
+          }
+          & "$r/bin/ffmpeg.exe" -v error -y -f lavfi -i testsrc2=s=800x1200 -frames:v 1 -c:v libaom-av1 -usage allintra -still-picture 1 -cpu-used 6 -crf 28 -b:v 0 -f avif uji.avif; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          # Koma knows no --version: it starts, and stays. The next step waits until it answers.
+          if (-not (Test-Path "$r/bin/koma-server.exe")) { $ok = $false }
           # the assistant's engine, started as the launcher starts it, with a tiny model
           New-Item -ItemType Directory mungil | Out-Null
           Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile mungil/stories260K.gguf
@@ -475,7 +486,7 @@ jobs:
           "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
           $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
           Write-Host "folder: $([math]::Round($size / 1MB)) MB"
-          foreach ($d in "apps", "bin", "python", "suwayomi", "tubehaus") {
+          foreach ($d in "apps", "bin", "python", "tubehaus") {
             $s = (Get-ChildItem -Recurse "$r/$d" -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
             Write-Host "  ${d}: $([math]::Round($s / 1MB)) MB"
           }
@@ -631,7 +642,7 @@ jobs:
           # its apps go when it is gone. Waited for, then each app gets 15 s to finish dying.
           $gone = $p.WaitForExit(60000)
           Write-Host "launcher gone: $gone"
-          $names = "bun", "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node", "gomuks"
+          $names = "bun", "mautrix-whatsapp", "mautrix-instagram", "python", "redlib", "yarr", "filebrowser", "java", "ffmpeg", "node", "gomuks"
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep 1
             $left = Get-Process $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith((Resolve-Path $root).Path, [StringComparison]::OrdinalIgnoreCase) -or $_.Name -in "tuwunel", "mautrix-whatsapp", "mautrix-instagram", "redlib", "yarr", "filebrowser" }
@@ -661,7 +672,7 @@ jobs:
       - name: Clean the test run's data, split into update parts, zip
         shell: pwsh
         run: |
-          Get-Process HomeSuite-Server, bun, tuwunel, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process HomeSuite-Server, bun, mautrix-whatsapp, mautrix-instagram, python, redlib, yarr, filebrowser, java, gomuks -ErrorAction SilentlyContinue | Stop-Process -Force
           Start-Sleep 2
           $r = "dist/HomeSuite-Server"
           Remove-Item -Recurse -Force "$r/data", "$r/data.before-restore-*", "$r/backups", "$r/homesuite.env" -ErrorAction SilentlyContinue
@@ -683,9 +694,9 @@ jobs:
           # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
           7z a -tzip -mx=5 -mmt=on -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # Lite: the same file without the manga reader (its Java and jar are a large part of the size)
+          # Lite: the same file without the manga reader 
           Copy-Item HomeSuite-Server-win64.zip HomeSuite-Server-win64-lite.zip
-          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/suwayomi
+          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/bin/koma-server.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory lite/HomeSuite-Server | Out-Null
           python -c "import json,sys; d=json.load(open(sys.argv[1])); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(sys.argv[2],'w'),indent=1)" HomeSuite-Server/components.json lite/HomeSuite-Server/components.json
@@ -693,7 +704,7 @@ jobs:
           7z u -tzip -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server/components.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
-          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'suwayomi/' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
+          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'koma-server' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
           Get-Item dist/HomeSuite-Server-win64*.zip, dist/components/* | Select-Object Name, Length
@@ -753,6 +764,7 @@ jobs:
           cat "$notes"
           for f in "${files[@]}" "$versions"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           about=(--latest --title "VH Suite Server for Windows $tag")
+          if [[ $tag == *-ringan.* ]]; then about=(--prerelease --latest=false --title "VH Suite Ringan (versi uji) $tag"); fi
           gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target "${{ github.sha }}" && exit 0
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
           # the tag goes to main as it is now, and the notes say what this was built from.
@@ -788,7 +800,6 @@ jobs:
       - name: Sources
         run: |
           get() { git clone -q --depth 1 --branch "$2" "https://github.com/$1" "$3" 2>/dev/null || { git init -q "$3"; git -C "$3" fetch -q --depth 1 "https://github.com/$1" "$2"; git -C "$3" checkout -q FETCH_HEAD; }; }
-          get ${{ steps.v.outputs.tuwunel_repo }} ${{ steps.v.outputs.tuwunel }} tuwunel-src
           get ${{ steps.v.outputs.whatsapp_repo }} ${{ steps.v.outputs.whatsapp }} whatsapp-src
           get ${{ steps.v.outputs.meta_repo }} ${{ steps.v.outputs.meta }} bridges-src/meta
           get ${{ steps.v.outputs.degoog_repo }} ${{ steps.v.outputs.degoog }} degoog-src
@@ -806,6 +817,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build the launcher
+        env: { HOMESUITE_VERSION: "${{ needs.web.outputs.version }}" }
         run: (cd launcher && cargo build --release --locked)
 
       - name: Cached redlib
@@ -821,27 +833,6 @@ jobs:
           sudo apt-get install -y -qq nasm clang libclang-dev > /dev/null
           python3 build/tubehaus/patch_redlib.py redlib-src
           (cd redlib-src && cargo build --release --locked --bin redlib)
-
-      - name: Cached tuwunel
-        id: tuwunel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: tuwunel-bin/tuwunel
-          key: tuwunel-linux-${{ steps.v.outputs.tuwunel }}-1
-
-      - name: Build tuwunel
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        working-directory: tuwunel-src
-        run: |
-          cargo build --release --locked -p tuwunel --no-default-features --features "gzip_compression,zstd_compression,element_hacks,markdown,media_thumbnail,url_preview,release_max_log_level"
-          mkdir -p ../tuwunel-bin && cp target/release/tuwunel ../tuwunel-bin/
-
-      - name: Keep tuwunel
-        if: steps.tuwunel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: tuwunel-bin/tuwunel
-          key: ${{ steps.tuwunel-cache.outputs.cache-primary-key }}
 
       - name: Cached whatsapp
         id: whatsapp-cache
@@ -937,11 +928,11 @@ jobs:
         run: |
           python3 build/build.py --platform linux \
             --office-dist web-dist/office-src/dist --degoog-dir degoog-src \
-            --tuwunel-exe tuwunel-bin/tuwunel --whatsapp-exe go-bin/mautrix-whatsapp \
+            --whatsapp-exe go-bin/mautrix-whatsapp \
             --bridge-exe go-bin/mautrix-instagram \
             --redlib-exe redlib-src/target/release/redlib --yarr-exe go-bin/yarr --gomuks-exe go-bin/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
-          dist/HomeSuite-Server/suwayomi/jre/bin/java -version
+          test -x dist/HomeSuite-Server/bin/koma-server
           mkdir mungil && curl -sSfL --retry 5 -o mungil/stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji mesin dist/HomeSuite-Server mungil || { tail -40 mungil/mesin.log; exit 1; }
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji laptop mungil

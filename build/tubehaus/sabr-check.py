@@ -28,7 +28,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     env = dict(os.environ, HT_SABR_PORT=str(PORT), HT_SABR_DIR=os.path.join(tmp, "sabr").replace("\\", "/"))
     if chrome is not None:
         env["HT_SABR_CHROME"] = chrome
-    p = subprocess.Popen([bun, "--preload", shim, os.path.join(folder, "sabr.mjs")], env=env, text=True,
+    flags = ["--smol"] if "--smol" in sys.argv else []
+    p = subprocess.Popen([bun, *flags, "--preload", shim, os.path.join(folder, "sabr.mjs")], env=env, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     threading.Thread(target=lambda: [print("  ", l.rstrip()[:300], flush=True) for l in p.stdout], daemon=True).start()
 
@@ -66,6 +67,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             except Exception as e:
                 print(v, "not:", repr(e)[:300])
         print("token", ok["minter"], "video", came)
+        try:
+            import psutil
+            time.sleep(20); q = psutil.Process(p.pid); l = [q] + q.children(recursive=True); c = sum(q.cpu_times()[:2])
+            print("MEMORY", flags, sum(x.memory_info().rss for x in l) >> 20, "MB in", len(l), "processes,", f"{c:.1f} s of processor")
+        except ImportError:
+            pass
         if "--strict" in sys.argv and not (ok["minter"] and came):
             sys.exit("no video came")
     finally:

@@ -94,7 +94,24 @@ func (d *MlowDecoder) Decode(payload []byte) []float32 {
 		d.log.Trace().Int("red_frames", len(frames)).Int("main_bytes", len(main)).Msg("decode: RED depacked")
 		return d.decodeFrame(main)
 	}
-	return d.decodeFrame(payload)
+	return d.decodeFrame(unwrapped(payload))
+}
+
+// unwrapped: HomeSuite. Sound may come wrapped (RED) under the number of bare sound too. As a bare frame such a packet says
+// "silence" and is far too long for that: then the frame within is taken, if it is an ordinary one with sound in it.
+func unwrapped(payload []byte) []byte {
+	if toc := ParseSmplTOC(payload[0]); toc.StdOpus || !toc.SID && toc.Active || len(payload) < 16 {
+		return payload
+	}
+	frames, err := DepackSplitRed(payload)
+	if err != nil {
+		return payload
+	}
+	main := frames[len(frames)-1].Data
+	if toc := ParseSmplTOC(main[0]); toc.StdOpus || toc.SID || !toc.Active || toc.SampleRate != 16000 || toc.FrameMs != 60 {
+		return payload
+	}
+	return main
 }
 
 // splitContainer parses a 0x92 multi-frame SplitRed container into its sequential

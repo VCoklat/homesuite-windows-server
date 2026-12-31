@@ -92,6 +92,8 @@ label.f > input, label.f > select, label.f > textarea { margin-top:4px; color:va
 .switch input:checked + i { background:var(--accent); opacity:1; }
 .switch input:checked + i::after { transform:translateX(18px); }
 .switch input:focus-visible + i { outline:2px solid var(--accent); outline-offset:2px; }
+/* what is out of sight is neither laid out nor drawn */
+.card > .row { content-visibility:auto; contain-intrinsic-size:auto 56px; }
 a.row { color:inherit; text-decoration:none; }
 a.row svg { color:var(--muted); width:20px; }
 .top { display:flex; gap:4px 12px; justify-content:space-between; align-items:baseline; flex-wrap:wrap; }

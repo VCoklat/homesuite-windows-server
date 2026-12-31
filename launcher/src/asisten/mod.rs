@@ -1059,17 +1059,34 @@ impl Asisten {
     /// one chat after the other, whenever nobody waits for an answer
     async fn reader(self: Arc<Self>) {
         let mut looked = Instant::now();
+        // (asked before and after work only: looking at the card every few seconds would keep it awake)
+        let mut cool = Instant::now()
+            .checked_sub(Duration::from_secs(90))
+            .unwrap_or(looked);
+        let hot = |cool: &mut Instant| {
+            let y = crate::laptop::too_hot();
+            if y {
+                *cool = Instant::now();
+            }
+            y
+        };
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             if self.engine.busy_talking() || self.choosing.lock().unwrap().is_some() {
                 continue;
             }
             let Some(model) = self.model() else { continue };
-            // what can wait waits until the laptop is plugged in again
+            // what can wait waits until the laptop is plugged in again, and until its graphics card has cooled down
             if crate::util::on_battery() {
                 continue;
             }
+            if cool.elapsed() < Duration::from_secs(90) {
+                continue;
+            }
             if let Some(id) = self.who_wants_one() {
+                if hot(&mut cool) {
+                    continue;
+                }
                 self.propose(&model, &id).await;
                 continue;
             }
@@ -1081,6 +1098,7 @@ impl Asisten {
                 continue;
             };
             self.note(&model, &id, b).await;
+            hot(&mut cool);
         }
     }
 

@@ -44,6 +44,10 @@ pub struct Gpu {
     pub mb: u64,
     pub driver: String,
     pub date: String,
+    /// degrees Celsius now; 0: not told
+    pub heat: u32,
+    /// it runs slower at this moment because it is too hot
+    pub slowed: bool,
 }
 
 /// in MB
@@ -468,6 +472,13 @@ impl Deep {
                 format!("bahaya:disk:{}", d.name),
                 format!("Disk {} melaporkan masalah", d.name),
                 "Windows menilai disk ini tidak sehat lagi. Salin data penting ke tempat lain sekarang juga.".into(),
+            ));
+        }
+        for g in self.gpus.iter().filter(|g| g.slowed || g.heat >= 90) {
+            l.push((
+                "lihat:panas:grafis".into(),
+                format!("{} terlalu panas{}", g.name, if g.heat > 0 { format!(": {}°C", g.heat) } else { String::new() }),
+                "Kartu grafisnya melambat supaya tidak rusak. Bersihkan debu di kipas dan lubang angin, dan jangan menaruh laptop di atas kasur.".into(),
             ));
         }
         let g = &self.asked.guard;

@@ -307,7 +307,7 @@ impl Service {
         let mut misses = 0;
         let mut tick = 0u64;
         loop {
-            tokio::time::sleep(Duration::from_secs(20)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
             tick += 1;
             if self.phase() != Phase::Ready {
                 misses = 0;
@@ -317,7 +317,7 @@ impl Service {
                 continue;
             };
             // every 5 minutes while it answers; once a minute after a miss
-            let every = if misses > 0 { 3 } else { 15 };
+            let every = if misses > 0 { 1 } else { 5 };
             if tick % every != 0 || now_secs() - self.started_at.load(Ordering::SeqCst) < 240 {
                 continue;
             }

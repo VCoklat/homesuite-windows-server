@@ -24,6 +24,14 @@ use windows as os;
 
 use crate::util::{date_of, local_offset, now_secs};
 
+/// Nvidia's card is so hot that what can wait should wait: 84 degrees, or it has slowed down for the heat
+pub fn too_hot() -> bool {
+    #[cfg(windows)]
+    return windows::heat().is_some_and(|(t, slowed)| slowed || t >= 84);
+    #[cfg(not(windows))]
+    false
+}
+
 /// how often it looks
 pub const EVERY: Duration = Duration::from_secs(120);
 /// so many days are kept

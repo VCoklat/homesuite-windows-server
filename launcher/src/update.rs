@@ -56,12 +56,30 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
     let (tag, assets) = if let Some(d) = &from_dir {
         (d.display().to_string(), vec![])
     } else {
+        // the light test version goes on to its own next one, never back to the usual one, whose data differs
+        let light = crate::apps::is_light(root);
+        let which = if light {
+            "releases?per_page=50"
+        } else {
+            "releases/latest"
+        };
         let rel: serde_json::Value = serde_json::from_slice(&get(
-            &format!("https://api.github.com/repos/{repo}/releases/latest"),
+            &format!("https://api.github.com/repos/{repo}/{which}"),
             token,
             "application/vnd.github+json",
         )?)
         .map_err(|e| e.to_string())?;
+        let own = |r: &serde_json::Value| {
+            r["tag_name"]
+                .as_str()
+                .is_some_and(|t| t.contains("-ringan"))
+        };
+        let rel = match rel {
+            serde_json::Value::Array(l) => {
+                l.into_iter().find(own).ok_or("no light version there")?
+            }
+            one => one,
+        };
         (
             rel["tag_name"].as_str().unwrap_or("?").to_string(),
             rel["assets"].as_array().cloned().unwrap_or_default(),

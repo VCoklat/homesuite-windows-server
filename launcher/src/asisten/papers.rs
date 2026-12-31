@@ -110,7 +110,16 @@ impl Papers {
     }
 
     fn sense_file(&self) -> PathBuf {
-        self.dir.with_file_name("makna.bin")
+        self.dir.with_file_name("makna2.bin")
+    }
+
+    /// The model from before this one (531 MB to fetch, 137 kept): gone once the new one works.
+    fn drop_old_meanings(&self) {
+        let old = self.dir.with_file_name("makna.bin");
+        if old.exists() && std::fs::remove_file(&old).is_ok() {
+            println!("the old model of meanings was removed: {}", old.display());
+        }
+        let _ = std::fs::remove_dir_all(old.with_extension("unduh"));
     }
 
     /// The model of meanings: fetched if it is not here, and taken into use. Blocks, for minutes.
@@ -121,6 +130,7 @@ impl Papers {
         let file = self.sense_file();
         if let Ok(m) = Meaning::open(&file) {
             *self.sense.lock().unwrap() = Some(Arc::new(m));
+            self.drop_old_meanings();
             return Ok(());
         }
         {
@@ -144,6 +154,7 @@ impl Papers {
         match r {
             Ok(m) => {
                 *self.sense.lock().unwrap() = Some(Arc::new(m));
+                self.drop_old_meanings();
                 Ok(())
             }
             Err(e) => {
@@ -160,6 +171,7 @@ impl Papers {
         let file = self.sense_file();
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir_all(file.with_extension("unduh"));
+        self.drop_old_meanings();
     }
 
     /// the numbers of a paper's pieces, from what is kept or worked out now
@@ -171,7 +183,9 @@ impl Papers {
         let file = self.kept(&p.path).with_extension("makna");
         // it belongs to this very file, cut in this very way
         let mut head = vec![];
-        for n in [p.time, p.size, l.len() as u64, (PIECE * 1000 + SEAM) as u64] {
+        // and worked out with this model
+        let way = (PIECE * 1000 + SEAM) as u64 | meaning::KIND << 48;
+        for n in [p.time, p.size, l.len() as u64, way] {
             head.extend(n.to_le_bytes());
         }
         let had = std::fs::read(&file)
@@ -1000,10 +1014,11 @@ const FORM: &str = r#"{"type":"object","additionalProperties":false,"required":[
 impl Asisten {
     /// at the start and now and then: what is new in the folders
     pub(super) async fn papers_too(self: Arc<Self>) {
-        if self.with(|d| d.settings.meanings) {
-            self.clone().mean_too().await;
-        }
         loop {
+            // again later if it could not be fetched (no internet at the start)
+            if self.with(|d| d.settings.meanings) {
+                self.clone().mean_too().await;
+            }
             self.look_at_papers().await;
             tokio::time::sleep(Duration::from_secs(600)).await;
         }
@@ -1274,7 +1289,10 @@ mod tests {
         p.look(&folders);
         let q = "apa itu sel?";
         assert!(p.search(q, None, 5, 3).is_empty());
+        std::fs::write(d.join("makna.bin"), b"HSMAKNA1").unwrap();
         p.learn_meanings().unwrap();
+        // the one from before goes when the new one works
+        assert!(!d.join("makna.bin").exists());
         p.look(&folders);
         assert_eq!(p.search(q, None, 5, 3)[0].name, "a.txt");
         // the word itself, in the question's own language, is not pushed away
@@ -1298,7 +1316,7 @@ mod tests {
         assert_eq!((kept("json"), kept("makna")), (0, 0));
         p.look(&folders);
         p.forget_meanings();
-        assert!(!d.join("makna.bin").exists() && p.search(q, None, 5, 3).is_empty());
+        assert!(!d.join("makna2.bin").exists() && p.search(q, None, 5, 3).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 
