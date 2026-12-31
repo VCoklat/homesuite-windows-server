@@ -31,7 +31,8 @@ jobs:
         with: { workspaces: launcher }
       - run: |
           (cd launcher && cargo build --release --locked)
-          curl -sSL https://github.com/${{ github.repository }}/releases/download/v0.13.0/HomeSuite-Server-linux-x64.tar.gz | tar xz --wildcards '*/bin/tuwunel' '*/bin/gomuks' '*/bin/mautrix-whatsapp'
+          curl -sSfL --retry 5 --retry-all-errors -C - -o lama.tgz https://github.com/${{ github.repository }}/releases/download/v0.13.0/HomeSuite-Server-linux-x64.tar.gz
+          tar xzf lama.tgz --wildcards '*/bin/tuwunel' '*/bin/gomuks' '*/bin/mautrix-whatsapp'
           pip install -q websocket-client bcrypt --break-system-packages
           b=HomeSuite-Server/bin; python3 build/chat-uji.py launcher/target/release/HomeSuite-Server $b/mautrix-whatsapp $b/gomuks $b/tuwunel
   ffmpeg-windows:
