@@ -31,7 +31,7 @@ jobs:
           git clone -q --depth 1 -b "$2" "https://github.com/$1" wa
           python3 build/whatsapp/patch_whatsapp.py wa
           mkdir -p wa/cmd/telepon && cp build/telepon/main.go wa/cmd/telepon/
-          (cd build/whatsapp/meowcaller && go vet . ./rtp && go test -race . ./rtp)
+          (cd build/whatsapp/meowcaller && go vet . ./rtp && go test -race . ./rtp ./mlow)
           cd wa && go mod tidy && go vet -tags goolm ./pkg/hscalls ./pkg/connector && go test -tags goolm ./pkg/hscalls ./pkg/connector -run "Call|Sound|Page|Echo|In|Out|Gallery|Group" && go build -tags goolm -o ../telepon ./cmd/telepon
       - name: A call in Chrome
         run: |

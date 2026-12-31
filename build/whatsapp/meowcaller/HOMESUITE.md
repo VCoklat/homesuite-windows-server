@@ -9,3 +9,5 @@ What HomeSuite changed in this copy (from BERNARDO31P/mautrix-whatsapp-call v0.2
   the short offset; and the log says how many came, were unlocked and were whole.
 - sound that begins anew in the middle of a call (the phone's camera goes on) is played on: seenPackets also looks at the
   packet's time, audioTimestampAdmission knows a new beginning from lateness, and UnprotectAudio one in the counting.
+- sound that comes wrapped (RED, payload type 121, or as 120) is unwrapped before it is decoded (after
+  purpshell/meowcaller#77): the decoder took the wrapping for silence, and the other person was never heard.

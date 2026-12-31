@@ -61,6 +61,9 @@ jobs:
             version="$version-ringan.$((n + 1))"
             if [[ $LIGHT == true ]]; then publish=true; fi
           fi
+          # "[no release]" in the newest message: built and tested only, and no weekly one before the version is out itself
+          if [[ $EVENT == push && "$(git log -1 --format=%B)" == *"[no release]"* ]]; then publish=false; fi
+          if [[ $version == *-weekly.* && -z "$(git ls-remote --tags origin "refs/tags/v${version%%-weekly*}")" ]]; then publish=false; fi
           printf 'tag=v%s\nversion=%s\npublish=%s\n' "$version" "$version" "$publish" | tee -a "$GITHUB_OUTPUT"
 
       - name: Upstream versions
