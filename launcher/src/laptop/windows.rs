@@ -888,7 +888,64 @@ fn sticks() -> Vec<super::deep::Stick> {
     super::deep::sticks(&b[8..n])
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn LoadLibraryExW(name: *const u16, file: isize, flags: u32) -> isize;
+    fn GetProcAddress(module: isize, name: *const u8) -> Option<unsafe extern "C" fn() -> i32>;
+}
+
+/// How hot Nvidia's card is, and whether it runs slower for it, from the library that comes with its driver (what
+/// nvidia-smi asks too). None: another card, or a driver that does not tell.
+fn heat() -> Option<(u32, bool)> {
+    type Card = *mut std::ffi::c_void;
+    static LIB: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    let lib = *LIB.get_or_init(|| {
+        let name: Vec<u16> = "nvml.dll\0".encode_utf16().collect();
+        // from Windows' own folder only
+        // SAFETY: a name that ends with a zero
+        unsafe { LoadLibraryExW(name.as_ptr(), 0, 0x800) }
+    });
+    if lib == 0 {
+        return None;
+    }
+    // SAFETY: the functions as nvml.h has them; each is looked for first
+    unsafe {
+        let f = |n: &[u8]| GetProcAddress(lib, n.as_ptr());
+        let begin = f(b"nvmlInit_v2\0")?;
+        let end = f(b"nvmlShutdown\0")?;
+        let card: unsafe extern "C" fn(u32, *mut Card) -> i32 =
+            std::mem::transmute(f(b"nvmlDeviceGetHandleByIndex_v2\0")?);
+        let hot: unsafe extern "C" fn(Card, i32, *mut u32) -> i32 =
+            std::mem::transmute(f(b"nvmlDeviceGetTemperature\0")?);
+        let why = f(b"nvmlDeviceGetCurrentClocksThrottleReasons\0");
+        if begin() != 0 {
+            return None;
+        }
+        let (mut c, mut t, mut w) = (std::ptr::null_mut(), 0u32, 0u64);
+        let told = card(0, &mut c) == 0 && hot(c, 0, &mut t) == 0;
+        if let (true, Some(why)) = (told, why) {
+            let why: unsafe extern "C" fn(Card, *mut u64) -> i32 = std::mem::transmute(why);
+            if why(c, &mut w) != 0 {
+                w = 0;
+            }
+        }
+        end();
+        // slowed by the driver for the heat, or by the card itself
+        told.then_some((t, w & (0x20 | 0x40) != 0))
+    }
+}
+
 fn gpus() -> Vec<super::deep::Gpu> {
+    let mut l = gpus_known();
+    if let Some(g) = l.iter_mut().find(|g| g.name.contains("NVIDIA")) {
+        if let Some((heat, slowed)) = heat() {
+            (g.heat, g.slowed) = (heat, slowed);
+        }
+    }
+    l
+}
+
+fn gpus_known() -> Vec<super::deep::Gpu> {
     const AT: &str =
         r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     subkeys(HKEY_LOCAL_MACHINE, AT)
@@ -905,6 +962,7 @@ fn gpus() -> Vec<super::deep::Gpu> {
                 }),
                 driver: t("DriverVersion"),
                 date: t("DriverDate"),
+                ..Default::default()
             };
             (!g.name.is_empty() && !g.name.starts_with("Microsoft")).then_some(g)
         })

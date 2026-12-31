@@ -53,6 +53,12 @@
   #menu .foot { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 12.5px; }
   #menu .foot a { color: var(--text); }
 
+  /* a window over the whole screen: nothing shines through the bar, so nothing has to be blurred for it */
+  body:has(.win.max:not(.min)) #bar { background: #141c2c; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  @media (prefers-reduced-transparency: reduce) { #bar, #menu { background: #141c2c; backdrop-filter: none; -webkit-backdrop-filter: none; } }
+  /* where a window goes that is let go at the edge */
+  #snap { position: absolute; top: 0; bottom: var(--bar); width: 50%; display: none; background: rgba(76,155,255,.22); border: 1px solid rgba(76,155,255,.6); z-index: 1999999999; pointer-events: none; }
+
   /* phones: one app at a time, full screen */
   @media (max-width: 700px) {
     .win { inset: 0 0 var(--bar) 0 !important; width: auto !important; height: auto !important; border-radius: 0; }
@@ -154,21 +160,27 @@ function open(a) {
   $('.x', e).onclick = (ev) => { ev.stopPropagation(); e.remove(); wins = wins.filter(x => x !== w); tasks(); };
   $('.title', e).ondblclick = (ev) => { if (ev.target.tagName !== 'BUTTON') e.classList.toggle('max'); };
   e.addEventListener('pointerdown', () => focus(w), true);
-  drag($('.title', e), (dx, dy, s) => { if (e.classList.contains('max')) return; e.style.left = s.l + dx + 'px'; e.style.top = Math.max(0, s.t + dy) + 'px'; }, () => ({ l: e.offsetLeft, t: e.offsetTop }));
+  drag($('.title', e), (dx, dy, s, m) => { if (e.classList.contains('max')) return; e.style.left = s.l + dx + 'px'; e.style.top = Math.max(0, s.t + dy) + 'px'; snap(side(m)); }, () => ({ l: e.offsetLeft, t: e.offsetTop }), (m) => { const at = side(m); snap(''); if (at && !e.classList.contains('max')) Object.assign(e.style, { left: at === 'r' ? innerWidth / 2 + 'px' : '0px', top: '0px', width: innerWidth / 2 + 'px', height: innerHeight - $('#bar').offsetHeight + 'px' }); });
   drag($('.grip', e), (dx, dy, s) => { e.style.width = Math.max(320, s.w + dx) + 'px'; e.style.height = Math.max(220, s.h + dy) + 'px'; }, () => ({ w: e.offsetWidth, h: e.offsetHeight }));
   document.body.append(e);
   wins.push(w);
   focus(w);
 }
 
-function drag(handle, move, start) {
+// let go at the left or right edge, a window takes that half of the screen: two apps side by side
+const side = (m) => innerWidth <= 700 ? '' : m.clientX < 12 ? 'l' : m.clientX > innerWidth - 12 ? 'r' : '';
+function snap(at) { let s = $('#snap'); if (!s) { s = el('div'); s.id = 'snap'; document.body.append(s); } s.style.display = at ? 'block' : 'none'; s.style.left = at === 'r' ? '50%' : '0'; }
+
+function drag(handle, move, start, done) {
   handle.addEventListener('pointerdown', (ev) => {
     if (ev.target.tagName === 'BUTTON') return;
     const x0 = ev.clientX, y0 = ev.clientY, s = start();
     handle.setPointerCapture(ev.pointerId);
     document.body.classList.add('dragging');
-    const mv = (m) => move(m.clientX - x0, m.clientY - y0, s);
-    const up = () => { document.body.classList.remove('dragging'); handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); };
+    const mv = (m) => move(m.clientX - x0, m.clientY - y0, s, m);
+    const up = (u) => { if (done) done(u); document.body.classList.remove('dragging'); handle.removeEventListener('pointermove', mv); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', gone); };
+    const gone = () => { snap(''); done = null; up(); };
+    handle.addEventListener('pointercancel', gone);
     handle.addEventListener('pointermove', mv);
     handle.addEventListener('pointerup', up);
   });
@@ -198,7 +210,10 @@ function clock() {
   const d = new Date();
   $('#clock').innerHTML = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + '<br>' + d.toLocaleDateString('id-ID', { day: 'numeric', month: 'numeric', year: 'numeric' });
 }
-setInterval(clock, 10000); clock();
+// on the minute, and not while nobody sees it
+let tick = 0;
+function ticks() { clearTimeout(tick); if (document.hidden) return; clock(); tick = setTimeout(ticks, 60050 - Date.now() % 60000); }
+document.addEventListener('visibilitychange', ticks); ticks();
 $('#ip').textContent = location.host;
 
 fetch('../ports.json', { cache: 'no-store' }).then(r => r.json()).then(p => { ports = p; render(); }).catch(render);

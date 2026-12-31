@@ -500,7 +500,7 @@ function closerView(busy) {
   const m = D.memory, sticks = D.sticks.map((s) => s.mb ? `${s.slot}: ${gigs(s.mb)} ${s.kind}${s.speed ? ` ${s.speed} MT/s` : ''}${s.maker ? `, ${s.maker}` : ''}` : `${s.slot}: kosong`).join(' · ');
   out.push(h('h2', {}, 'Isi laptop'), h('div', { class: 'card' },
     row(D.cpu || 'Prosesor', `${D.cores} inti logis`),
-    D.gpus.map((g, i) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, g.name), h('small', {}, [g.mb && gigs(g.mb), g.driver && `driver ${g.driver}`, g.date].filter(Boolean).join(' · ')),
+    D.gpus.map((g, i) => h('div', { class: 'row' }, h('div', { class: 'g' }, h('b', {}, g.name), h('small', {}, [g.mb && gigs(g.mb), g.driver && `driver ${g.driver}`, g.date, g.heat > 0 && `${g.heat}°C sekarang`].filter(Boolean).join(' · ')),
       D.drivers[i].what && h('small', {}, D.drivers[i].what)), D.drivers[i].at && h('a', { class: 'btn', href: D.drivers[i].at, target: '_blank', rel: 'noopener' }, 'Driver resmi'))),
     row(`RAM ${gigs(m.total)}`, sticks, `${gigs(m.free)} bebas`),
     m.limit > 0 && row('Memori yang dipesan program', `batasnya ${gigs(m.limit)}; dipegang driver ${gigs(m.drivers)}`, gigs(m.promised)),
