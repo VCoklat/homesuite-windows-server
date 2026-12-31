@@ -21,6 +21,11 @@ on:
 permissions:
   contents: write
 
+# a newer push ends an older run that only tests; what releases is never ended
+concurrency:
+  group: build-${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[no release]') && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # The web apps are plain files, the same on every system: built once on Linux (faster, and newoffice's build is a shell script)
   web:

@@ -26,6 +26,8 @@ pub struct Media {
     /// try the graphics chip's H.264 encoder before x264 (PLAYER_ENCODER=x264 turns this off)
     pub hardware: bool,
     pub encoder: tokio::sync::OnceCell<Encoder>,
+    /// what is in a file, as ffprobe told it: it does not change, and each jump in the video asks for it
+    pub seen: std::sync::Mutex<std::collections::HashMap<PathBuf, serde_json::Value>>,
 }
 
 pub type Encoder = &'static [&'static str];
@@ -33,6 +35,16 @@ pub type Encoder = &'static [&'static str];
 const X264: Encoder = &[
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
 ];
+
+/// For a device that is away: what a line of 1 Mbit/s carries, sound included. x264 on purpose: at so few bits it looks
+/// better than the graphics chip's, a picture this small costs it little, and the chip can stay asleep.
+const FAR: Encoder = &[
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-maxrate", "700k", "-bufsize",
+    "1400k", "-pix_fmt", "yuv420p",
+];
+
+/// a list of a video that nobody asked for so long is not converted any further
+const LEFT: Duration = Duration::from_secs(180);
 
 /// NVIDIA, Intel Quick Sync, AMD: much less CPU and power than x264, when the PC has one
 const HARDWARE: [Encoder; 3] = [
@@ -130,10 +142,13 @@ impl Media {
         p.exists().then_some(p)
     }
 
-    pub async fn handle(&self, req: Req, _ctx: &Ctx) -> Resp {
+    pub async fn handle(&self, req: Req, ctx: &Ctx) -> Resp {
         if !self.available() {
             return text(StatusCode::NOT_IMPLEMENTED, "ffmpeg is not in bin\\");
         }
+        // (?q=asli: as it is, however slow the line)
+        let far = crate::line::away(ctx.remote, req.headers())
+            && query(&req, "q").as_deref() != Some("asli");
         let path = req.uri().path().to_string();
         let parts: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
         match (req.method(), parts.as_slice()) {
@@ -141,13 +156,13 @@ impl Media {
             (&Method::POST, ["upload"]) => self.upload(req).await,
             (&Method::GET, ["stream", f]) => {
                 let id = f.trim_end_matches(".mp4").to_string();
-                self.stream(&req, &id).await
+                self.stream(&req, &id, far).await
             }
             (&Method::GET, ["subs", f]) => {
                 let id = f.trim_end_matches(".vtt").to_string();
                 self.subs(&req, &id).await
             }
-            (&Method::GET, ["hls", id, a, name]) => self.hls(&req, id, a, name).await,
+            (&Method::GET, ["hls", id, a, name]) => self.hls(&req, id, a, name, far).await,
             _ => text(StatusCode::NOT_FOUND, "not found"),
         }
     }
@@ -277,8 +292,9 @@ impl Media {
         file: &PathBuf,
         t: f64,
         a: usize,
+        far: bool,
     ) -> Option<(Child, ChildStdout, Vec<u8>)> {
-        let mut video = self.encoder().await;
+        let mut video = if far { FAR } else { self.encoder().await };
         loop {
             let mut args = self.args(file, t, a, video).await;
             args.extend(
@@ -308,7 +324,7 @@ impl Media {
             }
             let mut first = vec![0; 64 * 1024];
             let n = stdout.read(&mut first).await.unwrap_or(0);
-            if n == 0 && video != X264 && !child.wait().await.is_ok_and(|s| s.success()) {
+            if n == 0 && video != X264 && !far && !child.wait().await.is_ok_and(|s| s.success()) {
                 say!("player", "{} did not start: using libx264", video[1]);
                 video = X264;
                 continue;
@@ -318,16 +334,31 @@ impl Media {
         }
     }
 
-    async fn args(&self, file: &PathBuf, t: f64, a: usize, video: Encoder) -> Vec<String> {
-        let out = tokio::process::Command::new(&self.ffprobe)
-            .args(["-v", "error", "-print_format", "json", "-show_streams"])
+    async fn inside(&self, file: &PathBuf) -> serde_json::Value {
+        if let Some(v) = self.seen.lock().unwrap().get(file) {
+            return v.clone();
+        }
+        let args = ["-v", "error", "-print_format", "json", "-show_streams"].map(String::from);
+        let out = ffmpeg_command(&self.ffprobe, &args)
             .arg(file)
             .output()
             .await;
-        let info: serde_json::Value = out
+        let info: Option<serde_json::Value> = out
             .ok()
-            .and_then(|o| serde_json::from_slice(&o.stdout).ok())
-            .unwrap_or_default();
+            .and_then(|o| serde_json::from_slice(&o.stdout).ok());
+        if let Some(v) = &info {
+            let mut l = self.seen.lock().unwrap();
+            if l.len() > 100 {
+                l.clear();
+            }
+            l.insert(file.clone(), v.clone());
+        }
+        info.unwrap_or_default()
+    }
+
+    async fn args(&self, file: &PathBuf, t: f64, a: usize, video: Encoder) -> Vec<String> {
+        let far = video == FAR;
+        let info = self.inside(file).await;
         let streams = info["streams"].as_array().cloned().unwrap_or_default();
         let v = streams
             .iter()
@@ -351,11 +382,23 @@ impl Media {
             let plain_h264 = v["codec_name"] == "h264"
                 && v["pix_fmt"] == "yuv420p"
                 && v["height"].as_u64().unwrap_or(0) <= 2160;
-            if plain_h264 {
+            if plain_h264 && !far {
                 args.extend(["-c:v".into(), "copy".into()]);
             } else {
                 args.extend(video.iter().map(|s| s.to_string()));
-                args.extend(["-vf", "scale='min(1920,iw)':-2", "-g", "48"].map(String::from));
+                args.extend(
+                    [
+                        "-vf",
+                        if far {
+                            "scale='min(854,iw)':-2"
+                        } else {
+                            "scale='min(1920,iw)':-2"
+                        },
+                        "-g",
+                        "48",
+                    ]
+                    .map(String::from),
+                );
             }
         } else {
             args.push("-vn".into());
@@ -363,17 +406,21 @@ impl Media {
         if !auds.is_empty() {
             let a = a.min(auds.len() - 1);
             args.extend(["-map".into(), format!("0:a:{a}")]);
-            if auds[a]["codec_name"] == "aac" && auds[a]["channels"].as_u64().unwrap_or(2) <= 2 {
+            if auds[a]["codec_name"] == "aac"
+                && auds[a]["channels"].as_u64().unwrap_or(2) <= 2
+                && !far
+            {
                 args.extend(["-c:a".into(), "copy".into()]);
             } else {
-                args.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2"].map(String::from));
+                let rate = if far { "64k" } else { "192k" };
+                args.extend(["-c:a", "aac", "-b:a", rate, "-ac", "2"].map(String::from));
             }
         }
         args.extend(["-sn", "-dn", "-map_metadata", "-1"].map(String::from));
         args
     }
 
-    async fn stream(&self, req: &Req, id: &str) -> Resp {
+    async fn stream(&self, req: &Req, id: &str, far: bool) -> Resp {
         let Some(file) = self.file_of(id) else {
             return text(StatusCode::NOT_FOUND, "gone (upload it again)");
         };
@@ -382,7 +429,7 @@ impl Media {
             .unwrap_or(0.0)
             .max(0.0);
         let a: usize = query(req, "a").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let Some((child, stdout, first)) = self.start_stream(&file, t, a).await else {
+        let Some((child, stdout, first)) = self.start_stream(&file, t, a, far).await else {
             return text(StatusCode::INTERNAL_SERVER_ERROR, "ffmpeg did not start");
         };
         // the child lives as long as the stream: a closed tab stops ffmpeg
@@ -437,18 +484,27 @@ impl Media {
     }
 
     /// HLS (Safari plays only that from a stream): ffmpeg writes the parts as it goes
-    async fn hls(&self, req: &Req, id: &str, a: &str, name: &str) -> Resp {
+    async fn hls(&self, req: &Req, id: &str, a: &str, name: &str, far: bool) -> Resp {
         let Some(file) = self.file_of(id) else {
             return text(StatusCode::NOT_FOUND, "gone");
         };
         let Ok(a) = a.parse::<usize>() else {
             return text(StatusCode::NOT_FOUND, "not found");
         };
-        let dir = self.dir.join(format!("{id}-hls-{a}"));
+        let dir = self
+            .dir
+            .join(format!("{id}-hls-{a}{}", if far { "-jauh" } else { "" }));
+        let asked = dir.join("diminta");
         let list = dir.join("index.m3u8");
-        if !dir.exists() {
-            let _ = tokio::fs::create_dir_all(&dir).await;
-            let video = self.encoder().await;
+        // begun, and given up when nobody watched any more: from the start again
+        if dir.join("ditinggal").exists() {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
+        let begin = !dir.exists();
+        let _ = tokio::fs::create_dir_all(&dir).await;
+        let _ = tokio::fs::write(&asked, b"").await;
+        if begin {
+            let video = if far { FAR } else { self.encoder().await };
             let out: Vec<String> = [
                 "-f",
                 "hls",
@@ -469,7 +525,7 @@ impl Media {
             args.extend(out.iter().cloned());
             // what to run instead should the hardware encoder not start
             let mut fallback = None;
-            if video != X264 {
+            if video != X264 && !far {
                 let mut args = self.args(&file, 0.0, a, X264).await;
                 args.extend(out);
                 fallback = Some(args);
@@ -484,6 +540,7 @@ impl Media {
             if let Ok(mut child) = spawn(&args) {
                 let file = file.clone();
                 let list = list.clone();
+                let (asked, left) = (asked.clone(), dir.join("ditinggal"));
                 tokio::spawn(async move {
                     // stops when the upload is cleaned away
                     loop {
@@ -495,7 +552,13 @@ impl Media {
                                     None => break,
                                 }
                             }
-                            _ = tokio::time::sleep(Duration::from_secs(30)) => if !file.exists() { let _ = child.kill().await; break; }
+                            _ = tokio::time::sleep(Duration::from_secs(30)) => {
+                                // the upload was cleaned away, or the page closed long ago
+                                let quiet = std::fs::metadata(&asked).and_then(|m| m.modified()).ok()
+                                    .and_then(|t| t.elapsed().ok()).is_some_and(|t| t > LEFT);
+                                if quiet { let _ = std::fs::write(&left, b""); }
+                                if quiet || !file.exists() { let _ = child.kill().await; break; }
+                            }
                         }
                     }
                 });
@@ -570,11 +633,19 @@ mod tests {
             hardware: true,
             // as if a hardware encoder had been picked and then could not open
             encoder: tokio::sync::OnceCell::new_with(Some(&["-c:v", "no_such_encoder"])),
+            seen: Default::default(),
         };
-        let (mut child, mut out, mut mp4) = media.start_stream(&file, 0.0, 0).await.unwrap();
+        let (mut child, mut out, mut mp4) = media.start_stream(&file, 0.0, 0, false).await.unwrap();
         out.read_to_end(&mut mp4).await.unwrap();
         assert!(child.wait().await.unwrap().success());
         assert_eq!(&mp4[4..8], b"ftyp");
+        // away: small and light, whatever the file is, and what it holds was asked for once
+        let far = media.args(&file, 0.0, 0, FAR).await.join(" ");
+        assert!(
+            far.contains("-maxrate 700k") && far.contains("min(854,iw)"),
+            "{far}"
+        );
+        assert_eq!(media.seen.lock().unwrap().len(), 1);
         assert!(media.works(X264).await);
         assert!(!media.works(&["-c:v", "no_such_encoder"]).await);
         let _ = std::fs::remove_dir_all(dir);

@@ -19,6 +19,9 @@ use crate::util::{hidden_command, random_token};
 /// it writes at least this many tokens a second, or the next smaller one is tried
 pub const FAST: f64 = 15.0;
 
+/// nobody asked for so long (seconds): longer than the engine takes to fall asleep
+const REST: u64 = 1200;
+
 /// a graphics card with less room than this (MB) is an old or a small one
 const SMALL: u32 = 5500;
 
@@ -813,6 +816,23 @@ impl Engine {
             }
     }
 
+    /// Asleep, it still holds on to the graphics card, which then never rests: after a while without a question it ends
+    /// altogether, and starts again with the next one.
+    pub fn rest(&self) {
+        let quiet = crate::util::now_secs().saturating_sub(self.used.load(Ordering::Relaxed));
+        if quiet < REST || self.busy_talking() || self.trying.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(_one) = self.turn.try_lock() else {
+            return;
+        };
+        if self.alive() {
+            println!("nobody asked for {} minutes: the engine rests", quiet / 60);
+            self.stop();
+            self.set(|s| s.phase = Phase::None);
+        }
+    }
+
     pub fn stop(&self) {
         if let Some(mut c) = self.child.lock().unwrap().take() {
             let _ = c.kill();
@@ -1075,8 +1095,13 @@ impl Engine {
                     // lost"): it gets its work in smaller pieces than the usual 100, and in very small ones once that
                     // happened. 320: a picture (280) has to fit into one of them.
                     let nodes = if self.state().spare { "10" } else { "30" };
-                    c.env("GGML_VK_MAX_NODES_PER_SUBMIT", nodes)
-                        .args(["-b", "512", "-ub", "320"]);
+                    c.env("GGML_VK_MAX_NODES_PER_SUBMIT", nodes);
+                    // (CUDA hands over its work bit by bit by itself, and reads quicker in larger pieces)
+                    c.args(if cuda.is_some() && !self.state().spare {
+                        ["-b", "1024", "-ub", "512"]
+                    } else {
+                        ["-b", "512", "-ub", "320"]
+                    });
                 }
                 // as much on the graphics card as fits, leaving a little for the screen
                 c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"]);
@@ -1269,6 +1294,7 @@ impl Engine {
             let r = ureq::get(url)
                 .set("user-agent", "HomeSuite")
                 .set("range", &format!("bytes={have}-"))
+                .set("accept-encoding", "identity")
                 .timeout(Duration::from_secs(6 * 3600))
                 .call();
             let r = match r {

@@ -405,11 +405,10 @@ pub fn office(dir: PathBuf) -> Handler {
                     )
                     .await;
                     set(&mut r, "content-encoding", "br");
-                    set(
-                        &mut r,
-                        "cache-control",
-                        "public, max-age=31536000, immutable",
-                    );
+                    // kept for good only under an address that names its content (stamp_wasm in build/build.py)
+                    let named = req.uri().query().is_some_and(|q| q.starts_with("v="));
+                    let how_long = if named { FOREVER } else { "no-cache" };
+                    set(&mut r, "cache-control", how_long);
                     r
                 }
                 Some(f) => {
@@ -909,7 +908,29 @@ fn basic_ok(given: Option<&str>, user: &str, hash: &str) -> bool {
             .map(|b| String::from_utf8_lossy(&b).to_string())
             .unwrap_or_default()
     };
-    bcrypt::verify(p, &hash).unwrap_or(false)
+    // The browser sends it with every picture and script, and working it out takes a quarter of a second: one that was
+    // right is known for ten minutes, by a checksum with a secret of this run.
+    use sha2::{Digest, Sha256};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Right = Mutex<Vec<([u8; 32], Instant)>>;
+    static RIGHT: OnceLock<(String, Right)> = OnceLock::new();
+    let (secret, right) = RIGHT.get_or_init(|| (crate::util::random_token(32), Mutex::new(vec![])));
+    let mark: [u8; 32] = Sha256::digest(format!("{secret}\0{hash}\0{p}")).into();
+    {
+        let mut l = right.lock().unwrap();
+        l.retain(|x| x.1.elapsed() < Duration::from_secs(600));
+        if l.iter().any(|x| x.0 == mark) {
+            return true;
+        }
+    }
+    let ok = bcrypt::verify(p, &hash).unwrap_or(false);
+    if ok {
+        let mut l = right.lock().unwrap();
+        l.truncate(20);
+        l.push((mark, Instant::now()));
+    }
+    ok
 }
 
 // ------------------------------------------------------------------------------------- media player

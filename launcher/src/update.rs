@@ -3,7 +3,7 @@
 //! components.json, so only the parts whose hash differs are downloaded and swapped in.
 //! On Linux there is one package, and it is taken whole.
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -39,6 +39,80 @@ fn ask(url: &str, token: Option<&str>, accept: &str) -> Result<ureq::Response, S
         }
         e => e.to_string(),
     })
+}
+
+/// A large file, into `to`. What is there already of it (`part`) is not fetched again: a line that breaks, or HomeSuite
+/// closed halfway, costs only what was on its way.
+fn fetch(url: &str, token: Option<&str>, to: &Path, size: u64) -> Result<(), String> {
+    let part = to.with_extension("part");
+    let mut tries = 0;
+    loop {
+        let have = fs::metadata(&part).map_or(0, |m| m.len());
+        if size > 0 && have == size {
+            break;
+        }
+        if size > 0 && have > size {
+            let _ = fs::remove_file(&part);
+            continue;
+        }
+        let mut req = ureq::get(url)
+            .timeout(Duration::from_secs(6 * 3600))
+            .set("User-Agent", "homesuite-updater")
+            .set("Accept", "application/octet-stream")
+            .set("Accept-Encoding", "identity");
+        if have > 0 {
+            req = req.set("Range", &format!("bytes={have}-"));
+        }
+        if let Some(t) = token {
+            req = req.set("Authorization", &format!("Bearer {t}"));
+        }
+        let why = match req.call() {
+            Ok(r) => {
+                let on = r.status() == 206;
+                let mut f = fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .append(on)
+                    .truncate(!on)
+                    .open(&part)
+                    .map_err(|e| format!("{}: {e}", part.display()))?;
+                let mut from = r.into_reader();
+                let mut b = vec![0u8; 1 << 17];
+                let mut got = 0u64;
+                let end = loop {
+                    match from.read(&mut b) {
+                        Ok(0) => break None,
+                        Ok(n) => {
+                            f.write_all(&b[..n])
+                                .map_err(|e| format!("{}: {e}", part.display()))?;
+                            got += n as u64;
+                        }
+                        Err(e) => break Some(e.to_string()),
+                    }
+                };
+                if got > 0 {
+                    tries = 0;
+                }
+                if end.is_none() && size == 0 {
+                    break;
+                }
+                end.unwrap_or("the line broke off".into())
+            }
+            Err(ureq::Error::Status(c @ (401 | 403 | 404), _)) => {
+                return Err(format!("the server answers {c}"))
+            }
+            Err(e) => e.to_string(),
+        };
+        if fs::metadata(&part).map_or(0, |m| m.len()) == size && size > 0 {
+            break;
+        }
+        tries += 1;
+        if tries > 20 {
+            return Err(format!("{why}. What came so far is kept: update once more"));
+        }
+        std::thread::sleep(Duration::from_secs(tries.min(10)));
+    }
+    fs::rename(&part, to).map_err(|e| e.to_string())
 }
 
 pub fn hex(b: &[u8]) -> String {
@@ -161,7 +235,24 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
             .join(", ")
     );
     let work = root.join(".update");
-    let _ = fs::remove_dir_all(&work);
+    // (what an earlier try fetched stays, under its checksum)
+    for old in ["new", "old"] {
+        let _ = fs::remove_dir_all(work.join(old));
+    }
+    let kept = work.join("unduhan");
+    fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
+    // (parts of another version are of no use any more)
+    for e in fs::read_dir(&kept).map_err(|e| e.to_string())?.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let named = |c: &&serde_json::Value| {
+            c["sha256"]
+                .as_str()
+                .is_some_and(|s| n.starts_with(&s[..s.len().min(16)]))
+        };
+        if !todo.iter().any(named) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
     // download and unpack everything first; nothing in the folder changes until all of it is here
     for c in &todo {
         let name = c["name"].as_str().unwrap_or("?");
@@ -171,13 +262,33 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
             "downloading {name} ({} MB)",
             c["size"].as_u64().unwrap_or(0) >> 20
         );
-        let blob = fetch_asset(asset)?;
-        if Some(hex(&Sha256::digest(&blob)).as_str()) != c["sha256"].as_str() {
+        let sum = c["sha256"].as_str().unwrap_or("");
+        let file = match &from_dir {
+            Some(d) => d.join(asset),
+            None => {
+                let to = kept.join(format!("{}.zip", &sum[..sum.len().min(16)]));
+                if !to.exists() {
+                    let url = asset_url(asset)
+                        .ok_or_else(|| format!("{asset} is not in release {tag}"))?;
+                    fetch(&url, token, &to, c["size"].as_u64().unwrap_or(0))
+                        .map_err(|e| format!("{asset}: {e}"))?;
+                }
+                to
+            }
+        };
+        let open = || fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()));
+        let mut h = Sha256::new();
+        std::io::copy(&mut open()?, &mut h).map_err(|e| e.to_string())?;
+        if hex(&h.finalize()) != sum {
+            if from_dir.is_none() {
+                let _ = fs::remove_file(&file);
+            }
             return Err(format!(
                 "{asset}: the download is damaged (checksum differs); try again"
             ));
         }
-        let mut z = zip::ZipArchive::new(std::io::Cursor::new(blob)).map_err(|e| e.to_string())?;
+        let mut z =
+            zip::ZipArchive::new(std::io::BufReader::new(open()?)).map_err(|e| e.to_string())?;
         let dest = work.join("new").join(name);
         z.extract(&dest).map_err(|e| format!("{asset}: {e}"))?;
     }
@@ -333,5 +444,55 @@ pub fn cleanup(root: &Path) {
             }
         }
     }
-    let _ = fs::remove_dir_all(root.join(".update"));
+    // (what an update that broke off has fetched so far stays for the next try)
+    let work = root.join(".update");
+    for old in ["new", "old"] {
+        let _ = fs::remove_dir_all(work.join(old));
+    }
+    let _ = fs::remove_dir(&work);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+
+    /// a server that hangs up after every 40,000 bytes: each try goes on where the last one ended
+    #[test]
+    fn a_broken_download_goes_on() {
+        let all: Vec<u8> = (0..150_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/f.zip", l.local_addr().unwrap());
+        let body = all.clone();
+        let asked = std::thread::spawn(move || {
+            let mut from = vec![];
+            while from.last().map_or(true, |f| f + 40_000 < body.len()) {
+                let (mut s, _) = l.accept().unwrap();
+                let mut at = 0;
+                for h in BufReader::new(s.try_clone().unwrap()).lines() {
+                    let h = h.unwrap().to_lowercase();
+                    if let Some(r) = h.strip_prefix("range: bytes=") {
+                        at = r.trim_end_matches('-').parse().unwrap();
+                    }
+                    if h.is_empty() {
+                        break;
+                    }
+                }
+                from.push(at);
+                let code = if at > 0 { "206 Partial" } else { "200 OK" };
+                let left = body.len() - at;
+                let head = format!("HTTP/1.1 {code}\r\ncontent-length: {left}\r\n\r\n");
+                s.write_all(head.as_bytes()).unwrap();
+                s.write_all(&body[at..body.len().min(at + 40_000)]).unwrap();
+            }
+            from
+        });
+        let dir = std::env::temp_dir().join(format!("hs-update-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let to = dir.join("f.zip");
+        fetch(&url, None, &to, all.len() as u64).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), all);
+        assert_eq!(asked.join().unwrap(), [0, 40_000, 80_000, 120_000]);
+        let _ = fs::remove_dir_all(dir);
+    }
 }

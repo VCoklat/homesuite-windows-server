@@ -68,6 +68,9 @@ impl Env<'_> {
         ] {
             v.push((k.into(), mk(rel)));
         }
+        // the programs written in Go tidy up before they grow past this, instead of whenever they have doubled
+        // (a wish, not a wall: what they really need they still get)
+        v.push(("GOMEMLIMIT".into(), "320MiB".into()));
         v
     }
 }

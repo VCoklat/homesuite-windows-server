@@ -133,8 +133,24 @@ fn at_home(ip: &IpAddr) -> Option<bool> {
     k.direct.get(ip).copied()
 }
 
+fn sparing(h: &HeaderMap) -> bool {
+    h.get("save-data")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("on"))
+        || h.get_all("cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .any(|c| c.trim() == "hs-hemat=1")
+}
+
 /// The device comes over Tailscale, and not from this network as far as is known.
+/// One that asks to be spared counts as such wherever it is: a browser that saves data says so with "Save-Data: on",
+/// Wrappli with a cookie (it knows a connection that is paid for by the megabyte, or slow).
 pub fn away(remote: SocketAddr, h: &HeaderMap) -> bool {
+    if sparing(h) {
+        return true;
+    }
     let ip = device(remote, h);
     tailscale(&ip) && at_home(&ip) != Some(true)
 }
@@ -204,6 +220,22 @@ pub fn with_line(inner: Handler) -> Handler {
 mod tests {
     use super::*;
     use hyper::header::HeaderValue;
+
+    #[test]
+    fn who_asks_to_be_spared() {
+        let home: SocketAddr = "192.168.1.7:5".parse().unwrap();
+        let with = |k: &'static str, v: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert(k, v.parse().unwrap());
+            away(home, &h)
+        };
+        assert!(with("save-data", "on") && with("cookie", "a=b; hs-hemat=1"));
+        assert!(
+            !with("save-data", "off")
+                && !with("cookie", "hs-hemat=0")
+                && !with("cookie", "x-hs-hemat=1")
+        );
+    }
 
     #[test]
     fn who_is_away() {

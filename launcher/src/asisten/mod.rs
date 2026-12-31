@@ -1072,6 +1072,7 @@ impl Asisten {
         };
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
+            self.engine.rest();
             if self.engine.busy_talking() || self.choosing.lock().unwrap().is_some() {
                 continue;
             }

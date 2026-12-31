@@ -656,11 +656,27 @@ def write_office_pack(dest):
     print(f"  office: offline pack of {len(listed)} files, {size // (1024 * 1024)} MB on the line", flush=True)
 
 
+def stamp_wasm(dest):
+    """The converter of the editors (x2t.wasm.br, 7 MB) is kept by browsers for a year, but its address was always the same: after
+    an update of newoffice they would have gone on with the old one. Its address names its content now."""
+    d = os.path.join(dest, "sdkjs", "common", "wasm", "x2t")
+    tag = hashlib.sha256(open(os.path.join(d, "x2t.wasm.br"), "rb").read()).hexdigest()[:12]
+    for f, places in (("x2t_helper.js", 1), ("x2t.worker.js", 1)):
+        p = os.path.join(d, f)
+        s = open(p, encoding="utf-8", newline="").read()
+        s, n = re.subn(r"x2t\.wasm\.br(?=['\"])", f"x2t.wasm.br?v={tag}", s)
+        if n != places:
+            sys.exit(f"{p}: names the converter {n} times, not {places}; stamp_wasm needs updating")
+        with open(p, "w", encoding="utf-8", newline="") as o:
+            o.write(s)
+    print(f"  office: the converter's address is x2t.wasm.br?v={tag}", flush=True)
+
+
 def part_office(out, v, args, record):
     dest = os.path.join(out, "apps", "office")
     copytree(args.office_dist, dest, skip=lambda r: r in ("_headers", "_redirects", "sitemap.xml", "robots.txt"))
     icons(os.path.join(dest, "hs"), "office")
-    # the light Office: Word, Excel and CSV files at once, 100 KB of our own
+    # the light Office of 0.14.0 is gone: what still leads there goes on to the editors, with what was not saved yet
     copytree(os.path.join(REPO, "web", "office", "ringan"), os.path.join(dest, "ringan"))
     # no visitor statistics from your own server, and no logo fetched from the internet
     stats = re.compile(r'<script[^>]*src="https://stats\.inled\.es/[^"]*"[^>]*>\s*</script>')
@@ -699,6 +715,7 @@ def part_office(out, v, args, record):
         o.write('// HomeSuite: what older pages of the editors ask for; the same worker as the rest of Office\nimportScripts("/sw.js");\n')
     finish_worker(os.path.join(dest, "sw.js"))
     blank_documents(dest)
+    stamp_wasm(dest)
     write_office_pack(dest)
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))

@@ -167,17 +167,20 @@ impl Meaning {
 
     /// what the text is about; nothing if no word of it is known
     pub fn of(&self, text: &str) -> Option<[f32; DIM]> {
-        let l = self.pieces(text);
+        // each row is read once, however often its word stands there, and in the order of the file
+        let mut l = self.pieces(text);
+        l.sort_unstable();
         let mut sum = [0f32; DIM];
         let mut b = [0u8; DIM];
         {
             let mut f = self.rows.lock().unwrap();
-            for r in &l {
-                f.seek(SeekFrom::Start(self.from + u64::from(*r) * b.len() as u64))
+            for same in l.chunk_by(|a, b| a == b) {
+                let (r, times) = (same[0], same.len() as f32);
+                f.seek(SeekFrom::Start(self.from + u64::from(r) * b.len() as u64))
                     .ok()?;
                 f.read_exact(&mut b).ok()?;
                 for (s, x) in sum.iter_mut().zip(&b) {
-                    *s += f32::from(*x as i8);
+                    *s += f32::from(*x as i8) * times;
                 }
             }
         }

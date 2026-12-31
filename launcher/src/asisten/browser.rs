@@ -753,7 +753,8 @@ impl Browser {
                 "--do-not-de-elevate",
             ]);
         if !shown {
-            c.arg("--headless=new");
+            // nobody looks: its pictures are drawn by the processor, and the graphics card stays free for the AI, or asleep
+            c.args(["--headless=new", "--disable-gpu"]);
         }
         #[cfg(unix)]
         if unsafe { libc::geteuid() } == 0 {
