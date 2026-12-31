@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -93,6 +93,68 @@ fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
         l.extend(["--spec-type", "draft-mtp", "--spec-draft-n-max", "1"]);
     }
     l
+}
+
+/// Words that stood there before, a name, a line of a note, a form, are guessed from the text itself: 16 tokens that are
+/// the same as somewhere earlier, then up to 32 more, which the model only checks. It costs 16 MB and no reading.
+const AGAIN: &[&str] = &[
+    "--spec-ngram-mod-n-match",
+    "16",
+    "--spec-ngram-mod-n-min",
+    "8",
+    "--spec-ngram-mod-n-max",
+    "32",
+];
+
+/// how the engine guesses the next words; `helper`: with the small model for it
+fn spec_args(helper: bool, again: bool) -> Vec<&'static str> {
+    let mut l = match (helper, again) {
+        (true, true) => vec!["--spec-type", "ngram-mod,draft-mtp"],
+        (true, false) => vec!["--spec-type", "draft-mtp"],
+        (false, true) => vec!["--spec-type", "ngram-mod"],
+        (false, false) => return vec![],
+    };
+    if again {
+        l.extend(AGAIN);
+    }
+    if helper {
+        l.extend(["--spec-draft-n-max", "1"]);
+    }
+    l
+}
+
+/// the talk in the card's memory in 8 bits instead of 16: half the room
+const EIGHT: &[&str] = &["--cache-type-k", "q8_0", "--cache-type-v", "q8_0"];
+
+/// The engine for NVIDIA's cards of 2014 to 2016 (Maxwell, sm_52), which NVIDIA's own way (CUDA) can run quicker than Vulkan.
+/// Our package holds only where to get it (`cuda.json`, build.py): most PCs have another card.
+#[derive(Clone, Debug, Deserialize)]
+struct Cuda {
+    /// of llama.cpp and what is changed in it; one that does not fit the engine here is not used
+    version: String,
+    engine: Piece,
+    /// NVIDIA's own files
+    runtime: Piece,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Piece {
+    url: String,
+    size: u64,
+    sum: String,
+}
+
+/// is it a card that this engine is made for? (GTX 750, 850M, 950M and 960M are older ones)
+fn cuda_card(name: &str) -> bool {
+    static A: std::sync::OnceLock<regex_lite::Regex> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        regex_lite::Regex::new(
+            r"(?i)\b(GTX\s*(950|960|(965|970|980)M?)|Quadro M(2000|[3-6]000)M?|Tesla M(4|6|40|60))\b",
+        )
+        .unwrap()
+    })
+    .is_match(name)
+        && !name.to_lowercase().contains("quadro m2000m")
 }
 
 const TRYING: &str = "Saya sedang mencoba model mana yang paling cocok untuk laptop ini, jadi belum bisa menjawab. Beberapa menit lagi saya kabari di sini";
@@ -291,6 +353,25 @@ fn card_of(list: &str) -> Option<(String, u32)> {
         .max_by_key(|c| c.1)
 }
 
+/// the files of an archive, into one folder
+fn unpack(zip: &Path, to: &Path) -> Result<(), String> {
+    let f = fs::File::open(zip).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let Some(name) = e
+            .enclosed_name()
+            .filter(|_| !e.is_dir())
+            .map(|p| name_of(&p))
+        else {
+            continue;
+        };
+        let mut o = fs::File::create(to.join(name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn name_of(p: &Path) -> String {
     p.file_name()
         .map_or(String::new(), |n| n.to_string_lossy().into_owned())
@@ -404,6 +485,14 @@ pub struct State {
     pub ways: BTreeMap<String, String>,
     /// how many tokens a second it reads, as last seen; 0: not known yet
     pub reads: f64,
+    /// models that answer sooner here with their talk in 8 bits
+    pub eight: Vec<String>,
+    /// models that answer sooner here with the engine for older NVIDIA cards
+    pub cuda: Vec<String>,
+    /// the engine for older cards that was tried last (`Cuda::version`)
+    pub cuda_tried: String,
+    /// what was measured last, for the page
+    pub trials: Vec<String>,
     /// its memory was too full once: more of it is left free
     pub spare: bool,
     /// why the graphics card is not used, if there is one
@@ -485,6 +574,10 @@ impl Engine {
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
                 ways: serde_json::from_value(known["ways"].clone()).unwrap_or_default(),
                 reads: known["reads"].as_f64().unwrap_or(0.0),
+                eight: serde_json::from_value(known["eight"].clone()).unwrap_or_default(),
+                cuda: serde_json::from_value(known["cuda"].clone()).unwrap_or_default(),
+                cuda_tried: known["cuda_tried"].as_str().unwrap_or("").into(),
+                trials: serde_json::from_value(known["trials"].clone()).unwrap_or_default(),
                 spare: known["spare"].as_bool().unwrap_or(false),
                 no_card: known["no_card"].as_str().unwrap_or("").into(),
                 ..State::default()
@@ -696,7 +789,8 @@ impl Engine {
                 .unwrap()
                 .as_mut()
                 .is_some_and(|c| !matches!(c.try_wait(), Ok(None)));
-        if gone && self.died.fetch_add(1, Ordering::SeqCst) >= 1 && self.on_card() {
+        if gone && self.without_cuda(model, "it ended by itself") {
+        } else if gone && self.died.fetch_add(1, Ordering::SeqCst) >= 1 && self.on_card() {
             self.without_card("mesin AI-nya berhenti sendiri berkali-kali di situ");
         }
         self.start(model)?;
@@ -734,6 +828,9 @@ impl Engine {
     pub fn gave_up(&self, why: &str) {
         let _one = self.turn.lock().unwrap();
         self.stop();
+        if self.without_cuda(&self.state().model, why) {
+            return;
+        }
         if self.on_card() {
             if !self.leave_more() {
                 self.without_card(why);
@@ -802,6 +899,8 @@ impl Engine {
             s.speeds.clear();
             s.alone.clear();
             s.ways.clear();
+            s.eight.clear();
+            s.cuda.clear();
             s.room = Some(0);
         });
         self.note();
@@ -813,7 +912,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -853,7 +952,13 @@ impl Engine {
         if !self.on_card() {
             return self.start_on(model, false);
         }
-        let mut why = match self.start_on(model, true) {
+        let mut first = self.start_on(model, true);
+        if let Err(e) = &first {
+            if self.without_cuda(model, e) {
+                first = self.start_on(model, true);
+            }
+        }
+        let mut why = match first {
             Err(e) if self.has(model) => e,
             r => return r,
         };
@@ -916,11 +1021,15 @@ impl Engine {
         // why the one before ended still stands in its own
         let _ = fs::rename(&self.log, self.log.with_extension("sebelumnya.log"));
         let log = fs::File::create(&self.log).map_err(|e| e.to_string())?;
+        let cuda = self
+            .cuda_exe()
+            .filter(|_| card && self.state().cuda.iter().any(|m| m == model));
+        let exe = cuda.as_ref().unwrap_or(&self.exe);
         // what listens to voice notes works on the processor alone: the calls and pages go before it
         let mut c = if std::ptr::eq(self.packs, EARS) {
-            crate::util::quiet_command(&self.exe)
+            crate::util::quiet_command(exe)
         } else {
-            hidden_command(&self.exe)
+            hidden_command(exe)
         };
         c.arg("-m")
             .arg(self.dir.join(main))
@@ -982,7 +1091,7 @@ impl Engine {
             // a quarter of an hour unused: its memory goes back
             .args(["--sleep-idle-seconds", "900"]);
         }
-        c.current_dir(self.exe.parent().unwrap_or(Path::new(".")))
+        c.current_dir(exe.parent().unwrap_or(Path::new(".")))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log);
@@ -1006,17 +1115,25 @@ impl Engine {
             }
             c.arg("--mmproj").arg(e);
         }
-        if let Some(q) = quick.filter(|_| !self.state().alone.iter().any(|a| a == model)) {
-            c.arg("-md").arg(self.dir.join(q)).args([
-                "--spec-type",
-                "draft-mtp",
-                "--spec-draft-n-max",
-                "1",
-            ]);
+        if !std::ptr::eq(self.packs, EARS) {
+            let quick = quick.filter(|_| !self.state().alone.iter().any(|a| a == model));
+            if let Some(q) = quick {
+                c.arg("-md").arg(self.dir.join(q));
+            }
+            // (a mixture has its own ways to guess, `way_args`, and pays for long wrong ones with its slow memory)
+            // ASISTEN_TANPA_TEBAK, ASISTEN_KV8: for the trial
+            let again =
+                !is_mixture(&file(main)) && std::env::var_os("ASISTEN_TANPA_TEBAK").is_none();
+            if quick.is_some() || again {
+                c.args(spec_args(quick.is_some(), again));
+            }
+            if card && self.state().eight.iter().any(|m| m == model)
+                || std::env::var_os("ASISTEN_KV8").is_some()
+            {
+                c.args(EIGHT);
+            }
         }
-        let child = c
-            .spawn()
-            .map_err(|e| format!("{}: {e}", self.exe.display()))?;
+        let child = c.spawn().map_err(|e| format!("{}: {e}", exe.display()))?;
         *self.child.lock().unwrap() = Some(child);
         let begun = Instant::now();
         let url = format!("http://127.0.0.1:{}/health", self.port);
@@ -1045,6 +1162,7 @@ impl Engine {
         }
         // the engine itself does not say so any more in its log
         let device = match self.state().card {
+            c if cuda.is_some() => format!("{c} (CUDA)"),
             c if card && !c.is_empty() => c,
             _ => "prosesor saja".into(),
         };
@@ -1337,7 +1455,13 @@ impl Engine {
 
     /// how fast it writes here; with its helper and without, if it has one
     pub fn measure(&self, id: &str) -> Result<f64, String> {
-        self.set(|s| s.alone.retain(|a| a != id));
+        // from the start, as if it ran here for the first time
+        self.stop();
+        self.set(|s| {
+            for l in [&mut s.alone, &mut s.eight, &mut s.cuda] {
+                l.retain(|a| a != id);
+            }
+        });
         let mut speed = self.measured(id)?;
         let helped = self.packs.iter().find(|p| p.id == id).is_some_and(|p| {
             let mut l = Engine::files_of(p).into_iter();
@@ -1358,6 +1482,9 @@ impl Engine {
         if self.on_card() {
             speed = self.tune(id, speed)?;
         }
+        if self.on_card() {
+            speed = self.quicker(id, speed)?;
+        }
         self.set(|s| {
             s.speeds.insert(id.into(), (speed * 10.0).round() / 10.0);
         });
@@ -1371,6 +1498,213 @@ impl Engine {
         let r = self.measure(id);
         self.trying.store(false, Ordering::SeqCst);
         r
+    }
+
+    /// Tries the talk in 8 bits, and the engine for older NVIDIA cards where it was fetched, each on top of what was best
+    /// so far, and keeps what answers sooner. What was fetched and helps no model goes from the disk again.
+    fn quicker(&self, id: &str, speed: f64) -> Result<f64, String> {
+        let mut best = (speed, self.state().reads);
+        let say = |what: &str, r: (f64, f64)| {
+            format!("{what}: menulis {:.1}, membaca {:.0} token/detik", r.0, r.1).replace('.', ",")
+        };
+        let mut trials = vec![say("Vulkan", best)];
+        let cuda = self.cuda().filter(|_| self.cuda_exe().is_some());
+        // it was slower, and not only kept from running by an old driver: not offered again
+        let mut tried = false;
+        for what in ["8 bit", "CUDA"] {
+            if what == "CUDA" && cuda.is_none() {
+                continue;
+            }
+            let put = |on: bool| {
+                self.set(|s| {
+                    let l = if what == "CUDA" {
+                        &mut s.cuda
+                    } else {
+                        &mut s.eight
+                    };
+                    l.retain(|a| a != id);
+                    if on {
+                        l.push(id.into());
+                    }
+                })
+            };
+            put(true);
+            let one = self.turn.lock().unwrap();
+            let r = self.start_on(id, true);
+            drop(one);
+            let r = r
+                .and_then(|_| self.measured_once(id))
+                .and_then(|r| self.right_mind().map(|_| r));
+            tried |= what == "CUDA" && r.is_ok();
+            match r {
+                // (a little that is lost in 8 bits has to be worth it)
+                Ok(r)
+                    if waits(r.0, r.1) * if what == "CUDA" { 1.0 } else { 1.05 }
+                        < waits(best.0, best.1) =>
+                {
+                    trials.push(say(what, r) + ", dipakai");
+                    best = r;
+                }
+                Ok(r) => {
+                    trials.push(say(what, r) + ", tidak lebih cepat");
+                    put(false);
+                }
+                Err(e) => {
+                    trials.push(format!("{what}: tidak jalan di sini ({e})"));
+                    put(false);
+                }
+            }
+        }
+        self.stop();
+        for t in &trials {
+            println!("{id}: {t}");
+        }
+        self.set(|s| {
+            s.trials = trials;
+            s.reads = best.1.round();
+            s.phase = Phase::Loading;
+            if let Some(c) = cuda.as_ref().filter(|_| tried) {
+                s.cuda_tried = c.version.clone();
+            }
+        });
+        if cuda.is_some() && self.state().cuda.is_empty() {
+            let _ = fs::remove_dir_all(self.cuda_dir());
+        }
+        self.note();
+        self.run(id)?;
+        Ok(best.0)
+    }
+
+    /// A card that works something out wrongly still writes quickly: two questions with one right answer.
+    fn right_mind(&self) -> Result<(), String> {
+        let mind = self.mind();
+        for (ask, answer) in [
+            ("Berapa 17 + 25? Tulis angkanya saja.", "42"),
+            ("Apa nama ibu kota Jepang? Tulis satu kata saja.", "tokyo"),
+        ] {
+            let r = llm::ask(
+                &mind,
+                json!({"messages": [{"role": "user", "content": ask}], "max_tokens": 30, "temperature": 0,
+                       "chat_template_kwargs": {"enable_thinking": false}}),
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )?;
+            if !r.text.to_lowercase().contains(answer) {
+                return Err("jawabannya salah hitung".into());
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------ older NVIDIA cards
+    /// where to get the engine for them, if this PC has such a card
+    fn cuda(&self) -> Option<Cuda> {
+        if std::ptr::eq(self.packs, EARS) || !self.on_card() || !cuda_card(&self.state().card) {
+            return None;
+        }
+        serde_json::from_slice(&fs::read(self.exe.with_file_name("cuda.json")).ok()?).ok()
+    }
+
+    fn cuda_dir(&self) -> PathBuf {
+        self.dir.join("cuda")
+    }
+
+    /// the engine for older cards, if it is here and of the same version as the usual one
+    fn cuda_exe(&self) -> Option<PathBuf> {
+        let c = self.cuda()?;
+        let v = fs::read_to_string(self.cuda_dir().join("versi.txt")).ok()?;
+        let exe = self.cuda_dir().join(self.exe.file_name()?);
+        (v == c.version && exe.is_file()).then_some(exe)
+    }
+
+    /// NVIDIA's files are here
+    fn cuda_runtime(&self, c: &Cuda) -> bool {
+        fs::read_to_string(self.cuda_dir().join("nvidia.txt")).is_ok_and(|s| s == c.runtime.sum)
+    }
+
+    /// For the page: how much has to be fetched to try the engine for older cards. Nothing: no such card, it is used
+    /// already, or this version of it was tried and was slower.
+    pub fn cuda_offer(&self) -> Option<u64> {
+        // (whether there is a card is only asked once a model runs)
+        self.state().room?;
+        let c = self.cuda()?;
+        if self.cuda_exe().is_some() || self.state().cuda_tried == c.version {
+            return None;
+        }
+        let runtime = if self.cuda_runtime(&c) {
+            0
+        } else {
+            c.runtime.size
+        };
+        Some(c.engine.size + runtime)
+    }
+
+    /// Brings the engine for older cards onto this PC. Blocks, for minutes.
+    pub fn fetch_cuda(&self) -> Result<(), String> {
+        let c = self.cuda().ok_or("kartu grafis ini tidak memerlukannya")?;
+        let to = self.cuda_dir();
+        fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        // unpacked it takes more room than what is fetched
+        if crate::util::free_disk(&self.dir).is_some_and(|f| f < 4_500_000_000) {
+            return Err("disk hampir penuh: perlu sekitar 1,5 GB ditambah ruang kosong".into());
+        }
+        let mut l = vec![];
+        if !self.cuda_runtime(&c) {
+            l.push((&c.runtime, "nvidia.zip"));
+        }
+        l.push((&c.engine, "mesin.zip"));
+        self.stop_fetching.store(false, Ordering::Relaxed);
+        self.stop();
+        let was = self.state();
+        self.set(|s| {
+            s.phase = Phase::Fetching;
+            s.size = l.iter().map(|p| p.0.size).sum();
+            s.got = l
+                .iter()
+                .map(|p| fs::metadata(to.join(p.1).with_extension("part")).map_or(0, |m| m.len()))
+                .sum();
+            s.why.clear();
+        });
+        let r = (|| {
+            for (p, name) in &l {
+                let zip = to.join(name);
+                self.fetch_file(&p.url, &zip, p.size, &p.sum)?;
+                unpack(&zip, &to)?;
+                let _ = fs::remove_file(&zip);
+                if *name == "nvidia.zip" {
+                    fs::write(to.join("nvidia.txt"), &c.runtime.sum).map_err(|e| e.to_string())?;
+                }
+            }
+            // the engine itself is the one that is here, without the part for Vulkan
+            let from = self.exe.parent().unwrap_or(Path::new("."));
+            for e in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if e.path().is_file() && !n.contains("vulkan") && n != "cuda.json" {
+                    fs::copy(e.path(), to.join(e.file_name())).map_err(|e| e.to_string())?;
+                }
+            }
+            fs::write(to.join("versi.txt"), &c.version).map_err(|e| e.to_string())
+        })();
+        self.set(|s| {
+            // it was stopped for this, and starts again with the next question
+            s.phase = if was.phase == Phase::Ready {
+                Phase::None
+            } else {
+                was.phase
+            };
+        });
+        r
+    }
+
+    /// back to Vulkan for this model. false: it ran there already
+    fn without_cuda(&self, id: &str, why: &str) -> bool {
+        if self.cuda_exe().is_none() || !self.state().cuda.iter().any(|m| m == id) {
+            return false;
+        }
+        println!("{id} runs with Vulkan again: {why}");
+        self.set(|s| s.cuda.retain(|m| m != id));
+        self.note();
+        true
     }
 
     /// Tries the other ways to run a mixture of experts, and stays with the one that answers soonest. `speed`: of the one
@@ -1727,6 +2061,122 @@ mod tests {
         // reading counts as well: what writes a little slower and reads twice as fast wins
         assert!(waits(9.0, 200.0) < waits(10.0, 60.0));
         assert!(waits(12.0, 80.0) < waits(6.0, 90.0));
+    }
+
+    #[test]
+    fn guesses_and_older_cards() {
+        assert_eq!(
+            spec_args(true, true).join(" "),
+            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 16 --spec-ngram-mod-n-min 8 --spec-ngram-mod-n-max 32 --spec-draft-n-max 1"
+        );
+        assert!(spec_args(false, false).is_empty());
+        for n in [
+            "NVIDIA GeForce GTX 980M",
+            "NVIDIA GeForce GTX 970",
+            "Quadro M4000",
+        ] {
+            assert!(cuda_card(n), "{n}");
+        }
+        for n in [
+            "NVIDIA GeForce GTX 960M",
+            "NVIDIA GeForce GTX 1060",
+            "NVIDIA GeForce RTX 3060",
+            "NVIDIA GeForce GTX 750 Ti",
+            "AMD Radeon RX 580",
+        ] {
+            assert!(!cuda_card(n), "{n}");
+        }
+    }
+
+    /// the whole way with small files in place of the large ones: fetched, unpacked, used, and given up again
+    #[test]
+    fn engine_for_older_cards() {
+        use std::io::Write;
+        let d = std::env::temp_dir().join(format!("hs-cuda-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("bin")).unwrap();
+        for n in ["llama-server", "ggml-vulkan.dll", "llama.dll"] {
+            fs::write(d.join("bin").join(n), n).unwrap();
+        }
+        let zipped = |file: &str| {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+            z.start_file(file, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(file.as_bytes()).unwrap();
+            z.finish().unwrap().into_inner()
+        };
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let (a, b) = (zipped("ggml-cuda.dll"), zipped("cublas64_12.dll"));
+        let piece = |n: &str, b: &[u8]| {
+            use sha2::Digest;
+            let sum: String = sha2::Sha256::digest(b)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect();
+            json!({"url": format!("{at}/{n}"), "size": b.len(), "sum": sum})
+        };
+        let info = json!({"version": "b1-x", "engine": piece("a", &a), "runtime": piece("b", &b)});
+        fs::write(d.join("bin/cuda.json"), info.to_string()).unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut q = vec![0; 2000];
+                let n = s.read(&mut q).unwrap();
+                let body = if q[..n].starts_with(b"GET /a") {
+                    &a
+                } else {
+                    &b
+                };
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 206 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        let e = Engine::new(
+            PACKS,
+            d.join("bin/llama-server"),
+            d.join("models"),
+            d.join("log"),
+            1,
+        );
+        // nothing is offered before the card is known, nor for another one
+        assert_eq!(e.cuda_offer(), None);
+        e.set(|s| {
+            s.room = Some(3500);
+            s.card = "NVIDIA GeForce GTX 1060".into();
+        });
+        assert_eq!(e.cuda_offer(), None);
+        e.set(|s| s.card = "NVIDIA GeForce GTX 980M".into());
+        assert!(e.cuda_offer().is_some_and(|n| n > 200));
+        e.fetch_cuda().unwrap();
+        let exe = e.cuda_exe().unwrap();
+        for (n, there) in [
+            ("ggml-cuda.dll", true),
+            ("cublas64_12.dll", true),
+            ("llama.dll", true),
+            ("ggml-vulkan.dll", false),
+            ("cuda.json", false),
+            ("nvidia.zip", false),
+        ] {
+            assert_eq!(exe.with_file_name(n).is_file(), there, "{n}");
+        }
+        assert_eq!(e.cuda_offer(), None);
+        // it ends by itself: that model goes back to Vulkan
+        e.set(|s| s.cuda.push("m".into()));
+        assert!(e.without_cuda("m", "test") && !e.without_cuda("m", "test"));
+        // another version of the engine: only the small part is fetched anew
+        let mut newer = info;
+        newer["version"] = json!("b2-x");
+        fs::write(d.join("bin/cuda.json"), newer.to_string()).unwrap();
+        assert!(e.cuda_exe().is_none());
+        assert_eq!(e.cuda_offer(), newer["engine"]["size"].as_u64());
+        let _ = fs::remove_dir_all(&d);
     }
 
     const fn pack(card: u32, reads: u32) -> Pack {

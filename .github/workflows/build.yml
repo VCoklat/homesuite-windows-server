@@ -17,10 +17,6 @@ on:
         description: "Publish a weekly rebuild release now (main only)"
         type: boolean
         default: false
-      ringan:
-        description: "Publish the light version for trying (branch ringan only): a pre-release, not offered as an update"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -43,7 +39,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           WEEKLY: ${{ inputs.weekly }}
-          LIGHT: ${{ inputs.ringan }}
         run: |
           version=$(tr -d '[:space:]' < RELEASE_VERSION)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::RELEASE_VERSION says '$version'"; exit 1; }
@@ -56,10 +51,6 @@ jobs:
             elif [[ $EVENT == push ]]; then
               publish=true
             fi
-          elif [[ $REF == refs/heads/ringan ]]; then
-            n=$(git ls-remote --tags origin "refs/tags/v$version-ringan.*" | grep -vc '\^{}' || true)
-            version="$version-ringan.$((n + 1))"
-            if [[ $LIGHT == true ]]; then publish=true; fi
           fi
           # "[no release]" in the newest message: built and tested only, and no weekly one before the version is out itself
           if [[ $EVENT == push && "$(git log -1 --format=%B)" == *"[no release]"* ]]; then publish=false; fi
@@ -162,8 +153,68 @@ jobs:
           path: build/ffmpeg/ffmpeg-win64.zip
           retention-days: 3
 
+  # llama.cpp's part for NVIDIA cards (CUDA), for those of 2014 to 2016 alone, with patches/llama/maxwell.patch. Beside the
+  # release, and fetched only by a PC that has such a card and whose owner wants to try it (engine.rs, `Cuda`).
+  cuda:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        shell: bash
+        run: |
+          tag=$(grep ^LLAMACPP= UPSTREAM.env | cut -d= -f2); echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "file=ggml-cuda-maxwell-$tag.zip" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        id: c
+        with:
+          path: ${{ steps.v.outputs.file }}
+          key: cuda-maxwell-${{ steps.v.outputs.tag }}-${{ hashFiles('patches/llama/**') }}-1
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: actions/checkout@v5
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ steps.v.outputs.tag }}
+          path: llama-src
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: ./llama-src/.github/actions/windows-setup-cuda
+        with:
+          cuda_version: "12.4"
+          cuda_arch: x64
+      - name: Build
+        if: steps.c.outputs.cache-hit != 'true'
+        shell: cmd
+        working-directory: llama-src
+        run: |
+          git apply --ignore-whitespace ..\patches\llama\maxwell.patch || exit /b 1
+          choco install ninja -y >nul
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          cmake -S . -B build -G "Ninja Multi-Config" -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=52 -DGGML_CUDA_CCCL_VERSION=v3.4.3 || exit /b 1
+          cmake --build build --config Release --target ggml-cuda || exit /b 1
+      # there is no such card here: that the engine of the release takes this part, with NVIDIA's files, can be seen
+      - name: The engine takes it
+        if: steps.c.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -- $(grep ^CUDART= UPSTREAM.env | cut -d= -f2); at=https://github.com/ggml-org/llama.cpp/releases/download/${{ steps.v.outputs.tag }}
+          mkdir coba; cd coba
+          curl -sSfL --retry 5 "$at/cudart-llama-bin-win-cuda-12.4-x64.zip" -o c.zip
+          [ "$(stat -c %s c.zip) $(sha256sum c.zip | cut -d' ' -f1)" = "$1 $2" ] || { echo "::error::CUDART in UPSTREAM.env is not this file"; exit 1; }
+          curl -sSfL --retry 5 "$at/llama-${{ steps.v.outputs.tag }}-bin-win-vulkan-x64.zip" -o v.zip
+          7z x -y c.zip >/dev/null; 7z x -y v.zip >/dev/null; rm -f ggml-vulkan.dll
+          cp ../llama-src/build/bin/Release/ggml-cuda.dll .; ls -l ggml-cuda.dll
+          ./llama-server.exe --list-devices > out.txt 2>&1 || true; cat out.txt
+          grep -qi "loaded CUDA backend\|cuda" out.txt || { echo "::error::the part for CUDA is not loaded"; exit 1; }
+          7z a -mx=9 "../${{ steps.v.outputs.file }}" ggml-cuda.dll >/dev/null; ls -l ../*.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cuda
+          path: ${{ steps.v.outputs.file }}
+          compression-level: 0
+          retention-days: 3
+
   windows:
-    needs: [web, ffmpeg]
+    needs: [web, ffmpeg, cuda]
     runs-on: windows-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -430,6 +481,10 @@ jobs:
         with:
           name: ffmpeg-kecil
           path: ffmpeg-kecil
+      - uses: actions/download-artifact@v7
+        with:
+          name: cuda
+          path: cuda
 
       - name: Assemble the folder
         shell: pwsh
@@ -441,7 +496,7 @@ jobs:
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Write-Host "C++ runtime: $($crt.FullName)"
           $need = "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { "--vcredist=" + (Join-Path $crt.FullName $_) }
-          python build/build.py --platform windows --ffmpeg-zip ffmpeg-kecil/ffmpeg-win64.zip @need `
+          python build/build.py --platform windows --ffmpeg-zip ffmpeg-kecil/ffmpeg-win64.zip @need --cuda-zip (Get-Item cuda/*.zip).FullName `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --whatsapp-exe go-bin/mautrix-whatsapp.exe `
@@ -737,7 +792,7 @@ jobs:
   # a release for each new RELEASE_VERSION on main (or a pushed v* tag) and for each weekly rebuild; an existing one is left
   # alone. Only when the packaged program was started and used (windows) and the strict tests passed.
   release:
-    needs: [web, windows, uji-launcher, uji-telepon]
+    needs: [web, windows, cuda, uji-launcher, uji-telepon]
     if: needs.web.outputs.publish == 'true'
     runs-on: ubuntu-latest
     env:
@@ -751,20 +806,23 @@ jobs:
         with:
           name: rilis
           path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: cuda
+          path: cuda
       - name: Release
         run: |
           tag="${{ needs.web.outputs.release_tag }}"
           find dist -type f | sort
           sh build/release-notes.sh
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0; fi
-          files=(dist/HomeSuite-Server-win64.zip dist/HomeSuite-Server-win64-lite.zip dist/components/*)
+          files=(dist/HomeSuite-Server-win64.zip dist/HomeSuite-Server-win64-lite.zip dist/components/* cuda/*.zip)
           versions=dist/HomeSuite-Server/VERSIONS.txt notes=notes.md
           sh build/release-notes.sh > "$notes"
           { echo; echo "<details><summary>Versi komponen</summary>"; echo; echo '```'; cat "$versions"; echo '```'; echo "</details>"; } >> "$notes"
           cat "$notes"
           for f in "${files[@]}" "$versions"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           about=(--latest --title "VH Suite Server for Windows $tag")
-          if [[ $tag == *-ringan.* ]]; then about=(--prerelease --latest=false --title "VH Suite Ringan (versi uji) $tag"); fi
           gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target "${{ github.sha }}" && exit 0
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
           # the tag goes to main as it is now, and the notes say what this was built from.

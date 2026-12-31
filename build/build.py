@@ -443,6 +443,18 @@ def part_asisten(out, v, args, record):
     if not os.path.isfile(server):
         sys.exit(f"{name}: no llama-server in it")
     record["llama.cpp"] = tag
+    # the engine for NVIDIA's cards of 2014 to 2016: only where to get it, for a PC that has one (engine.rs, `Cuda`)
+    if win and args.cuda_zip:
+        b = open(args.cuda_zip, "rb").read()
+        patch = open(os.path.join(REPO, "patches", "llama", "maxwell.patch"), "rb").read()
+        size, sum_ = v["CUDART"].split()
+        at = "https://github.com/{}/releases/download/v{}/{}".format(
+            os.environ.get("GITHUB_REPOSITORY", "VCoklat/homesuite-windows-server"), os.environ["HOMESUITE_VERSION"], os.path.basename(args.cuda_zip))
+        with open(os.path.join(to, "cuda.json"), "w", encoding="utf-8", newline="\n") as o:
+            json.dump({"version": f"{tag}-{hashlib.sha256(patch).hexdigest()[:8]}",
+                       "engine": {"url": at, "size": len(b), "sum": hashlib.sha256(b).hexdigest()},
+                       "runtime": {"url": f"https://github.com/ggml-org/llama.cpp/releases/download/{tag}/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                                   "size": int(size), "sum": sum_}}, o, indent=1)
 
 
 def part_portal(out):
@@ -884,6 +896,7 @@ def main():
     ap.add_argument("--platform", choices=("windows", "linux"), default="windows" if os.name == "nt" else "linux")
     ap.add_argument("--office-dist")
     ap.add_argument("--ffmpeg-zip", help="the small FFmpeg for Windows of build/ffmpeg/build.sh")
+    ap.add_argument("--cuda-zip", help="llama.cpp's CUDA part for Maxwell cards (the job \"cuda\"), published beside the release")
     ap.add_argument("--degoog-dir", help="degoog checkout after bun install --production and bun run build")
     ap.add_argument("--whatsapp-exe")
     ap.add_argument("--bridge-exe", action="append", help="another mautrix bridge (mautrix-instagram.exe); repeatable")

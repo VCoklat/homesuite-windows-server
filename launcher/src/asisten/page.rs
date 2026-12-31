@@ -206,6 +206,7 @@ impl Asisten {
         json!({
             "there": self.engine.there(), "use": self.with(|d| d.settings.model.clone()), "choices": self.engine.choices(),
             "state": self.engine.state(), "down": self.engine.down(), "doing": self.choosing.lock().unwrap().clone(),
+            "cuda": self.engine.cuda_offer(),
             "folder": self.engine.folder(), "models": self.with(|d| d.settings.models.clone()), "battery": crate::util::on_battery(),
             "ears": {"there": self.ears.first_here().is_some(), "own": self.can_hear(), "name": super::engine::ears_here().name, "size": super::engine::ears_here().size(), "state": self.ears.state()},
         })
@@ -715,14 +716,23 @@ impl Asisten {
                             };
                             if let Some(f) = own.iter().find(is) {
                                 let (me, id) = (self.clone(), format!("file:{f}"));
-                                tokio::spawn(async move { me.use_model(id).await });
+                                tokio::spawn(async move { me.use_model(id, false).await });
                             }
                         }
                         return Ok(json!({"found": l.len()}));
                     }
                     "pakai" => {
                         let me = self.clone();
-                        tokio::spawn(async move { me.use_model(id).await });
+                        tokio::spawn(async move { me.use_model(id, false).await });
+                    }
+                    // the one in use, measured anew in every way there is for this PC
+                    "percepat" => {
+                        let id = self.with(|d| d.settings.model.clone());
+                        if id.is_empty() {
+                            return Err("belum ada model yang dipakai".into());
+                        }
+                        let (me, cuda) = (self.clone(), v["cuda"] == true);
+                        tokio::spawn(async move { me.use_model(id, cuda).await });
                     }
                     "hapus" => {
                         self.with(|d| {
@@ -831,7 +841,8 @@ impl Asisten {
     }
 
     /// one that was picked on the page: fetched if need be, tried, and used however fast it is
-    async fn use_model(self: Arc<Self>, id: String) {
+    /// `cuda`: the engine for older NVIDIA cards is fetched first, to try that as well
+    async fn use_model(self: Arc<Self>, id: String, cuda: bool) {
         if self
             .choosing
             .lock()
@@ -847,6 +858,11 @@ impl Asisten {
                 *me.choosing.lock().unwrap() =
                     Some(format!("Mengunduh {}…", me.engine.name_of(&m)));
                 me.engine.fetch(&m)?;
+            }
+            if cuda && me.engine.cuda_offer().is_some() {
+                *me.choosing.lock().unwrap() =
+                    Some("Mengunduh mesin CUDA untuk kartu NVIDIA lama…".into());
+                me.engine.fetch_cuda()?;
             }
             *me.choosing.lock().unwrap() = Some(format!(
                 "Mencoba {}… (bisa belasan menit)",

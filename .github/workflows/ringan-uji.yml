@@ -3,7 +3,7 @@ name: ringan-uji
 on:
   workflow_dispatch:
   push:
-    branches: [ringan]
+    branches: [main]
     paths: ["web/office/**", "build/office/**", "build/ffmpeg/**", "build/banding/**", "launcher/src/chat/**", "build/chat-uji.py", ".github/workflows/ringan-uji.yml"]
 permissions:
   contents: read
