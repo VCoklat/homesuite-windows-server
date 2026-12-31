@@ -30,7 +30,7 @@ jobs:
           Expand-Archive ff/ffmpeg-win64.zip ffbin
           $env:PATH = "$pwd/ffbin;$env:PATH"
           (Get-Command ffmpeg).Source; ffmpeg -hide_banner -encoders | Select-String "h264|aac|opus|webp"; ffprobe -hide_banner -version | Select-Object -First 1
-          cd launcher; cargo test 2>&1 | Select-Object -Last 40; if ($LASTEXITCODE -ne 0) { exit 1 }
+          cd launcher; $env:HS_AVIF = "1"; cargo test 2>&1 | Select-Object -Last 40; if ($LASTEXITCODE -ne 0) { exit 1 }
   banding:
     runs-on: windows-latest
     steps:

@@ -22,6 +22,17 @@ pub struct Mind {
 /// how much it may think, in tokens: a small model goes round in circles after that
 const THOUGHT: u64 = 600;
 
+/// ASISTEN_PIKIR=<tokens>: another measure, to try with (trial.rs)
+fn thought() -> u64 {
+    static T: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let set = std::env::var("ASISTEN_PIKIR").ok();
+        set.and_then(|v| v.parse().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(THOUGHT)
+    })
+}
+
 impl Mind {
     /// Lets the model here think before it answers `body`, or not. What it thinks comes apart from the answer, which has as
     /// much room as before.
@@ -31,10 +42,10 @@ impl Mind {
         }
         body["chat_template_kwargs"] = json!({"enable_thinking": self.thinks});
         if self.thinks {
-            body["reasoning_budget_tokens"] = json!(THOUGHT);
+            body["reasoning_budget_tokens"] = json!(thought());
             body["reasoning_budget_message"] = json!("\nCukup, sekarang jawab.");
             if let Some(n) = body["max_tokens"].as_u64() {
-                body["max_tokens"] = json!(n + THOUGHT + 50);
+                body["max_tokens"] = json!(n + thought() + 50);
             }
         }
     }

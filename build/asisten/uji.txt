@@ -1,9 +1,12 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
+# "+pikir128": may think for so many tokens, not 600
 gemma4-e2b
+gemma4-e2b+pikir128
+gemma4-e2b+pikir300
 # "+biasa": without thinking
 # gemma4-e2b+biasa
-nemotron-bolt-e4b
+# nemotron-bolt-e4b
 # gemma4-e4b
 # luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
 # luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
