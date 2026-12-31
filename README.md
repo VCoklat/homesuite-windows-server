@@ -18,7 +18,7 @@ Satu folder portabel (`HomeSuite-Server.exe` di Windows, `HomeSuite-Server` di L
 | **VH Reddit** | 8484 (http) | [Redlib](https://github.com/redlib-org/redlib) tanpa pelacakan |
 | **VH RSS** | 7070 (http) | [yarr](https://github.com/nkanaev/yarr) dengan patch *Auto full text* |
 | **VH File** | 8585 (http) | [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) |
-| **VH Manga** | 4567 (http) | [Suwayomi-Server](https://github.com/Suwayomi/Suwayomi-Server) *(tidak ikut di paket Lite)* |
+| **VH Manga** | 4567 (http) | [Koma](https://github.com/koma-reader/koma-server) *(tidak ikut di paket Lite)* |
 
 ---
 

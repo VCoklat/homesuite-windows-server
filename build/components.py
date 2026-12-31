@@ -32,7 +32,7 @@ PARTS = [
     ("reddit", [r"bin/redlib(\.exe)?"]),
     ("rss", [r"bin/yarr(\.exe)?"]),
     ("files", [r"bin/filebrowser(\.exe)?", r"apps/files"]),
-    ("manga", [r"suwayomi"]),
+    ("manga", [r"bin/koma-server(\.exe)?"]),
     ("whisper", [r"bin/whisper"]),
     ("docs", [r"[^/]+\.(txt|cmd|ps1|example|md)", r"LICENSES"]),
 ]

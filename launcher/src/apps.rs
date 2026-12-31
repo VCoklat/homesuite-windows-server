@@ -1231,7 +1231,49 @@ pub fn files(e: &Env) -> Option<(Spec, String, String)> {
     ))
 }
 
+/// Koma, the manga server in Rust: the page, the addresses and the settings of Suwayomi without Java, in a tenth of the
+/// memory. Java only runs while a source that comes as an .apk is asked, and is fetched when the first one is installed.
+fn koma(e: &Env, exe: PathBuf) -> Spec {
+    let port = e.cfg.port("MANGA_INTERNAL_PORT", 9424);
+    let dir = mkdir(&e.data.join("manga"));
+    let prop = |k: &str, v: &str| format!("-Dsuwayomi.tachidesk.config.server.{k}={v}");
+    let mut args = vec![
+        prop("ip", "127.0.0.1"),
+        prop("port", &port.to_string()),
+        prop("rootDir", &dir.to_string_lossy()),
+        prop("systemTrayEnabled", "false"),
+        prop("initialOpenInBrowserEnabled", "false"),
+        prop("webUIChannel", "BUNDLED"),
+        prop("webUIUpdateCheckInterval", "0"),
+        prop("maxSourcesInParallel", &e.cfg.str("MANGA_PARALLEL", "3")),
+    ];
+    if let Some((u, p)) = e.cfg.get("MANGA_AUTH").and_then(|a| a.split_once(':')) {
+        args.extend([
+            prop("authMode", "basic_auth"),
+            prop("authUsername", u),
+            prop("authPassword", p),
+        ]);
+    }
+    Spec {
+        name: "manga".into(),
+        label: "Manga".into(),
+        program: exe,
+        args: args.into_iter().map(OsString::from).collect(),
+        env: e.base_env("manga"),
+        cwd: dir.clone(),
+        port,
+        health: Some("/".into()),
+        start_timeout: Duration::from_secs(90),
+        prepare: Some(Box::new(move || crate::moving::manga_from_java(&dir))),
+        stop: Some(Box::new(crate::proc::ask_to_end)),
+    }
+}
+
 pub fn manga(e: &Env) -> Option<Spec> {
+    let small = e.bin("koma-server");
+    if e.cfg.on("MANGA_ENABLE") && small.exists() {
+        return Some(koma(e, small));
+    }
     let sw = e.root.join("suwayomi");
     let jar = sw.join("bin/Suwayomi-Server.jar");
     let java = sw.join("jre/bin").join(format!("java{EXE}"));

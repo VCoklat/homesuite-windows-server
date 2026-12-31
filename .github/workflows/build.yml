@@ -420,12 +420,6 @@ jobs:
           bun install --frozen-lockfile --production
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # only to trim the manga server's Java (jlink); nothing of this JDK ships
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ steps.v.outputs.java }}
-
       - name: Assemble the folder
         shell: pwsh
         env:
@@ -436,7 +430,7 @@ jobs:
           $crt = Get-ChildItem "C:/Program Files*/Microsoft Visual Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Write-Host "C++ runtime: $($crt.FullName)"
           $need = "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" | ForEach-Object { "--vcredist=" + (Join-Path $crt.FullName $_) }
-          python build/build.py --platform windows --jdk "$env:JAVA_HOME" @need `
+          python build/build.py --platform windows @need `
             --office-dist web-dist/office-src/dist `
             --degoog-dir degoog-src `
             --tuwunel-exe tuwunel-bin/tuwunel.exe `
@@ -457,7 +451,7 @@ jobs:
           & "$r/python/python.exe" -m yt_dlp --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/python/python.exe" -c "import yt_dlp_ejs, Cryptodome, brotli, websockets; print('yt-dlp extras ok')"; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/suwayomi/jre/bin/java.exe" -version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          & "$r/bin/koma-server.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           # the assistant's engine, started as the launcher starts it, with a tiny model
           New-Item -ItemType Directory mungil | Out-Null
           Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile mungil/stories260K.gguf
@@ -474,7 +468,7 @@ jobs:
           "rahasia" | & "$r/HomeSuite-Server.exe" --hash-password; if ($LASTEXITCODE -ne 0) { $ok = $false }
           $size = (Get-ChildItem -Recurse $r | Measure-Object Length -Sum).Sum
           Write-Host "folder: $([math]::Round($size / 1MB)) MB"
-          foreach ($d in "apps", "bin", "python", "suwayomi", "tubehaus") {
+          foreach ($d in "apps", "bin", "python", "tubehaus") {
             $s = (Get-ChildItem -Recurse "$r/$d" -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
             Write-Host "  ${d}: $([math]::Round($s / 1MB)) MB"
           }
@@ -682,9 +676,9 @@ jobs:
           # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
           7z a -tzip -mx=5 -mmt=on -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # Lite: the same file without the manga reader (its Java and jar are a large part of the size)
+          # Lite: the same file without the manga reader 
           Copy-Item HomeSuite-Server-win64.zip HomeSuite-Server-win64-lite.zip
-          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/suwayomi
+          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/bin/koma-server.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory lite/HomeSuite-Server | Out-Null
           python -c "import json,sys; d=json.load(open(sys.argv[1])); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(sys.argv[2],'w'),indent=1)" HomeSuite-Server/components.json lite/HomeSuite-Server/components.json
@@ -692,7 +686,7 @@ jobs:
           7z u -tzip -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server/components.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
-          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'suwayomi/' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
+          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'koma-server' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
           Get-Item dist/HomeSuite-Server-win64*.zip, dist/components/* | Select-Object Name, Length
@@ -940,7 +934,7 @@ jobs:
             --bridge-exe go-bin/mautrix-instagram \
             --redlib-exe redlib-src/target/release/redlib --yarr-exe go-bin/yarr --gomuks-exe go-bin/gomuks \
             --launcher-exe launcher/target/release/HomeSuite-Server
-          dist/HomeSuite-Server/suwayomi/jre/bin/java -version
+          test -x dist/HomeSuite-Server/bin/koma-server
           mkdir mungil && curl -sSfL --retry 5 -o mungil/stories260K.gguf https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji mesin dist/HomeSuite-Server mungil || { tail -40 mungil/mesin.log; exit 1; }
           dist/HomeSuite-Server/HomeSuite-Server --asisten-uji laptop mungil
