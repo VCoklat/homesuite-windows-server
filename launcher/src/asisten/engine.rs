@@ -945,9 +945,16 @@ impl Engine {
                 c.args(["--device", "none", "--no-mmproj-offload"]);
             }
             // room for a long talk and a document
-            c.args(["-c", "16384", "--cache-ram", "1024"])
-                // a quarter of an hour unused: its memory goes back
-                .args(["--sleep-idle-seconds", "900"]);
+            // (talks that were read before are kept, more of them where the PC has memory to spare)
+            let much = crate::util::memory().is_some_and(|m| m >= 20 << 30);
+            c.args([
+                "-c",
+                "16384",
+                "--cache-ram",
+                if much { "2048" } else { "1024" },
+            ])
+            // a quarter of an hour unused: its memory goes back
+            .args(["--sleep-idle-seconds", "900"]);
         }
         c.current_dir(self.exe.parent().unwrap_or(Path::new(".")))
             .stdin(std::process::Stdio::null())

@@ -467,6 +467,7 @@ jobs:
           Get-Content dist/HomeSuite-Server/VERSIONS.txt
 
       - name: The bundled tools run from the folder
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $r = "dist/HomeSuite-Server"
@@ -474,7 +475,8 @@ jobs:
           & "$r/python/python.exe" -m yt_dlp --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/python/python.exe" -c "import yt_dlp_ejs, Cryptodome, brotli, websockets; print('yt-dlp extras ok')"; if ($LASTEXITCODE -ne 0) { $ok = $false }
           & "$r/bin/ffmpeg.exe" -hide_banner -version | Select-Object -First 1; if ($LASTEXITCODE -ne 0) { $ok = $false }
-          & "$r/bin/koma-server.exe" --version; if ($LASTEXITCODE -ne 0) { $ok = $false }
+          # Koma knows no --version: it starts, and stays. The next step waits until it answers.
+          if (-not (Test-Path "$r/bin/koma-server.exe")) { $ok = $false }
           # the assistant's engine, started as the launcher starts it, with a tiny model
           New-Item -ItemType Directory mungil | Out-Null
           Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile mungil/stories260K.gguf
