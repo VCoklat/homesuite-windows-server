@@ -100,7 +100,7 @@ jobs:
         run: |
           chmod +x HomeSuite-Server; id=${NAMA%+lupa}; [ "$id" = "$NAMA" ] || export ASISTEN_LUPA_PIKIR=1
           biasa=${id%+biasa}; [ "$biasa" = "$id" ] || export ASISTEN_PIKIR=0; id=$biasa
-          case "$id" in *+polos) export ASISTEN_TANPA_TEBAK=1; id=${id%+polos};; esac
+          case "$id" in *+tebak) export ASISTEN_TEBAK=1; id=${id%+tebak};; esac
           case "$id" in *+kv8) export ASISTEN_KV8=1; id=${id%+kv8};; esac
           case "$id" in *+pikir*) export ASISTEN_PIKIR=${id#*+pikir}; id=${id%+pikir*};; esac
           # large models need more than the 16 GB of these machines

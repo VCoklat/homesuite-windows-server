@@ -35,7 +35,8 @@
 # 18 18 / 36 36 / 10 10; nemotron-bolt-e4b 30 30 / 40 40 / 11 10, its IQ4_XS from AtomicChat 30 29 / 40 40 / 11 11 (and quicker);
 # lfm3-vl-2b 14 16 / 12 14 / 5 6
 # the same day, with what it thought kept / not (+lupa): gemma4-e4b 31 30 / 38 38 / 11 11, +lupa 29 30 / 38 38 / 11 11
+# the same day, words guessed from the text (now "+tebak", 32 at once then) / without / talk in 8 bits ("+kv8"): gemma4-e4b 31 30 /
+# 28 28 / 28 25 of 32 tasks, notes 38 each time, replies 11; only 8 to 35 of 100 guessed words were right;
+# nemotron-bolt-e4b-kecil+kv8 29 30 / 41 40 / 11 10, as without
 gemma4-e4b
-gemma4-e4b+polos
-gemma4-e4b+kv8
-nemotron-bolt-e4b-kecil+kv8
+nemotron-bolt-e4b-kecil

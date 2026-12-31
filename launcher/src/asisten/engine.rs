@@ -95,15 +95,16 @@ fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
     l
 }
 
-/// Words that stood there before, a name, a line of a note, a form, are guessed from the text itself: 16 tokens that are
-/// the same as somewhere earlier, then up to 32 more, which the model only checks. It costs 16 MB and no reading.
+/// Words that stood there before, a name, a line of a note, a form, are guessed from the text itself: after 24 tokens that
+/// are the same as somewhere earlier up to 8 more, which the model only checks. In the trial of 31 December 2026 only 8 to
+/// 35 of 100 were right with 32 at once: a card that reads slowly loses by that, so it is measured first (`from_text`).
 const AGAIN: &[&str] = &[
     "--spec-ngram-mod-n-match",
-    "16",
+    "24",
     "--spec-ngram-mod-n-min",
-    "8",
+    "4",
     "--spec-ngram-mod-n-max",
-    "32",
+    "8",
 ];
 
 /// how the engine guesses the next words; `helper`: with the small model for it, `most` words at a time
@@ -487,6 +488,8 @@ pub struct State {
     pub reads: f64,
     /// models that answer sooner here when their helper guesses two words at a time
     pub two: Vec<String>,
+    /// models that write sooner here when words of the text itself are guessed
+    pub again: Vec<String>,
     /// models that answer sooner here with their talk in 8 bits
     pub eight: Vec<String>,
     /// models that answer sooner here with the engine for older NVIDIA cards
@@ -577,6 +580,7 @@ impl Engine {
                 ways: serde_json::from_value(known["ways"].clone()).unwrap_or_default(),
                 reads: known["reads"].as_f64().unwrap_or(0.0),
                 two: serde_json::from_value(known["two"].clone()).unwrap_or_default(),
+                again: serde_json::from_value(known["again"].clone()).unwrap_or_default(),
                 eight: serde_json::from_value(known["eight"].clone()).unwrap_or_default(),
                 cuda: serde_json::from_value(known["cuda"].clone()).unwrap_or_default(),
                 cuda_tried: known["cuda_tried"].as_str().unwrap_or("").into(),
@@ -903,6 +907,7 @@ impl Engine {
             s.alone.clear();
             s.ways.clear();
             s.two.clear();
+            s.again.clear();
             s.eight.clear();
             s.cuda.clear();
             s.room = Some(0);
@@ -916,7 +921,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "again": s.again, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -1125,9 +1130,10 @@ impl Engine {
                 c.arg("-md").arg(self.dir.join(q));
             }
             // (a mixture has its own ways to guess, `way_args`, and pays for long wrong ones with its slow memory)
-            // ASISTEN_TANPA_TEBAK, ASISTEN_KV8: for the trial
-            let again =
-                !is_mixture(&file(main)) && std::env::var_os("ASISTEN_TANPA_TEBAK").is_none();
+            // ASISTEN_TEBAK, ASISTEN_KV8: for the trial
+            let again = !is_mixture(&file(main))
+                && (self.state().again.iter().any(|a| a == model)
+                    || std::env::var_os("ASISTEN_TEBAK").is_some());
             if quick.is_some() || again {
                 let two = self.state().two.iter().any(|m| m == model);
                 c.args(spec_args(
@@ -1467,7 +1473,13 @@ impl Engine {
         // from the start, as if it ran here for the first time
         self.stop();
         self.set(|s| {
-            for l in [&mut s.alone, &mut s.two, &mut s.eight, &mut s.cuda] {
+            for l in [
+                &mut s.alone,
+                &mut s.two,
+                &mut s.again,
+                &mut s.eight,
+                &mut s.cuda,
+            ] {
                 l.retain(|a| a != id);
             }
         });
@@ -1525,6 +1537,10 @@ impl Engine {
             if what == "Tebakan 2 kata" && !helped {
                 continue;
             }
+            // Gemma used its tools worse with that (31 December 2026: 28 and 25 of 32, else 30 and 31), Nemotron did not
+            if what == "Ingatan 8 bit" && !id.contains("nemotron") {
+                continue;
+            }
             if what == "CUDA" && cuda.is_none() {
                 continue;
             }
@@ -1569,6 +1585,8 @@ impl Engine {
             }
         }
         self.stop();
+        // (last: whether it pays hangs on how fast the engine that was kept reads)
+        trials.extend(self.from_text(id, best.0));
         for t in &trials {
             println!("{id}: {t}");
         }
@@ -1586,6 +1604,49 @@ impl Engine {
         self.note();
         self.run(id)?;
         Ok(best.0)
+    }
+
+    /// Guessing from the text itself: kept where a text that is repeated comes clearly sooner, and an ordinary answer no
+    /// later. `speed`: of the ordinary answer without it.
+    fn from_text(&self, id: &str, speed: f64) -> Option<String> {
+        if self.main_file(id).is_some_and(|m| is_mixture(&m)) {
+            return None;
+        }
+        self.run(id).ok()?;
+        let before = self.repeated().ok()?;
+        self.set(|s| s.again.push(id.into()));
+        let one = self.turn.lock().unwrap();
+        let r = self.start_on(id, true);
+        drop(one);
+        let r = r
+            .and_then(|_| self.measured_once(id))
+            .and_then(|r| self.repeated().map(|q| (r.0, q)));
+        let good = matches!(r, Ok((s, q)) if s >= speed * 0.97 && q >= before * 1.15);
+        if !good {
+            self.set(|s| s.again.retain(|a| a != id));
+        }
+        self.stop();
+        Some(match r {
+            Ok((_, q)) => format!(
+                "Tebakan dari teks: mengulang teks {before:.1} menjadi {q:.1} token/detik, {}",
+                if good { "dipakai" } else { "tidak dipakai" }
+            )
+            .replace('.', ","),
+            Err(e) => format!("Tebakan dari teks: tidak jalan di sini ({e})"),
+        })
+    }
+
+    /// how fast it writes what stands there already
+    fn repeated(&self) -> Result<f64, String> {
+        let text = "Rapat dengan Pak Andi dari CV Jaya Abadi hari Selasa jam 10 pagi di kantor Bandung, membahas penawaran harga dan jadwal pengiriman 40 kursi. Bu Rina membawa contoh kain, dan Dedy menyiapkan surat jalan serta nomor telepon sopir.";
+        let r = llm::ask(
+            &self.mind(),
+            json!({"messages": [{"role": "user", "content": format!("Salin teks ini dua kali, persis sama, tanpa tambahan apa pun:\n\n{text}")}],
+                   "max_tokens": 160, "temperature": 0, "chat_template_kwargs": {"enable_thinking": false}}),
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )?;
+        Ok(r.speed)
     }
 
     /// A card that works something out wrongly still writes quickly: two questions with one right answer.
@@ -2080,7 +2141,7 @@ mod tests {
     fn guesses_and_older_cards() {
         assert_eq!(
             spec_args(true, true, "1").join(" "),
-            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 16 --spec-ngram-mod-n-min 8 --spec-ngram-mod-n-max 32 --spec-draft-n-max 1"
+            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 8 --spec-draft-n-max 1"
         );
         assert!(spec_args(false, false, "1").is_empty());
         for n in [

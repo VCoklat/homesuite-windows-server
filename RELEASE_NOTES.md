@@ -18,8 +18,7 @@
 ### VH AI
 
 - **Mesin CUDA untuk kartu NVIDIA lama** (GTX 950 sampai 980, 965M, 970M, 980M, dan Quadro M sekelasnya). Di kartu sekeluarga, CUDA membaca pertanyaan sekitar tiga kali lebih cepat daripada Vulkan; kecepatan menulisnya kurang lebih sama. Tombol **Unduh dan ukur** ada di VH AI, bagian "AI di laptop ini". Setelah diunduh sekali, keduanya diukur di laptop Anda dan yang lebih cepat dipakai. Kalau CUDA kalah atau tidak jalan, ia dihapus lagi dan Vulkan tetap dipakai.
-- **Menebak dari teks yang sudah ada:** nama, kutipan, dan isian yang pernah muncul di obrolan ditebak beberapa kata sekaligus, lalu diperiksa model. Tanpa unduhan tambahan.
-- **Cari setelan tercepat** kini juga mengukur tebakan dua kata dan ingatan obrolan 8 bit, yang memakai separuh memori kartu grafis. Setelan hanya dipakai kalau memang lebih cepat di laptop Anda, dan hasil ukurnya ditampilkan.
+- **Cari setelan tercepat** kini mengukur lebih banyak cara di laptop Anda dan memakai yang memang lebih cepat: menebak dua kata sekaligus, menebak dari teks yang sudah ada di obrolan, dan ingatan obrolan 8 bit. Yang terakhir memakai separuh memori kartu grafis untuk obrolan, dan hanya ditawarkan untuk Nemotron, karena Gemma menjadi kurang teliti. Hasil ukurnya ditampilkan di halaman yang sama.
 - **Memakai halaman web lebih tahan salah:** kalau nomor tombol yang dipilih tidak ada, VH AI diberi tahu isian dan tombol yang tersedia, lalu bisa melanjutkan sendiri.
 - **Petunjuk catatan kerja sama untuk semua klien**, jadi tidak dibaca ulang setiap berpindah chat.
 - **Pencari makna baru:** jawaban yang benar ada di urutan pertama pada 83% pertanyaan uji bahasa Indonesia, sebelumnya 64%, dan unduhannya 76 MB. Model lama dihapus sendiri setelah yang baru bekerja.
