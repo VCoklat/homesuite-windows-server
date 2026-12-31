@@ -1,0 +1,13 @@
+# Compares models that find by meaning, and looks whether the files that the assistant fetches are still the same.
+name: makna-uji
+on:
+  push:
+    paths: ["build/banding/makna.py", ".github/workflows/makna-uji.yml"]
+permissions:
+  contents: read
+jobs:
+  makna:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install -q numpy tokenizers --break-system-packages && python3 -u build/banding/makna.py

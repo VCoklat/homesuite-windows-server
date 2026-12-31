@@ -1,0 +1,69 @@
+"""Which model finds by meaning best in Indonesian? Both as the launcher keeps them (one byte a number, a text's numbers the
+plain average of its pieces'), on questions and pages that people wrote. Also: are the files that PACKS names still there?"""
+import hashlib, json, re, struct, sys, time, urllib.request as u
+import numpy as np
+from tokenizers import Tokenizer
+HF = "https://huggingface.co/"
+def get(url, to=None):
+    for i in range(4):
+        try:
+            b = u.urlopen(u.Request(url, headers={"user-agent": "HomeSuite"}), timeout=120).read()
+            break
+        except Exception as e:
+            if i == 3: raise
+            time.sleep(5)
+    if to: open(to, "wb").write(b)
+    return b
+def files(repo):
+    try: return {x["path"]: x for x in json.loads(get(f"{HF}api/models/{repo}/tree/main?recursive=true"))}
+    except Exception as e: print(repo, "->", e); return {}
+print("== files of the candidates")
+for repo in ("minishlab/blink-multilingual-64M", "minishlab/blink-multilingual-64M-int8", "nerun/Nemotron-3.5-Bolt-E4B-MTP-Drafter-GGUF", "AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF", "LiquidAI/LFM3-VL-2B-GGUF"):
+    try: i = json.loads(get(f"{HF}api/models/{repo}")); print(repo, i["sha"], i.get("lastModified"), [t for t in i["tags"] if "license" in t])
+    except Exception as e: print(repo, e)
+    for p, x in files(repo).items():
+        if not p.startswith("."): print("  ", p, x["size"], (x.get("lfs") or {}).get("oid", ""))
+print("== what PACKS names, and what is there now")
+for url, size, sha in re.findall(r'\("(https://huggingface.co/[^"]+)", ([\d_]+), "([0-9a-f]{64})"\)', open("launcher/src/asisten/engine.rs").read()):
+    repo, path = re.match(r"https://huggingface.co/([^/]+/[^/]+)/resolve/main/(.+)", url).groups()
+    x = files(repo).get(path)
+    print("  ", "same" if x and x["lfs"]["oid"] == sha else f"CHANGED {x and (x['size'], x['lfs']['oid'])}", path)
+print("== texts")
+def fleurs(l):
+    out = {}
+    for r in get(f"{HF}datasets/google/fleurs/resolve/main/data/{l}/dev.tsv").decode().splitlines():
+        c = r.split("\t"); out.setdefault(c[0], c[2])
+    return out
+a, b = fleurs("id_id"), fleurs("en_us"); both = sorted(set(a) & set(b)); print("sentences in both languages:", len(both))
+q, pages, right = [], [], []
+seen = {}
+for d in json.loads(get("https://storage.googleapis.com/tydiqa/v1.1/tydiqa-goldp-v1.1-dev.json"))["data"]:
+    for p in d["paragraphs"]:
+        for x in p["qas"]:
+            if x["id"].startswith("indonesian"):
+                n = seen.setdefault(p["context"], len(seen)); q.append(x["question"]); right.append(n)
+pages = list(seen); print("questions:", len(q), "pages:", len(pages))
+def model(repo):
+    tok = Tokenizer.from_str(get(f"{HF}{repo}/resolve/main/tokenizer.json", "t.json").decode()); tok.no_truncation(); tok.no_padding()
+    j = json.load(open("t.json")); print(repo, "tokenizer:", j["model"]["type"], {k: v for k, v in j["model"].items() if k != "vocab"}, "\n  normalizer", json.dumps(j["normalizer"])[:900], "\n  pre", json.dumps(j["pre_tokenizer"])[:600], "\n  post", json.dumps(j["post_processor"])[:300], "\n  added", [t["content"] for t in j["added_tokens"]][:20])
+    raw = get(f"{HF}{repo}/resolve/main/model.safetensors"); n = struct.unpack("<Q", raw[:8])[0]; h = json.loads(raw[8:8+n]); print("  tensors", h, "config", get(f"{HF}{repo}/resolve/main/config.json").decode()[:600])
+    print("  model.safetensors", len(raw), hashlib.sha256(raw).hexdigest(), "tokenizer.json", hashlib.sha256(open("t.json", "rb").read()).hexdigest())
+    e = h["embeddings"]; s, t = e["data_offsets"]; m = np.frombuffer(raw[8+n+s:8+n+t], {"F32": np.float32, "I8": np.int8}[e["dtype"]]).reshape(e["shape"]).astype(np.float32)
+    if e["dtype"] == "F32":
+        by = np.maximum(np.abs(m).max(1, keepdims=True), 1e-9) / 127; m = np.round(m / by) * by
+    unk = {tok.token_to_id(x) for x in ("[UNK]", "<unk>", "[PAD]", "<pad>")}
+    def of(l):
+        out = np.zeros((len(l), 256), np.float32)
+        for i, x in enumerate(l):
+            w = [k for k in tok.encode(x, add_special_tokens=False).ids if k not in unk]
+            if w: out[i] = m[w].sum(0)
+        return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    return of
+def score(name, qv, pv, right):
+    s = qv @ pv.T; r = np.array([(s[i] > s[i, g]).sum() + 1 for i, g in enumerate(right)])
+    print(f"  {name}: first {np.mean(r == 1):.1%}, among five {np.mean(r <= 5):.1%}, MRR {np.mean(1 / r):.3f}")
+for repo in ("minishlab/potion-multilingual-128M", "minishlab/blink-multilingual-64M", "minishlab/blink-multilingual-64M-int8"):
+    of = model(repo); n = list(range(len(both)))
+    A, B = of([a[k] for k in both]), of([b[k] for k in both])
+    score("Indonesian sentence -> the same in English", A, B, n); score("English -> Indonesian", B, A, n)
+    score("Indonesian question -> Indonesian page (TyDi QA)", of(q), of(pages), right)
