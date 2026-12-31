@@ -300,11 +300,11 @@ jobs:
 
       # the launcher and web server (Rust): replaces the Python launcher and Caddy
       - name: Build HomeSuite-Server.exe
-        env: { HOMESUITE_VERSION: "${{ needs.web.outputs.version }}" }
         working-directory: launcher
         shell: pwsh
         env:
           RUSTFLAGS: -C target-feature=+crt-static
+          HOMESUITE_VERSION: ${{ needs.web.outputs.version }}
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { exit 1 }
