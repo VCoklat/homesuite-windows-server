@@ -384,6 +384,42 @@ fn sync_tokens(conf: &Path, reg: &Path) {
     let _ = fs::write(conf, lines.join("\n") + "\n");
 }
 
+/// Is this the light test version, installed beside the usual one?
+pub fn is_light(root: &Path) -> bool {
+    fs::read_to_string(root.join("VERSIONS.txt"))
+        .is_ok_and(|t| t.lines().next().is_some_and(|l| l.contains("-ringan")))
+}
+
+/// The light version works with a copy of the usual one's data. Its WhatsApp link must not be a copy too: two programs
+/// that write under one link confuse its keys, and WhatsApp drops both. So the first time with data from elsewhere the link
+/// is taken out of the copy; the chats stay, and WhatsApp is linked again as a device of its own.
+fn own_link(py: &Path, dir: &Path) -> Result<(), String> {
+    let mark = dir.join("ringan.txt");
+    if mark.exists() {
+        return Ok(());
+    }
+    let db = dir.join("whatsapp.db");
+    if db.exists() {
+        const TAKE_OUT: &str = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1],timeout=20)\nc.execute('PRAGMA foreign_keys=ON')\nif c.execute(\"SELECT 1 FROM sqlite_master WHERE name='whatsmeow_device'\").fetchone(): c.execute('DELETE FROM whatsmeow_device')\nc.commit()\nc.close()";
+        let out = hidden_command(py)
+            .args(["-c", TAKE_OUT])
+            .arg(&db)
+            .output()
+            .map_err(|e| format!("the WhatsApp link could not be taken out: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "the WhatsApp link could not be taken out: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        say!(
+            "launcher",
+            "WhatsApp: link it again in this version (it is a device of its own)"
+        );
+    }
+    fs::write(&mark, "WhatsApp di versi ringan ini ditautkan sendiri.\n").map_err(|e| e.to_string())
+}
+
 /// One bridge's settings (made once; the bridge fills in every default), its registration with
 /// the chat server, and how it runs
 #[allow(clippy::too_many_arguments)]
@@ -517,7 +553,11 @@ fn bridge(
         port,
         health: None,
         start_timeout: Duration::from_secs(120),
-        prepare: None,
+        prepare: (b.key == "WHATSAPP" && is_light(e.root)).then(|| {
+            let (py, dir) = (python(e), dir.to_path_buf());
+            Box::new(move || own_link(&py, &dir))
+                as Box<dyn Fn() -> Result<(), String> + Send + Sync>
+        }),
         stop: None,
     })
 }
@@ -1354,4 +1394,40 @@ pub fn manga(e: &Env) -> Option<Spec> {
         prepare: None,
         stop: Some(Box::new(crate::proc::ask_to_end)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_of_its_own() {
+        let d = std::env::temp_dir().join(format!("hs-tautan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let py = Path::new(if cfg!(windows) { "python" } else { "python3" });
+        let run = |s: &str| {
+            let o = hidden_command(py)
+                .args(["-c", s])
+                .arg(d.join("whatsapp.db"))
+                .output();
+            o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let made = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.executescript('CREATE TABLE whatsmeow_device(jid TEXT PRIMARY KEY);CREATE TABLE s(j TEXT REFERENCES whatsmeow_device(jid) ON DELETE CASCADE);CREATE TABLE portal(id TEXT);INSERT INTO whatsmeow_device VALUES(1);INSERT INTO s VALUES(1);INSERT INTO portal VALUES(1)')\nprint('ok')";
+        if run(made).map_or(true, |o| o != "ok") {
+            return; // no Python here
+        }
+        let count = "import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nprint(*[c.execute('SELECT count(*) FROM '+t).fetchone()[0] for t in ('whatsmeow_device','s','portal')])";
+        own_link(py, &d).unwrap();
+        assert_eq!(run(count).unwrap(), "0 0 1");
+        // linked since: left alone
+        run("import sqlite3,sys\nc=sqlite3.connect(sys.argv[1])\nc.execute('INSERT INTO whatsmeow_device VALUES(2)')\nc.commit()").unwrap();
+        own_link(py, &d).unwrap();
+        assert_eq!(run(count).unwrap(), "1 0 1");
+        // a file that cannot be read: the bridge must not start with it
+        fs::remove_file(d.join("ringan.txt")).unwrap();
+        fs::write(d.join("whatsapp.db"), "rusak ".repeat(500)).unwrap();
+        assert!(own_link(py, &d).is_err() && !d.join("ringan.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

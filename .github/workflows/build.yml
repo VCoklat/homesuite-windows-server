@@ -17,6 +17,10 @@ on:
         description: "Publish a weekly rebuild release now (main only)"
         type: boolean
         default: false
+      ringan:
+        description: "Publish the light version for trying (branch ringan only): a pre-release, not offered as an update"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,6 +43,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           WEEKLY: ${{ inputs.weekly }}
+          LIGHT: ${{ inputs.ringan }}
         run: |
           version=$(tr -d '[:space:]' < RELEASE_VERSION)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::RELEASE_VERSION says '$version'"; exit 1; }
@@ -51,6 +56,10 @@ jobs:
             elif [[ $EVENT == push ]]; then
               publish=true
             fi
+          elif [[ $REF == refs/heads/ringan ]]; then
+            n=$(git ls-remote --tags origin "refs/tags/v$version-ringan.*" | grep -vc '\^{}' || true)
+            version="$version-ringan.$((n + 1))"
+            if [[ $LIGHT == true ]]; then publish=true; fi
           fi
           printf 'tag=v%s\nversion=%s\npublish=%s\n' "$version" "$version" "$publish" | tee -a "$GITHUB_OUTPUT"
 
@@ -792,6 +801,7 @@ jobs:
           cat "$notes"
           for f in "${files[@]}" "$versions"; do [ -s "$f" ] || { echo "::error::$f is missing"; exit 1; }; done
           about=(--latest --title "VH Suite Server for Windows $tag")
+          if [[ $tag == *-ringan.* ]]; then about=(--prerelease --latest=false --title "VH Suite Ringan (versi uji) $tag"); fi
           gh release create "$tag" "${files[@]}" "${about[@]}" --notes-file "$notes" --target "${{ github.sha }}" && exit 0
           # A workflow may only tag a commit whose workflow files are those of main. If a newer push changed them meanwhile,
           # the tag goes to main as it is now, and the notes say what this was built from.
