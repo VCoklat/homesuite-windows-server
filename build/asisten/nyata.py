@@ -107,7 +107,7 @@ def answers(event, seconds=240, want=None):
         i = next((i for i, m in enumerate(l) if m[0] == event), None)
         l = [m[2]["body"] for m in l[i + 1:] if m[1] == BOT] if i is not None else []
         # what grows ends in "…", and a line in italics tells what it is doing
-        done = [b for b in l if not b.endswith(" …") and not re.fullmatch(r"\*[^*]+\*", b)]
+        done = [b for b in l if not b.endswith(" …") and not b.startswith("Membaca percakapan…") and not re.fullmatch(r"\*[^*]+\*", b)]
         if l != before:
             before, since = l, time.time()
         if done and want and any(re.search(want, b) for b in done):
