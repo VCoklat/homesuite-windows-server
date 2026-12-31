@@ -56,7 +56,7 @@ for p in json.loads(get(f"{HF}api/datasets/{repo}/tree/main?recursive=true")):
                 n = seen.setdefault(x["context"], len(seen)); q.append(x["question"]); right.append(n)
 pages = list(seen); print("questions:", len(q), "pages:", len(pages))
 def model(repo):
-    tok = Tokenizer.from_str(get(f"{HF}{repo}/resolve/main/tokenizer.json", "t.json").decode()); tok.no_truncation(); tok.no_padding()
+    tok = Tokenizer.from_str(get(f"{HF}{repo}/resolve/main/tokenizer.json", "t.json").decode());
     j = json.load(open("t.json")); print(repo, "tokenizer:", j["model"]["type"], {k: v for k, v in j["model"].items() if k != "vocab"}, "\n  normalizer", json.dumps(j["normalizer"])[:900], "\n  pre", json.dumps(j["pre_tokenizer"])[:600], "\n  post", json.dumps(j["post_processor"])[:300], "\n  added", [t["content"] for t in j["added_tokens"]][:20])
     raw = get(f"{HF}{repo}/resolve/main/model.safetensors"); n = struct.unpack("<Q", raw[:8])[0]; h = json.loads(raw[8:8+n]); print("  tensors", h, "config", get(f"{HF}{repo}/resolve/main/config.json").decode()[:600])
     print("  model.safetensors", len(raw), hashlib.sha256(raw).hexdigest(), "tokenizer.json", hashlib.sha256(open("t.json", "rb").read()).hexdigest())
