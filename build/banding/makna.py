@@ -28,6 +28,31 @@ for url, size, sha in re.findall(r'\("(https://huggingface.co/[^"]+)", ([\d_]+),
     repo, path = re.match(r"https://huggingface.co/([^/]+/[^/]+)/resolve/[^/]+/(.+)", url).groups()
     x = files(repo).get(path)
     print("  ", "same" if x and x["lfs"]["oid"] == sha else f"CHANGED {x and (x['size'], x['lfs']['oid'])}", path)
+print("== what a graphics card reads of each (MB): all but the table of words per layer, which stays in the PC's memory")
+import struct
+def held(url):
+    b = u.urlopen(u.Request(url, headers={"user-agent": "HomeSuite", "range": "bytes=0-49999999"}), timeout=300).read(); at = 24; one = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    nt, nk = struct.unpack_from("<QQ", b, 8); align = 32
+    def s():
+        nonlocal at; n, = struct.unpack_from("<Q", b, at); at += 8 + n; return b[at - n:at].decode("utf-8", "replace")
+    def v(t):
+        nonlocal at
+        if t == 8: return s()
+        if t == 9:
+            k, n = struct.unpack_from("<IQ", b, at); at += 12
+            if k == 8: [s() for _ in range(n)]
+            else: at += one[k] * n
+            return
+        x = b[at:at + one[t]]; at += one[t]; return int.from_bytes(x, "little")
+    for _ in range(nk): k = s(); t, = struct.unpack_from("<I", b, at); at += 4; x = v(t); align = x if k == "general.alignment" else align
+    l = []
+    for _ in range(nt):
+        k = s(); d, = struct.unpack_from("<I", b, at); at += 4 + 8 * d; _, o = struct.unpack_from("<IQ", b, at); at += 12; l.append((o, k))
+    l.sort(); return l, (at + align - 1) // align * align
+for url, size, _ in re.findall(r'\("(https://huggingface.co/[^"]+)", ([\d_]+), "([0-9a-f]{64})"\)', open("launcher/src/asisten/engine.rs").read()):
+    if "E4B" not in url or "mmproj" in url or "mtp" in url.lower(): continue
+    try: l, start = held(url); e = [o for o, _ in l][1:] + [int(size) - start]; per = sum(b - o for (o, k), b in zip(l, e) if "per_layer_token_embd" in k); print("  ", url.split("/")[-1], round((int(size) - start) / 1e6), "in all,", round((int(size) - start - per) / 2**20), "MiB read")
+    except Exception as x: print("  ", url, repr(x))
 print("== which revision still has it")
 for repo in sorted(set(re.findall(r"huggingface.co/([^/]+/[^/]+)/resolve/[^/]+/", open("launcher/src/asisten/engine.rs").read()))):
     want = {p: s for p, s in re.findall(rf'{re.escape(repo)}/resolve/[^/]+/([^"]+)", [\d_]+, "([0-9a-f]+)"', open("launcher/src/asisten/engine.rs").read())}

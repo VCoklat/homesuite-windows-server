@@ -167,6 +167,21 @@ pub static PACKS: &[Pack] = &[
             ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/mmproj-F16.gguf", 990_373_568, "6bc77b7ac2b62cf61bc86757605e45e39f6345373f0a6b76cc5b1ed97f2e233e"),
         ],
     },
+    // the same, pressed smaller by AtomicChat: as good in the trial (build/asisten/uji.txt)
+    Pack {
+        id: "nemotron-bolt-e4b-kecil",
+        name: "Nemotron 3.5 Bolt E4B, versi kecil",
+        about: "Nemotron yang dipadatkan (IQ4_XS): hampir seteliti yang besar, dan lebih longgar di kartu grafis 4 GB. Bisa melihat gambar",
+        card: 3150,
+        reads: 2600,
+        ram: 0,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/0a56066026514e99eaca8d72c7a2aa7486308d4b/NVIDIA-Nemotron-3.5-Bolt-E4B-AD-IQ4_XS.gguf", 4_480_775_456, "9522209ad6d3e43c767a778c92c1ef4c836dc1b7155202af60e17dbdfa6067b9"),
+            ("https://huggingface.co/nerun/Nemotron-3.5-Bolt-E4B-MTP-Drafter-GGUF/resolve/8257b4650a422f63f61705566887bc852ad2331f/Nemotron-3.5-Bolt-E4B-MTP-Q8_0.gguf", 98_674_208, "ee04f06471f441ce7ea58457f27d2b0cae6465d956460ed72fe5acf77ae97d7c"),
+            ("https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/0a56066026514e99eaca8d72c7a2aa7486308d4b/mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf", 990_373_664, "0035614a946f6a2a3030f54d1745552a787acec3ece6f54739d87124008490ed"),
+        ],
+    },
     Pack {
         id: "gemma4-e2b",
         name: "Gemma 4 E2B",
@@ -1324,11 +1339,10 @@ impl Engine {
     pub fn measure(&self, id: &str) -> Result<f64, String> {
         self.set(|s| s.alone.retain(|a| a != id));
         let mut speed = self.measured(id)?;
-        let helped = self
-            .packs
-            .iter()
-            .find(|p| p.id == id)
-            .is_some_and(|p| p.files.iter().any(|f| f.0.contains("/mtp-")));
+        let helped = self.packs.iter().find(|p| p.id == id).is_some_and(|p| {
+            let mut l = Engine::files_of(p).into_iter();
+            l.any(|f| name_of(&f.0).starts_with("mtp-") && self.dir.join(&f.0).is_file())
+        });
         if helped {
             self.set(|s| s.alone.push(id.into()));
             self.stop();

@@ -23,6 +23,7 @@
 
 - **Pencari makna baru:** jawaban yang benar ada di urutan pertama pada 83% pertanyaan uji bahasa Indonesia, sebelumnya 64%, dan unduhannya 76 MB. Model lama dihapus sendiri setelah yang baru bekerja.
 - **Mengingat jalan pikirannya di antara langkah** saat memakai beberapa alat berturut-turut, tidak memikirkan semuanya dari awal lagi.
+- **Nemotron versi kecil** bisa dipilih di daftar model: hampir seteliti yang besar, dengan berkas utama 4,5 GB, bukan 5,1 GB.
 - **Tugas latar menunggu** saat kartu grafis terlalu panas (84 derajat ke atas).
 - **Kode OTP, kata sandi, dan kunci disamarkan** sebelum teks dikirim ke AI online.
 - **Unduhan Qwen4 35B diperbaiki:** alamat berkasnya berubah di pembuatnya, sehingga gagal di 0.13.0.
