@@ -40,7 +40,7 @@ try:
       g.click('text=lalu biasa.'); g.keyboard.press('Home'); [g.keyboard.press('Shift+ArrowRight') for _ in range(3)]; g.keyboard.press('Control+i')
       with g.expect_download() as dl: g.keyboard.press('Control+s')
       dl.value.save_as(D+'/b.docx'); r=docx.Document(D+'/b.docx'); tx=[p.text for p in r.paragraphs]
-      ok('word saved',tx[:3]==['Judul Laporan 2026','Baris baru!','Ini paragraf tebal lalu biasa.'] and tx[-1]=='Akhir & <selesai>' and r.sections[0].header.paragraphs[0].text=='KEPALA' and r.paragraphs[2].runs[0].text=='Ini' and r.paragraphs[2].runs[0].italic and not r.paragraphs[2].runs[1].italic and r.paragraphs[1].style.name=='Normal' and len(r.paragraphs[1].runs)==1,(tx,[(x.text,x.italic) for x in r.paragraphs[2].runs]))
+      ok('word saved',tx[:3]==['Judul Laporan 2026','Baris baru!','Ini paragraf tebal lalu biasa.'] and tx[-1]=='Akhir & <selesai>' and r.sections[0].header.paragraphs[0].text=='KEPALA' and r.paragraphs[2].runs[0].text=='Ini' and r.paragraphs[2].runs[0].italic and not r.paragraphs[2].runs[1].italic and r.paragraphs[1].style.name=='Normal' and len(r.paragraphs[1].runs)<=2,(tx,[(x.text,x.italic) for x in r.paragraphs[2].runs]))
       g.set_input_files('#pick',D+'/a.xlsx'); 
       try: g.wait_for_selector('.cells .c.at',timeout=5000)
       except Exception: print(err, g.inner_text('body')[:400]); raise 

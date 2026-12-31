@@ -58,9 +58,21 @@ pub struct Call {
     pub args: Value,
 }
 
+/// The turn in which it took tools, as it goes back to it. With what it thought, or it thinks all of that again after
+/// every tool.
+pub fn took(said: &Said, calls: &[Value]) -> Value {
+    let mut m = json!({"role": "assistant", "content": said.text, "tool_calls": calls});
+    if !said.thought.is_empty() && std::env::var("ASISTEN_LUPA_PIKIR").is_err() {
+        m["reasoning_content"] = json!(said.thought);
+    }
+    m
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Said {
     pub text: String,
+    /// what the AI on the PC thought before it took a tool: it gets that back with what the tool brought
+    pub thought: String,
     pub calls: Vec<Call>,
     /// the room ran out before it had finished
     pub cut: bool,
@@ -238,6 +250,7 @@ fn ask_in_form(
     // (a test of the speed has it write on, whatever it is)
     let watch = form.is_empty() && body["ignore_eos"] != true;
     let mut looked = 0;
+    let keep = mind.local;
     let mut read = |line: &str, said: &mut Said| -> Result<bool, String> {
         let Some(d) = line.strip_prefix("data:") else {
             return Ok(true);
@@ -280,6 +293,9 @@ fn ask_in_form(
         } else if delta["reasoning_content"].is_string() || delta["reasoning"].is_string() {
             first.get_or_insert_with(Instant::now);
             bits += 1;
+            if let Some(t) = delta["reasoning_content"].as_str().filter(|_| keep) {
+                said.thought.push_str(t);
+            }
             on(Bit::Thinking);
         }
         for t in delta["tool_calls"].as_array().into_iter().flatten() {

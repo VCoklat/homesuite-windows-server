@@ -6,10 +6,13 @@
 # gemma4-e2b+pikir300
 # "+biasa": without thinking
 # gemma4-e2b+biasa
-nemotron-bolt-e4b
-luar nemotron-iq4 AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-AD-IQ4_XS.gguf AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf
-luar lfm3-vl-2b LiquidAI/LFM3-VL-2B-GGUF LFM3-VL-2B-Q4_K_M.gguf LiquidAI/LFM3-VL-2B-GGUF mmproj-LFM3-VL-2B-F16.gguf
-# gemma4-e4b
+# "+lupa" (last): what it thought is not given back to it after a tool
+gemma4-e4b
+gemma4-e4b+lupa
+gemma4-e2b+pikir300
+gemma4-e2b+pikir300+lupa
+# luar nemotron-iq4 AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-AD-IQ4_XS.gguf AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf
+# luar lfm3-vl-2b LiquidAI/LFM3-VL-2B-GGUF LFM3-VL-2B-Q4_K_M.gguf LiquidAI/LFM3-VL-2B-GGUF mmproj-LFM3-VL-2B-F16.gguf
 # luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
 # luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
 # luar qwen35-4b unsloth/Qwen3.5-4B-GGUF Qwen3.5-4B-UD-Q4_K_XL.gguf
@@ -27,3 +30,6 @@ luar lfm3-vl-2b LiquidAI/LFM3-VL-2B-GGUF LFM3-VL-2B-Q4_K_M.gguf LiquidAI/LFM3-VL
 # "NILAI BALAS": messages written from a few words, and proposed answers (launcher/src/asisten/balas-uji.json)
 # 30 December 2026, tasks with tools (of 30) / notes from chats (now of 41) / replies (of 12): gemma4-e2b thinking 22 / 38 / 10,
 # without 13 14 / 35 34 / 9 9; nemotron-bolt-e4b 26 27 / 40 40 / 11 10
+# 31 December 2026, tasks (of 32) / notes (of 41) / replies (of 12): gemma4-e2b 23 / 41 / 10, +pikir300 25 25 / 36 38 / 10 11, +pikir128
+# 18 18 / 36 36 / 10 10; nemotron-bolt-e4b 30 30 / 40 40 / 11 10, its IQ4_XS from AtomicChat 30 29 / 40 40 / 11 11 (and quicker);
+# lfm3-vl-2b 14 16 / 12 14 / 5 6

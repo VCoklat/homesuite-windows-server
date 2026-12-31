@@ -957,7 +957,12 @@ impl Engine {
                 "-c",
                 "16384",
                 "--cache-ram",
-                if much { "2048" } else { "1024" },
+                match much {
+                    // a mixture fills the PC's memory by itself
+                    _ if mixed => "256",
+                    true => "2048",
+                    false => "1024",
+                },
             ])
             // a quarter of an hour unused: its memory goes back
             .args(["--sleep-idle-seconds", "900"]);

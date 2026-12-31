@@ -896,7 +896,7 @@ extern "system" {
 
 /// How hot Nvidia's card is, and whether it runs slower for it, from the library that comes with its driver (what
 /// nvidia-smi asks too). None: another card, or a driver that does not tell.
-fn heat() -> Option<(u32, bool)> {
+pub fn heat() -> Option<(u32, bool)> {
     type Card = *mut std::ffi::c_void;
     static LIB: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
     let lib = *LIB.get_or_init(|| {

@@ -2363,15 +2363,16 @@ impl Asisten {
         let mut room_for = ctx - ctx / 8 - tokens(&json!(tools));
         let mut rules = self.rules(knows, secret);
         rules.push_str(&self.aids_told(knows && !secret));
+        // what only this question needs stands behind it: the beginning stays the same, and is not read again
+        let mut aside = String::new();
         if knows && !secret {
             let l = self.with(|d| super::ways::asked_about(&d.ways, asked));
             if !l.is_empty() {
-                rules.push_str(&format!("\n\nCHAT {} DENGAN MEREKA:\n{l}", self.person()));
+                aside = format!("\n\n[CHAT {} DENGAN MEREKA:\n{l}]", self.person());
             }
         }
         if asks_who_made_it(asked) {
-            rules.push_str("\n\n");
-            rules.push_str(MAKER);
+            aside.push_str(&format!("\n\n[{}]", MAKER.trim()));
         }
         let mut msgs = vec![json!({"role": "system", "content": rules})];
         msgs.extend(self.said(room, room_for, mind.local, knows).await?);
@@ -2391,6 +2392,7 @@ impl Asisten {
             .map(|m| without_times(&words_of(m)))
             .collect::<Vec<_>>()
             .join("\n");
+        add(msgs.last_mut(), &aside);
         if let Some(t) = hint(asked, |n| has(&tools, n)).filter(|_| mind.local) {
             add(msgs.last_mut(), t);
         }
@@ -2583,7 +2585,7 @@ impl Asisten {
                 .iter()
                 .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.args.to_string()}}))
                 .collect();
-            msgs.push(json!({"role": "assistant", "content": said.text, "tool_calls": calls}));
+            msgs.push(super::llm::took(&said, &calls));
             for c in &said.calls {
                 used.push(c.name.clone());
                 let what = doing(&c.name, &c.args);

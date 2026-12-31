@@ -98,7 +98,8 @@ jobs:
           MATA_REPO: ${{ matrix.model.mata_repo }}
           MATA: ${{ matrix.model.mata }}
         run: |
-          chmod +x HomeSuite-Server; id=${NAMA%+biasa}; [ "$id" = "$NAMA" ] || export ASISTEN_PIKIR=0
+          chmod +x HomeSuite-Server; id=${NAMA%+lupa}; [ "$id" = "$NAMA" ] || export ASISTEN_LUPA_PIKIR=1
+          biasa=${id%+biasa}; [ "$biasa" = "$id" ] || export ASISTEN_PIKIR=0; id=$biasa
           case "$id" in *+pikir*) export ASISTEN_PIKIR=${id#*+pikir}; id=${id%+pikir*};; esac
           # large models need more than the 16 GB of these machines
           sudo fallocate -l 12G /mnt/tukar && sudo chmod 600 /mnt/tukar && sudo mkswap -q /mnt/tukar && sudo swapon /mnt/tukar; free -g; df -h . /mnt
