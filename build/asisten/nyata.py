@@ -254,6 +254,12 @@ for k in range(TIMES):
     say("siapa presiden Indonesia sekarang?", "(?i)prabowo")
 say("laptopku kok berat ya, ada yang bisa dimatikan?", r"(?i)prosesor|\bram\b|memori|cpu|#laptop")
 
+# ---- what it knows changes in the middle of a talk: how much is read again for the next question ("tokens read" in the log)
+say("ingat ya, aku alergi udang", "(?i)udang|ingat|catat")
+say("menurutmu aku cocoknya makan siang apa hari ini? sebutkan dua saja", None, seconds=500)
+say("catat rapat proposal hari Senin jam 9", "(?i)rapat|catat")
+say("aku boleh makan tempura udang nggak?", "(?i)alergi|jangan|hindari|tidak")
+
 # ---- in his name, after a yes
 say("kirim WA ke Pak Andi, bilang aku telat 10 menit besok", "Boleh saya kirim")
 before = len(andi.shown(chat))
