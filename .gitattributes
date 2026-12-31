@@ -1,0 +1,3 @@
+# What is built into the program (include_str!) has the same line ends everywhere. With Windows' own, the places for the
+# memory, the calendar and the agenda in the assistant's rules (bicara.txt) were not found there, and it never saw them.
+launcher/src/** text=auto eol=lf

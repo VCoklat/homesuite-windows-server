@@ -258,7 +258,7 @@ say("laptopku kok berat ya, ada yang bisa dimatikan?", r"(?i)prosesor|\bram\b|me
 say("ingat ya, aku alergi udang", "(?i)udang|ingat|catat")
 say("menurutmu aku cocoknya makan siang apa hari ini? sebutkan dua saja", None, seconds=500)
 say("catat rapat proposal hari Senin jam 9", "(?i)rapat|catat")
-say("aku boleh makan tempura udang nggak?", "(?i)alergi|jangan|hindari|tidak")
+say("aku boleh makan tempura udang nggak?", r"(?i)(kamu|kau|karena|mengingat|punya).{0,20}alergi (sama |terhadap )?udang")
 
 # ---- in his name, after a yes
 say("kirim WA ke Pak Andi, bilang aku telat 10 menit besok", "Boleh saya kirim")

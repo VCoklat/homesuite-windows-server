@@ -3485,6 +3485,16 @@ mod tests {
             !rules.contains("KAMU INGAT TENTANG")
                 && notes.starts_with("YANG KAMU INGAT TENTANG Dedy")
         );
+        // each place is filled in, on every system
+        assert!(
+            notes.contains("Dedy:\n- a\n") && notes.contains("(belum ada)"),
+            "{notes}"
+        );
+        assert!(!format!("{rules}{notes}{LEARN}{TOOLS}").contains('\r'));
+        assert!(
+            !format!("{rules}{notes}").contains(['{', '}']),
+            "{rules}{notes}"
+        );
     }
 
     #[test]
