@@ -2494,6 +2494,10 @@ impl Asisten {
             };
             if mind.local {
                 self.engine.read_at(said.reading);
+                println!(
+                    "step {round}: {} tokens read, {} known already",
+                    said.fresh, said.known
+                );
             }
             settle(&mut said, &tools);
             if tells() {

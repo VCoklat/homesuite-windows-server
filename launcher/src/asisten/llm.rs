@@ -82,6 +82,9 @@ pub struct Said {
     /// tokens a second: written, and read
     pub speed: f64,
     pub reading: f64,
+    /// how much of the talk was read for this answer, and how much was still known from the one before (tokens)
+    pub fresh: u64,
+    pub known: u64,
 }
 
 pub enum Bit<'a> {
@@ -328,6 +331,8 @@ fn ask_in_form(
         if let Some(s) = t["predicted_per_second"].as_f64() {
             said.speed = s;
             // a few words after a long talk that it still knows tell nothing about its speed
+            said.fresh = t["prompt_n"].as_u64().unwrap_or(0);
+            said.known = t["cache_n"].as_u64().unwrap_or(0);
             let much = t["prompt_n"].as_u64().map_or(true, |n| n >= 300);
             said.reading = t["prompt_per_second"]
                 .as_f64()
