@@ -14,7 +14,7 @@
 
 ### Lebih ringan di PC
 
-- **Mesin AI ditutup setelah 20 menit menganggur,** supaya kartu grafisnya bisa beristirahat. Pertanyaan berikutnya menyalakannya lagi.
+- **Mesin AI ditutup setelah 20 menit menganggur,** supaya kartu grafisnya bisa beristirahat. Pertanyaan berikutnya menyalakannya lagi dengan sendirinya.
 - **Mesin NVIDIA untuk kartu lama membaca dalam potongan lebih besar.** Batas yang dulu dibuat untuk Vulkan tidak lagi berlaku untuknya.
 - **Browser tersembunyi VH AI tidak memakai kartu grafis.**
 - **VH Tube tidak lagi menghitung ulang kata sandi** untuk setiap gambar dan skrip.
