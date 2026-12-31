@@ -25,12 +25,12 @@ for repo in ("minishlab/blink-multilingual-64M", "minishlab/blink-multilingual-6
         if not p.startswith("."): print("  ", p, x["size"], (x.get("lfs") or {}).get("oid", ""))
 print("== what PACKS names, and what is there now")
 for url, size, sha in re.findall(r'\("(https://huggingface.co/[^"]+)", ([\d_]+), "([0-9a-f]{64})"\)', open("launcher/src/asisten/engine.rs").read()):
-    repo, path = re.match(r"https://huggingface.co/([^/]+/[^/]+)/resolve/main/(.+)", url).groups()
+    repo, path = re.match(r"https://huggingface.co/([^/]+/[^/]+)/resolve/[^/]+/(.+)", url).groups()
     x = files(repo).get(path)
     print("  ", "same" if x and x["lfs"]["oid"] == sha else f"CHANGED {x and (x['size'], x['lfs']['oid'])}", path)
 print("== which revision still has it")
-for repo in sorted(set(re.findall(r"huggingface.co/([^/]+/[^/]+)/resolve/main/", open("launcher/src/asisten/engine.rs").read()))):
-    want = {p: s for p, s in re.findall(rf'{re.escape(repo)}/resolve/main/([^"]+)", [\d_]+, "([0-9a-f]+)"', open("launcher/src/asisten/engine.rs").read())}
+for repo in sorted(set(re.findall(r"huggingface.co/([^/]+/[^/]+)/resolve/[^/]+/", open("launcher/src/asisten/engine.rs").read()))):
+    want = {p: s for p, s in re.findall(rf'{re.escape(repo)}/resolve/[^/]+/([^"]+)", [\d_]+, "([0-9a-f]+)"', open("launcher/src/asisten/engine.rs").read())}
     for c in json.loads(get(f"{HF}api/models/{repo}/commits/main?limit=40")):
         try: l = {x["path"]: (x.get("lfs") or {}).get("oid") for x in json.loads(get(f"{HF}api/models/{repo}/tree/{c['id']}?recursive=true"))}
         except Exception as e: continue

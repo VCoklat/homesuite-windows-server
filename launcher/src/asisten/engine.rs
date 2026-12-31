@@ -117,6 +117,7 @@ pub struct Pack {
     pub ram: u32,
     /// is only fetched when the person asks for it on the page
     pub asked: bool,
+    /// (at a fixed revision: the one that is newest there may be another file tomorrow, which then counts as broken)
     /// its files: the address, how many bytes, and their SHA-256. The one with "mmproj" in its name are its eyes; "mtp"
     /// is a small helper that guesses the next words, which the model then only has to check: the same text, sooner
     pub files: &'static [(&'static str, u64, &'static str)],
@@ -133,9 +134,9 @@ pub static PACKS: &[Pack] = &[
         ram: 24,
         asked: true,
         files: &[
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 11_876_524_128, "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", 11_520_258_240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
-            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf", 899_283_200, "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/000278c8a722447ea7b509cf2e36d154dba41f2b/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 11_876_524_128, "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/000278c8a722447ea7b509cf2e36d154dba41f2b/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf", 11_520_258_240, "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"),
+            ("https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/000278c8a722447ea7b509cf2e36d154dba41f2b/mmproj-F16.gguf", 899_283_200, "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"),
         ],
     },
     Pack {
@@ -147,9 +148,9 @@ pub static PACKS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 4_215_695_776, "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"),
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 990_372_672, "6a255159ee4b01b304f633a57f017dd7d5a69d30fff52abb2614bf0813cef034"),
-            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/mtp-gemma-4-E4B-it.gguf", 59_678_016, "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605"),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 4_215_695_776, "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mmproj-F16.gguf", 990_372_672, "6a255159ee4b01b304f633a57f017dd7d5a69d30fff52abb2614bf0813cef034"),
+            ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mtp-gemma-4-E4B-it.gguf", 59_678_016, "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605"),
         ],
     },
     Pack {
@@ -161,8 +162,9 @@ pub static PACKS: &[Pack] = &[
         ram: 0,
         asked: true,
         files: &[
-            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/main/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf", 5_060_482_240, "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6"),
-            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/main/mmproj-F16.gguf", 990_373_568, "6bc77b7ac2b62cf61bc86757605e45e39f6345373f0a6b76cc5b1ed97f2e233e"),
+            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf", 5_060_482_240, "84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6"),
+            ("https://huggingface.co/nerun/Nemotron-3.5-Bolt-E4B-MTP-Drafter-GGUF/resolve/8257b4650a422f63f61705566887bc852ad2331f/Nemotron-3.5-Bolt-E4B-MTP-Q8_0.gguf", 98_674_208, "ee04f06471f441ce7ea58457f27d2b0cae6465d956460ed72fe5acf77ae97d7c"),
+            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/mmproj-F16.gguf", 990_373_568, "6bc77b7ac2b62cf61bc86757605e45e39f6345373f0a6b76cc5b1ed97f2e233e"),
         ],
     },
     Pack {
@@ -174,9 +176,9 @@ pub static PACKS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf", 2_620_370_976, "e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889"),
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mmproj-F16.gguf", 985_654_080, "13c8966d1635d02e6727f27402880614906fa291850c07feda18dbcddf2291b6"),
-            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/main/mtp-gemma-4-E2B-it.gguf", 59_235_648, "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf", 2_620_370_976, "e531007218dfab990486a5de7676a6932d6ea8dea233d1f698d7c21cf8a16889"),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/mmproj-F16.gguf", 985_654_080, "13c8966d1635d02e6727f27402880614906fa291850c07feda18dbcddf2291b6"),
+            ("https://huggingface.co/unsloth/gemma-4-E2B-it-qat-GGUF/resolve/66a399f68ddd113b06dff02fca9523e55465d11d/mtp-gemma-4-E2B-it.gguf", 59_235_648, "586f2460b909008640981ec34060aa864e03c144fbabfb3173c4335087e4aae0"),
         ],
     },
 ];
@@ -192,8 +194,8 @@ pub static EARS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/Qwen3-ASR-1.7B-Q8_0.gguf", 2_165_035_232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 355_709_376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/Qwen3-ASR-1.7B-Q8_0.gguf", 2_165_035_232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 355_709_376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883"),
         ],
     },
     Pack {
@@ -205,8 +207,8 @@ pub static EARS: &[Pack] = &[
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/Qwen3-ASR-0.6B-Q8_0.gguf", 804_749_536, "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d"),
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/main/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 214_392_544, "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/Qwen3-ASR-0.6B-Q8_0.gguf", 804_749_536, "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d"),
+            ("https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF/resolve/b98bf4381df3b400b929dcaff0dc83b6dafe221b/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", 214_392_544, "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d"),
         ],
     },
 ];
@@ -505,6 +507,8 @@ impl Engine {
                     // "mmproj-F16.gguf" is called that for every model
                     if name.starts_with("mmproj-F16") {
                         PathBuf::from(format!("mmproj-{}.gguf", p.id))
+                    } else if name.contains("-MTP-") {
+                        PathBuf::from(format!("mtp-{}.gguf", p.id))
                     } else {
                         PathBuf::from(name)
                     },
@@ -521,7 +525,8 @@ impl Engine {
         match self.packs.iter().find(|p| p.id == id) {
             Some(p) => Engine::files_of(p)
                 .iter()
-                .all(|f| self.dir.join(&f.0).is_file()),
+                // it works without its small helper, as one does that was fetched before there was any
+                .all(|f| self.dir.join(&f.0).is_file() || name_of(&f.0).starts_with("mtp-")),
             None => self
                 .own()
                 .iter()
@@ -880,6 +885,7 @@ impl Engine {
         let file = |n: &str| name_of(Path::new(n));
         let of = |w: &str| name.iter().find(|n| file(n).to_lowercase().contains(w));
         let (eyes, quick) = (of("mmproj"), of("mtp-"));
+        let quick = quick.filter(|q| self.dir.join(q).is_file());
         let main = name
             .iter()
             .find(|n| !helper(&file(n)))

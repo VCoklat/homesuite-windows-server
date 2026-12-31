@@ -1,7 +1,10 @@
 //! What a text is about, as 256 numbers, so that an Indonesian question finds a page in English. The model is no network:
-//! a list of half a million pieces of words, each with its numbers (potion-multilingual-128M by Minish Lab, MIT, made from
-//! BAAI/bge-m3). A text's numbers are the average of its pieces'. It is fetched once, when the person asks for it, and
-//! kept here a quarter of its size: one byte a number, read from the disk piece by piece, so it takes little memory.
+//! a list of a quarter of a million pieces of words, each with its numbers (blink-multilingual-64M by Minish Lab, MIT). A
+//! text's numbers are the average of its pieces'. It is fetched once, when the person asks for it: one byte a number, read
+//! from the disk piece by piece, so it takes little memory.
+//!
+//! Before it was potion-multilingual-128M, seven times the download: of 565 Indonesian questions (TyDi QA) 64 % had the
+//! right one of 514 pages first, now 83 % (build/banding/makna.py).
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -10,34 +13,37 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use unicode_normalization::UnicodeNormalization;
 
 pub const DIM: usize = 256;
-const FROM: &str = "https://huggingface.co/minishlab/potion-multilingual-128M/resolve/73908c3438cf03b6a01bcb9611d62b23d0726f08/";
+const FROM: &str = "https://huggingface.co/minishlab/blink-multilingual-64M-int8/resolve/6221f95907a4522e78e9e7663ec65bf86edcffa7/";
 /// name, bytes, SHA-256
 const FILES: [(&str, u64, &str); 2] = [
     (
         "tokenizer.json",
-        18_616_131,
-        "19f1909063da3cfe3bd83a782381f040dccea475f4816de11116444a73e1b6a1",
+        11_647_800,
+        "ef35c27d219591f17dede1e0c14f4c5b9ccf5240faad4b1bb24bcbf51470b97d",
     ),
     (
         "model.safetensors",
-        512_361_560,
-        "14b5eb39cb4ce5666da8ad1f3dc6be4346e9b2d601c073302fa0a31bf7943397",
+        64_000_088,
+        "728507cfe6788644c6186c18d883c3804468cd14fa317d938a596c12b34df88d",
     ),
 ];
 pub const SIZE: u64 = FILES[0].1 + FILES[1].1;
-const MARK: &[u8; 8] = b"HSMAKNA1";
+const MARK: &[u8; 8] = b"HSMAKNA2";
+/// what was worked out with another model says nothing beside this one's numbers
+pub const KIND: u64 = 2;
+/// stands before a word that is looked for in the text as it is, before anything else (Chinese and Japanese ones)
+const WHOLE: char = '\u{1}';
+/// a longer word is cut there
+const LONG: usize = 100;
 
 pub struct Meaning {
     /// the pieces in the order of their letters: where each begins in `letters`
     starts: Vec<u32>,
     letters: Vec<u8>,
-    /// how likely each is, and which row of numbers is its own
-    likely: Vec<f32>,
+    /// which row of numbers is its own
     row: Vec<u32>,
-    least: f32,
     rows: Mutex<File>,
     /// where the rows begin in the file
     from: u64,
@@ -62,24 +68,20 @@ impl Meaning {
         let mut f = BufReader::new(File::open(file).map_err(bad)?);
         let mut mark = [0u8; 8];
         f.read_exact(&mut mark).map_err(bad)?;
-        let head = numbers(&mut f, 2, u32::from_le_bytes).map_err(bad)?;
-        let (n, long) = (head[0] as usize, head[1] as usize);
-        let from = 16 + n as u64 * 12 + 4 + long as u64;
-        if &mark != MARK || whole != from + n as u64 * (DIM as u64 + 4) {
+        let head = numbers(&mut f, 3, u32::from_le_bytes).map_err(bad)?;
+        let (n, long, rows) = (head[0] as usize, head[1] as usize, u64::from(head[2]));
+        let from = 20 + n as u64 * 8 + 4 + long as u64;
+        if &mark != MARK || whole != from + rows * DIM as u64 {
             return Err("filenya tidak utuh".into());
         }
-        let likely = numbers(&mut f, n, f32::from_le_bytes).map_err(bad)?;
         let row = numbers(&mut f, n, u32::from_le_bytes).map_err(bad)?;
         let starts = numbers(&mut f, n + 1, u32::from_le_bytes).map_err(bad)?;
         let mut letters = vec![0u8; long];
         f.read_exact(&mut letters).map_err(bad)?;
-        let least = likely.iter().copied().fold(0.0, f32::min);
         Ok(Meaning {
             starts,
             letters,
-            likely,
             row,
-            least,
             rows: Mutex::new(f.into_inner()),
             from,
         })
@@ -89,70 +91,93 @@ impl Meaning {
         &self.letters[self.starts[i] as usize..self.starts[i + 1] as usize]
     }
 
-    /// the likeliest way to put the text together from the pieces: their rows. What no piece has is left out.
+    /// the longest piece that `text` begins with, looked for behind `before`: how many bytes of it, and its row
+    fn longest(&self, before: &str, text: &str) -> Option<(usize, u32)> {
+        // all pieces that begin like the letters so far stand side by side: fewer with each letter
+        let (mut lo, mut hi) = (0, self.row.len());
+        let mut w = Vec::with_capacity(32);
+        let mut narrow = |w: &[u8]| {
+            let cmp = |k: usize| {
+                let p = self.piece(k);
+                p[..p.len().min(w.len())].cmp(w)
+            };
+            lo = first(lo, hi, |k| cmp(k).is_ge());
+            hi = first(lo, hi, |k| cmp(k).is_gt());
+            (lo < hi).then_some(lo)
+        };
+        if !before.is_empty() {
+            w.extend(before.as_bytes());
+            narrow(&w)?;
+        }
+        let mut best = None;
+        for (i, c) in text.char_indices() {
+            let to = i + c.len_utf8();
+            w.extend(&text.as_bytes()[i..to]);
+            let Some(k) = narrow(&w) else { break };
+            if self.piece(k) == w {
+                best = Some((to, self.row[k]));
+            }
+        }
+        best
+    }
+
+    /// The rows of the pieces that a text is put together from, as the model's own tokenizer has them: from the left the
+    /// longest that fits. A word that cannot be put together is left out as a whole.
     fn pieces(&self, text: &str) -> Vec<u32> {
-        let t = tidy(text);
-        let b = t.as_bytes();
-        // for each place: the best way there, where its last piece begins, and that piece's row
-        let mut best: Vec<(f32, usize, Option<u32>)> = vec![(f32::MIN, 0, None); b.len() + 1];
-        best[0].0 = 0.0;
-        for (at, c) in t.char_indices() {
-            let so_far = best[at].0;
-            if so_far == f32::MIN {
-                continue;
-            }
-            // all pieces that begin like the letters from here on stand side by side: fewer with each letter
-            let (mut lo, mut hi) = (0, self.row.len());
-            let mut alone = false;
-            for (i, c) in t[at..].char_indices() {
-                let to = at + i + c.len_utf8();
-                let w = &b[at..to];
-                let cmp = |k: usize| {
-                    let p = self.piece(k);
-                    p[..p.len().min(w.len())].cmp(w)
-                };
-                lo = first(lo, hi, |k| cmp(k).is_ge());
-                hi = first(lo, hi, |k| cmp(k).is_gt());
-                if lo == hi {
-                    break;
-                }
-                if self.piece(lo) == w {
-                    alone |= i == 0;
-                    let s = so_far + self.likely[lo];
-                    if s > best[to].0 {
-                        best[to] = (s, at, Some(self.row[lo]));
-                    }
-                }
-            }
-            let next = at + c.len_utf8();
-            let s = so_far + self.least - 10.0;
-            if !alone && s > best[next].0 {
-                best[next] = (s, at, None);
+        let mut out = vec![];
+        // the words that count as they stand; what is between them goes the usual way
+        let (mut at, mut from) = (0, 0);
+        while let Some(c) = text[at..].chars().next() {
+            let whole = (c as u32 >= 0x3040)
+                .then(|| self.longest(WHOLE.encode_utf8(&mut [0; 4]), &text[at..]))
+                .flatten();
+            if let Some((long, row)) = whole {
+                self.usual(&text[from..at], &mut out);
+                out.push(row);
+                at += long;
+                from = at;
+            } else {
+                at += c.len_utf8();
             }
         }
-        let (mut out, mut at) = (vec![], b.len());
-        while at > 0 {
-            out.extend(best[at].2);
-            at = best[at].1;
-        }
-        out.reverse();
+        self.usual(&text[from..], &mut out);
         out
+    }
+
+    fn usual(&self, text: &str, out: &mut Vec<u32>) {
+        for word in tidy(text).split(' ').filter(|w| !w.is_empty()) {
+            let mut rest = word;
+            while !rest.is_empty() {
+                let cut = rest.char_indices().nth(LONG).map_or(rest.len(), |c| c.0);
+                let (part, more) = rest.split_at(cut);
+                rest = more;
+                let (had, mut at) = (out.len(), 0);
+                while at < part.len() {
+                    let before = if at == 0 { "" } else { "##" };
+                    let Some((long, row)) = self.longest(before, &part[at..]) else {
+                        out.truncate(had);
+                        break;
+                    };
+                    out.push(row);
+                    at += long;
+                }
+            }
+        }
     }
 
     /// what the text is about; nothing if no word of it is known
     pub fn of(&self, text: &str) -> Option<[f32; DIM]> {
         let l = self.pieces(text);
         let mut sum = [0f32; DIM];
-        let mut b = [0u8; DIM + 4];
+        let mut b = [0u8; DIM];
         {
             let mut f = self.rows.lock().unwrap();
             for r in &l {
                 f.seek(SeekFrom::Start(self.from + u64::from(*r) * b.len() as u64))
                     .ok()?;
                 f.read_exact(&mut b).ok()?;
-                let by = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-                for (s, x) in sum.iter_mut().zip(&b[4..]) {
-                    *s += f32::from(*x as i8) * by;
+                for (s, x) in sum.iter_mut().zip(&b) {
+                    *s += f32::from(*x as i8);
                 }
             }
         }
@@ -190,43 +215,76 @@ fn first(mut lo: usize, mut hi: usize, holds: impl Fn(usize) -> bool) -> usize {
     lo
 }
 
-/// as the model's own tokenizer has it: signs stand alone, one space between words, "▁" for a space and before all
+/// as the model's own tokenizer has it: small letters, signs and Chinese letters stand alone, one space between words
 fn tidy(text: &str) -> String {
-    let mut spaced = String::with_capacity(text.len() * 2);
-    for c in text.nfkc() {
-        if c.is_ascii_punctuation() {
-            spaced.extend([' ', c, ' ']);
-        } else if c.is_control() {
-            spaced.push(' ');
-        } else if !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{feff}') {
-            spaced.push(c);
+    let mut out = String::with_capacity(text.len() + text.len() / 4);
+    for c in text.chars() {
+        if c.is_whitespace() {
+            out.push(' ');
+        } else if c.is_control() || unseen(c) {
+        } else if alone(c) {
+            out.extend([' ', c, ' ']);
+        } else {
+            out.extend(c.to_lowercase());
         }
     }
-    spaced.split_whitespace().map(|w| format!("▁{w}")).collect()
+    out
+}
+
+/// letters that show nothing
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{e000}'..='\u{f8ff}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{fffd}')
+}
+
+/// punctuation (Unicode's P, and all signs of ASCII), and Chinese letters
+fn alone(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(c, '¡' | '§' | '«' | '¶' | '·' | '»' | '¿' | '\u{37e}' | '\u{387}' | '\u{55a}'..='\u{55f}' | '\u{589}' | '\u{58a}'
+            | '\u{5be}' | '\u{5c0}' | '\u{5c3}' | '\u{5f3}' | '\u{5f4}' | '\u{60c}' | '\u{60d}' | '\u{61b}' | '\u{61d}'..='\u{61f}'
+            | '\u{66a}'..='\u{66d}' | '\u{6d4}' | '\u{964}' | '\u{965}' | '\u{970}' | '\u{e4f}' | '\u{e5a}' | '\u{e5b}'
+            | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{2043}' | '\u{2045}'..='\u{2051}' | '\u{2053}'..='\u{205e}'
+            | '\u{207d}' | '\u{207e}' | '\u{208d}' | '\u{208e}' | '\u{2308}'..='\u{230b}' | '\u{2329}' | '\u{232a}'
+            | '\u{2768}'..='\u{2775}' | '\u{27e6}'..='\u{27ef}' | '\u{2e00}'..='\u{2e2e}' | '\u{2e30}'..='\u{2e4f}'
+            | '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}' | '\u{3030}' | '\u{303d}'
+            | '\u{30a0}' | '\u{30fb}' | '\u{fe10}'..='\u{fe19}' | '\u{fe30}'..='\u{fe52}' | '\u{fe54}'..='\u{fe61}'
+            | '\u{ff01}'..='\u{ff03}' | '\u{ff05}'..='\u{ff0a}' | '\u{ff0c}'..='\u{ff0f}' | '\u{ff1a}' | '\u{ff1b}' | '\u{ff1f}'
+            | '\u{ff20}' | '\u{ff3b}'..='\u{ff3d}' | '\u{ff3f}' | '\u{ff5b}' | '\u{ff5d}' | '\u{ff5f}'..='\u{ff65}'
+            | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2ceaf}'
+            | '\u{2f800}'..='\u{2fa1f}')
 }
 
 /// From the model's own files to the one that is used here
 fn make(dir: &Path, to: &Path) -> Result<(), String> {
     #[derive(Deserialize)]
     struct Words {
-        vocab: Vec<(String, f64)>,
+        vocab: std::collections::HashMap<String, u32>,
+    }
+    #[derive(Deserialize)]
+    struct Whole {
+        id: u32,
+        content: String,
     }
     #[derive(Deserialize)]
     struct Tokenizer {
         model: Words,
+        #[serde(default)]
+        added_tokens: Vec<Whole>,
     }
     let bad = |e: std::io::Error| e.to_string();
     let t: Tokenizer = serde_json::from_reader(BufReader::new(
         File::open(dir.join(FILES[0].0)).map_err(bad)?,
     ))
     .map_err(|e| e.to_string())?;
-    // the first two stand for nothing
-    let mut l: Vec<(&[u8], f64, u32)> = (0u32..)
-        .zip(&t.model.vocab)
-        .map(|(i, (w, s))| (if i < 2 { &b""[..] } else { w.as_bytes() }, *s, i))
-        .collect();
-    l.sort_unstable_by_key(|x| (x.0, x.2));
-    let n = l.len();
+    // these stand for nothing
+    let none = |w: &str| ["[PAD]", "[UNK]"].contains(&w);
+    let whole = t.added_tokens.into_iter();
+    let whole = whole
+        .filter(|w| !none(&w.content))
+        .map(|w| (format!("{WHOLE}{}", w.content), w.id));
+    let words = t.model.vocab.into_iter().filter(|w| !none(&w.0));
+    let mut l: Vec<(String, u32)> = words.chain(whole).collect();
+    l.sort_unstable();
     let mut f = BufReader::with_capacity(1 << 20, File::open(dir.join(FILES[1].0)).map_err(bad)?);
     let mut head = [0u8; 8];
     f.read_exact(&mut head).map_err(bad)?;
@@ -234,7 +292,11 @@ fn make(dir: &Path, to: &Path) -> Result<(), String> {
     f.read_exact(&mut about).map_err(bad)?;
     let about: serde_json::Value = serde_json::from_slice(&about).map_err(|e| e.to_string())?;
     let e = &about["embeddings"];
-    if e["dtype"] != "F32" || e["shape"] != serde_json::json!([n, DIM]) || e["data_offsets"][0] != 0
+    let rows = e["shape"][0].as_u64().unwrap_or(0);
+    if e["dtype"] != "I8"
+        || e["shape"][1] != DIM
+        || e["data_offsets"][0] != 0
+        || l.iter().any(|w| u64::from(w.1) >= rows)
     {
         return Err("bentuk modelnya lain dari yang dikenal".into());
     }
@@ -243,13 +305,11 @@ fn make(dir: &Path, to: &Path) -> Result<(), String> {
     let long: usize = l.iter().map(|x| x.0.len()).sum();
     let mut put = |b: &[u8]| o.write_all(b).map_err(bad);
     put(MARK)?;
-    put(&(n as u32).to_le_bytes())?;
+    put(&(l.len() as u32).to_le_bytes())?;
     put(&(long as u32).to_le_bytes())?;
+    put(&(rows as u32).to_le_bytes())?;
     for x in &l {
-        put(&(x.1 as f32).to_le_bytes())?;
-    }
-    for x in &l {
-        put(&x.2.to_le_bytes())?;
+        put(&x.1.to_le_bytes())?;
     }
     let mut at = 0u32;
     put(&at.to_le_bytes())?;
@@ -258,18 +318,11 @@ fn make(dir: &Path, to: &Path) -> Result<(), String> {
         put(&at.to_le_bytes())?;
     }
     for x in &l {
-        put(x.0)?;
+        put(x.0.as_bytes())?;
     }
-    let mut row = [0u8; DIM * 4];
-    for _ in 0..n {
-        f.read_exact(&mut row).map_err(bad)?;
-        let mut v = [0f32; DIM];
-        for (x, c) in v.iter_mut().zip(row.chunks_exact(4)) {
-            *x = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
-        }
-        let by = v.iter().fold(0f32, |m, x| m.max(x.abs())).max(1e-9) / 127.0;
-        put(&by.to_le_bytes())?;
-        put(&v.map(|x| (x / by).round() as i8 as u8))?;
+    let n = std::io::copy(&mut f.take(rows * DIM as u64), &mut o).map_err(bad)?;
+    if n != rows * DIM as u64 {
+        return Err("filenya tidak utuh".into());
     }
     o.flush().map_err(bad)?;
     drop(o);
@@ -280,8 +333,8 @@ fn make(dir: &Path, to: &Path) -> Result<(), String> {
 pub fn fetch(to: &Path, got: &dyn Fn(u64) -> bool) -> Result<(), String> {
     let dir: PathBuf = to.with_extension("unduh");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if crate::util::free_disk(&dir).is_some_and(|f| f < 3_000_000_000) {
-        return Err("ruang disk kurang: perlu sekitar 3 GB kosong selama mengunduh".into());
+    if crate::util::free_disk(&dir).is_some_and(|f| f < 500_000_000) {
+        return Err("ruang disk kurang: perlu sekitar 500 MB kosong selama mengunduh".into());
     }
     let mut before = 0;
     for (name, size, sum) in FILES {
@@ -358,38 +411,44 @@ fn more(url: &str, file: &Path, have: u64, got: &dyn Fn(u64) -> bool) -> Result<
 pub mod tests {
     use super::*;
 
-    /// a small model of five words, in the form of the real one
+    /// a small model of a few words, in the form of the real one
     pub fn tiny(dir: &Path) -> PathBuf {
         let words = [
-            ("[PAD]", 0.0, 0),
-            ("[UNK]", 0.0, 0),
-            ("▁", -4.0, 3),
-            ("▁sel", -6.0, 1),
-            ("▁cell", -6.0, 1),
-            ("▁obat", -6.0, 2),
-            ("▁drug", -6.0, 2),
-            ("s", -5.0, 3),
-            ("▁ce", -5.5, 3),
+            ("[PAD]", 0),
+            ("[UNK]", 0),
+            ("?", 3),
+            ("sel", 1),
+            ("cell", 1),
+            ("obat", 2),
+            ("drug", 2),
+            ("##s", 3),
+            ("ce", 3),
+            ("細", 3),
+            ("細胞", 1),
         ];
         let d = dir.join("resmi");
         fs::create_dir_all(&d).unwrap();
-        let vocab: Vec<_> = words.iter().map(|w| (w.0, w.1)).collect();
+        let vocab: std::collections::HashMap<_, _> =
+            words.iter().zip(0..).map(|(w, i)| (w.0, i)).collect();
+        let added = [(0, "[PAD]"), (1, "[UNK]"), (10, "細胞")]
+            .map(|(id, w)| serde_json::json!({"id": id, "content": w}));
         fs::write(
             d.join("tokenizer.json"),
-            serde_json::json!({"model": {"type": "Unigram", "vocab": vocab}}).to_string(),
+            serde_json::json!({"model": {"type": "WordPiece", "vocab": vocab}, "added_tokens": added}).to_string(),
         )
         .unwrap();
-        let head = serde_json::json!({"embeddings": {"dtype": "F32", "shape": [words.len(), DIM], "data_offsets": [0, words.len() * DIM * 4]}}).to_string();
+        let head = serde_json::json!({"embeddings": {"dtype": "I8", "shape": [words.len(), DIM], "data_offsets": [0, words.len() * DIM]}}).to_string();
         let mut b = (head.len() as u64).to_le_bytes().to_vec();
         b.extend(head.as_bytes());
         for w in words {
-            for i in 0..DIM {
-                let x: f32 = if i == w.2 { 1.0 } else { 0.0 };
-                b.extend((if w.2 == 3 { x * 0.01 } else { x }).to_le_bytes());
-            }
+            b.extend((0..DIM).map(|i| match (i == w.1, w.1) {
+                (true, 3) => 1u8,
+                (true, _) => 100,
+                _ => 0,
+            }));
         }
         fs::write(d.join("model.safetensors"), b).unwrap();
-        let to = dir.join("makna.bin");
+        let to = dir.join("makna2.bin");
         make(&d, &to).unwrap();
         to
     }
@@ -399,54 +458,72 @@ pub mod tests {
         let d = std::env::temp_dir().join(format!("hs-makna-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         let m = Meaning::open(&tiny(&d)).unwrap();
-        // the likeliest pieces, a letter that no piece has, and nothing at all
-        assert_eq!(m.pieces("cells sel"), [4, 7, 3]);
-        assert_eq!(m.pieces("sel γ"), [3, 2]);
-        assert_eq!(tidy("  IFNγ/ﬁbro\n(BBB) ½"), "▁IFNγ▁/▁fibro▁(▁BBB▁)▁1⁄2");
-        assert!(m.of("").is_none() && m.of("γγ").is_some());
+        // the longest pieces, a word that no pieces make, and nothing at all
+        assert_eq!(m.pieces("Cells SEL?"), [4, 7, 3, 2]);
+        assert_eq!(m.pieces("selγ sel"), [3]);
+        assert_eq!(m.pieces("sel細胞細 細"), [3, 10, 9, 9]);
+        assert_eq!(m.pieces(&"s".repeat(300)), [0u32; 0]);
+        let l = |t| tidy(t).split_whitespace().collect::<Vec<_>>().join("|");
+        assert_eq!(l("  IFNγ/x\n(BB\u{ad}B) ½–İ"), "ifnγ|/|x|(|bbb|)|½|–|i̇");
+        assert!(m.of("").is_none() && m.of("γγ").is_none());
         let q = m.of("sel").unwrap();
         assert!(near(&q, &m.small("cell")) > 0.99 && near(&q, &m.small("drug")) < 0.1);
-        fs::write(d.join("rusak.bin"), b"HSMAKNA1xxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        fs::write(d.join("rusak.bin"), b"HSMAKNA2xxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         assert!(Meaning::open(&d.join("rusak.bin")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 
-    /// MAKNA=<makna.bin>: the pieces and numbers of the model's own program (model2vec)
+    /// MAKNA=<folder>: fetches the real one there, and compares the pieces and numbers with those of the original program
+    /// (build/banding/makna.py)
     #[test]
     #[ignore]
     fn as_the_original() {
-        let m = Meaning::open(Path::new(&std::env::var("MAKNA").unwrap())).unwrap();
+        let file = Path::new(&std::env::var("MAKNA").unwrap()).join("makna2.bin");
+        fetch(&file, &|_| true).unwrap();
+        let m = Meaning::open(&file).unwrap();
+        let mut bad = 0;
         for (t, ids, v) in [
             (
                 "Berapa ukuran eksosom pada penelitian ini?",
-                vec![200294u32, 50349, 11267, 230, 304, 841, 63579, 483, 703],
-                [-0.11075, 0.10226, 0.14757],
+                vec![
+                    50432u32, 64310, 31556, 32374, 18837, 28132, 78802, 27253, 32,
+                ],
+                [0.05108, -0.03321, 0.04342],
             ),
             (
                 "The extracellular vesicles crossed the blood–brain barrier (BBB) at 37 °C.",
                 vec![
-                    579, 4171, 8967, 120085, 35880, 66693, 281501, 68, 59712, 1102, 2842, 71,
-                    125859, 13, 333, 22310, 1386, 97, 4667, 16205, 439, 4, 3,
+                    25719, 121722, 172672, 150757, 53043, 108126, 25719, 38225, 3308, 46110, 98851,
+                    9, 157834, 10, 25802, 27983, 33140, 15,
                 ],
-                [-0.20038, -0.1937, 0.08301],
+                [0.0212, -0.09478, -0.0424],
             ),
             (
                 "IFNγ dan TGF-β1 meningkat 2,5× — ﬁbroblas CaCO₃ naïve",
                 vec![
-                    55447, 837, 4800, 121, 382, 79033, 18, 9267, 416, 72318, 114, 4, 2, 188, 17674,
-                    290, 139938, 67299, 2039, 9686, 361, 22, 9390, 270,
+                    26923, 18776, 19396, 26137, 49105, 18892, 14, 476, 18850, 52779, 19, 13, 22,
+                    19273, 3309, 17352, 39259, 206784, 55339, 18741, 23382, 25812, 21116, 26071,
                 ],
-                [-0.23898, -0.1242, -0.10797],
+                [-0.01531, 0.01148, -0.04083],
             ),
             (
                 "kafé ＡＢＣ １２３ ½ ™ é",
-                vec![303861, 47455, 37636, 78658, 50521, 391],
-                [-0.07473, -0.07728, 0.10404],
+                vec![
+                    52744, 18777, 17561, 21766, 22047, 17539, 21325, 21723, 97, 3415, 111,
+                ],
+                [0.10801, 0.05952, -0.04188],
             ),
             (
-                "細胞外小胞",
-                vec![4, 73438, 1996, 1126, 186631],
-                [-0.10679, -0.14907, 0.00722],
+                "細胞外小胞 です。",
+                vec![220782, 6430, 6797, 11437, 30751, 4276],
+                [0.07872, 0.10044, -0.01086],
+            ),
+            (
+                "İstanbul ΣΑΣ Straße don't a\u{ad}b x\u{200b}y 😀 안녕",
+                vec![
+                    40956, 48583, 19433, 80700, 26835, 8, 59, 25965, 149342, 18420, 16509, 20458,
+                ],
+                [-0.02621, 0.00308, 0.04317],
             ),
         ] {
             let got = m.pieces(t);
@@ -456,15 +533,13 @@ pub mod tests {
                 .zip(v)
                 .map(|(a, b): (&f32, f64)| (f64::from(*a) - b).abs())
                 .fold(0.0, f64::max);
+            let same = got == ids && far < 0.001;
             println!(
-                "ASLI {} {far:.4} {t}",
-                if got == ids && far < 0.01 {
-                    "sama"
-                } else {
-                    "BEDA"
-                }
+                "ASLI {} {far:.4} {t} {got:?}",
+                if same { "sama" } else { "BEDA" }
             );
-            assert!(got == ids && far < 0.01, "{got:?}");
+            bad += u32::from(!same);
         }
+        assert_eq!(bad, 0);
     }
 }

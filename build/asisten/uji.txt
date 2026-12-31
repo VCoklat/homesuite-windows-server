@@ -1,12 +1,14 @@
 # which of the models in launcher/src/asisten/engine.rs (PACKS, EARS) the trial takes, by their ids; the engine is the one of
 # the release (LLAMACPP in UPSTREAM.env)
 # "+pikir128": may think for so many tokens, not 600
-gemma4-e2b
-gemma4-e2b+pikir128
-gemma4-e2b+pikir300
+# gemma4-e2b
+# gemma4-e2b+pikir128
+# gemma4-e2b+pikir300
 # "+biasa": without thinking
 # gemma4-e2b+biasa
-# nemotron-bolt-e4b
+nemotron-bolt-e4b
+luar nemotron-iq4 AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF NVIDIA-Nemotron-3.5-Bolt-E4B-AD-IQ4_XS.gguf AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf
+luar lfm3-vl-2b LiquidAI/LFM3-VL-2B-GGUF LFM3-VL-2B-Q4_K_M.gguf LiquidAI/LFM3-VL-2B-GGUF mmproj-LFM3-VL-2B-F16.gguf
 # gemma4-e4b
 # luar ministral3-8b mistralai/Ministral-3-8B-Instruct-2512-GGUF Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
 # luar ministral3-3b mistralai/Ministral-3-3B-Instruct-2512-GGUF Ministral-3-3B-Instruct-2512-Q4_K_M.gguf

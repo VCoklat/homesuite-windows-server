@@ -624,7 +624,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "unicode-normalization",
  "ureq",
  "webpki-roots 1.0.12",
  "windows-sys 0.59.0",
