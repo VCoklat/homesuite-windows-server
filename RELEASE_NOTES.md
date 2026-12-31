@@ -1,6 +1,6 @@
 ### VH AI
 
-- **Di Windows, VH AI sekarang benar-benar membaca ingatan, jadwal, dan kalender Anda di setiap jawaban.** Sebelumnya ketiganya tidak pernah sampai ke modelnya di versi Windows. Ia menulis "Saya ingat", tetapi bisa tetap menyarankan udang kepada orang yang alergi udang.
+- **Di Windows, VH AI sekarang benar-benar membaca ingatan, jadwal, dan kalender Anda di setiap jawaban.** Sebelumnya ketiganya tidak pernah sampai ke modelnya di versi Windows. Ia menulis "Saya ingat", tetapi sesudahnya bisa tetap menyarankan udang kepada orang yang alergi udang.
 - **Obrolan panjang tidak dibaca ulang di setiap pertanyaan.** Bagian lamanya dilepas sekaligus, bukan sedikit demi sedikit.
 
 ### Lebih tahan gangguan
