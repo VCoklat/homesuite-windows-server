@@ -28,6 +28,14 @@ for url, size, sha in re.findall(r'\("(https://huggingface.co/[^"]+)", ([\d_]+),
     repo, path = re.match(r"https://huggingface.co/([^/]+/[^/]+)/resolve/main/(.+)", url).groups()
     x = files(repo).get(path)
     print("  ", "same" if x and x["lfs"]["oid"] == sha else f"CHANGED {x and (x['size'], x['lfs']['oid'])}", path)
+print("== which revision still has it")
+for repo in sorted(set(re.findall(r"huggingface.co/([^/]+/[^/]+)/resolve/main/", open("launcher/src/asisten/engine.rs").read()))):
+    want = {p: s for p, s in re.findall(rf'{re.escape(repo)}/resolve/main/([^"]+)", [\d_]+, "([0-9a-f]+)"', open("launcher/src/asisten/engine.rs").read())}
+    for c in json.loads(get(f"{HF}api/models/{repo}/commits/main?limit=40")):
+        try: l = {x["path"]: (x.get("lfs") or {}).get("oid") for x in json.loads(get(f"{HF}api/models/{repo}/tree/{c['id']}?recursive=true"))}
+        except Exception as e: continue
+        if all(l.get(p) == s for p, s in want.items()): print("  ", repo, c["id"], c["date"], c["title"]); break
+    else: print("  ", repo, "no revision has all of them")
 print("== texts")
 def fleurs(l):
     out = {}
@@ -37,11 +45,15 @@ def fleurs(l):
 a, b = fleurs("id_id"), fleurs("en_us"); both = sorted(set(a) & set(b)); print("sentences in both languages:", len(both))
 q, pages, right = [], [], []
 seen = {}
-for d in json.loads(get("https://storage.googleapis.com/tydiqa/v1.1/tydiqa-goldp-v1.1-dev.json"))["data"]:
-    for p in d["paragraphs"]:
-        for x in p["qas"]:
+import pyarrow.parquet as pq
+repo = "google-research-datasets/tydiqa"
+for p in json.loads(get(f"{HF}api/datasets/{repo}/tree/main?recursive=true")):
+    if p["path"].endswith(".parquet"): print("  ", p["path"], p["size"])
+    if "secondary_task/validation" in p["path"]:
+        get(f"{HF}datasets/{repo}/resolve/main/{p['path']}", "t.parquet")
+        for x in pq.read_table("t.parquet").to_pylist():
             if x["id"].startswith("indonesian"):
-                n = seen.setdefault(p["context"], len(seen)); q.append(x["question"]); right.append(n)
+                n = seen.setdefault(x["context"], len(seen)); q.append(x["question"]); right.append(n)
 pages = list(seen); print("questions:", len(q), "pages:", len(pages))
 def model(repo):
     tok = Tokenizer.from_str(get(f"{HF}{repo}/resolve/main/tokenizer.json", "t.json").decode()); tok.no_truncation(); tok.no_padding()
