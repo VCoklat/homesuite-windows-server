@@ -746,7 +746,7 @@ pub fn search(e: &Env) -> Option<Spec> {
             env.push((k.clone(), v.clone()));
         }
     }
-    // HomeSuite's plugin (always the bundled one) and the Google engines (once: then they are yours)
+    // HomeSuite's plugin (always the bundled one) and the engines for Google's results (once: then they are yours)
     let seed = app.join("homesuite-seed");
     if seed.is_dir() {
         if let Ok(rd) = fs::read_dir(seed.join("engines")) {
