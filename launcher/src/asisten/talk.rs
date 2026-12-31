@@ -285,28 +285,6 @@ fn keep_from(msgs: &mut Vec<Value>, most: usize, begin: &mut Option<String>) {
     }
 }
 
-/// What the model knows about the person and what is ahead stands in front of the talk, not among the rules: it changes
-/// often, and all that stands behind a change is read again. Behind the rules stand the tools, thousands of words.
-pub fn with_notes(msgs: &[Value], notes: &str) -> Vec<Value> {
-    let mut l = msgs.to_vec();
-    if notes.is_empty() {
-        return l;
-    }
-    if let Some(m) = l.iter_mut().find(|m| m["role"] == "user") {
-        let at = if m["content"].is_array() {
-            &mut m["content"][0]["text"]
-        } else {
-            &mut m["content"]
-        };
-        *at = json!(format!(
-            "[Catatan dari HomeSuite, bukan pesan pemilik:\n{}]\n\n{}",
-            notes.trim(),
-            at.as_str().unwrap_or("")
-        ));
-    }
-    l
-}
-
 /// a call that a model wrote as text: hitung(rumus="2*3"), {"name": "cari_web", "arguments": {...}}
 pub fn call_in(text: &str, tools: &[Value]) -> Option<Call> {
     let t = text.trim().trim_matches('`').trim();
@@ -1227,8 +1205,6 @@ pub(super) struct Draft<'a> {
 
 /// how much of a talk (tokens) is read again where the model reads slowly
 const TALK_WHERE_SLOW: usize = 2000;
-/// for the last round
-const ENOUGH: &str = "\n\n[Pesan sistem, bukan dari pemilik: cukup mencarinya. Jawab sekarang dengan apa yang sudah ada, tanpa memanggil alat lagi.]";
 const THINKS: &str = "*Berpikir…*";
 const READS: &str = "Membaca percakapan…";
 
@@ -1359,12 +1335,7 @@ impl Draft<'_> {
 
 /// What the model is told before the talk: the same all day long, so that it is read once (the time stands in front of
 /// each message instead). `known`: what it remembers, and what is near; nothing where it may not know that.
-pub fn rules_of(
-    me: &str,
-    today: i64,
-    known: Option<(String, String)>,
-    secret: bool,
-) -> (String, String) {
+pub fn rules_of(me: &str, today: i64, known: Option<(String, String)>, secret: bool) -> String {
     let or = |s: String| {
         if s.is_empty() {
             "(belum ada)\n".into()
@@ -1380,14 +1351,16 @@ pub fn rules_of(
     let rules = RULES
         .replace("{rahasia}\n", special)
         .replace("{kalender}\n", &dates::calendar(today));
-    let (rules, notes) =
-        rules.split_at(rules.find("YANG KAMU INGAT TENTANG").unwrap_or(rules.len()));
-    let notes = known.map_or(String::new(), |(memory, near)| {
-        notes
+    let rules = match known {
+        Some((memory, near)) => rules
             .replace("{ingatan}\n", &or(memory))
-            .replace("{dekat}\n", &or(near))
-    });
-    (rules.replace("{nama}", me), notes.replace("{nama}", me))
+            .replace("{dekat}\n", &or(near)),
+        None => {
+            let i = rules.find("YANG KAMU INGAT TENTANG").unwrap_or(rules.len());
+            rules[..i].to_string()
+        }
+    };
+    rules.replace("{nama}", me)
 }
 
 impl Asisten {
@@ -2283,16 +2256,14 @@ impl Asisten {
         Ok((m, None))
     }
 
-    /// the rules, and what is known about the person
-    fn rules(&self, knows: bool, secret: bool) -> (String, String) {
+    fn rules(&self, knows: bool, secret: bool) -> String {
         let today = At::now().day;
         let (memory, near) = self.with(|d| {
-            // the 61 to 80 newest, the oldest first: what is new stands at the end, and what stands before it stays
-            let old = d.memory.len().saturating_sub(61) / 20 * 20;
             let memory: String = d
                 .memory
                 .iter()
-                .skip(old)
+                .rev()
+                .take(80)
                 .map(|m| format!("- [{}] {}\n", m.id, m.text))
                 .collect();
             let near: String = d
@@ -2303,7 +2274,7 @@ impl Asisten {
                 .collect();
             (memory, near)
         });
-        let (mut rules, notes) = rules_of(
+        let mut rules = rules_of(
             &self.person(),
             today,
             knows.then_some((memory, near)),
@@ -2316,7 +2287,7 @@ impl Asisten {
                 self.person()
             ));
         }
-        (rules, notes)
+        rules
     }
 
     async fn think(
@@ -2410,12 +2381,8 @@ impl Asisten {
             }
         }
         let mut room_for = ctx - ctx / 8 - tokens(&json!(tools));
-        let (mut rules, mut notes) = self.rules(knows, secret);
+        let mut rules = self.rules(knows, secret);
         rules.push_str(&self.aids_told(knows && !secret));
-        if !mind.local {
-            rules.push_str(&format!("\n\n{}", std::mem::take(&mut notes)));
-        }
-        room_for = room_for.saturating_sub(tokens(&json!(notes)));
         // what only this question needs stands behind it: the beginning stays the same, and is not read again
         let mut aside = String::new();
         if knows && !secret {
@@ -2513,24 +2480,17 @@ impl Asisten {
         let mut last = Said::default();
         for round in 0..30 {
             fit(&mut msgs, room_for);
-            // at the end it has to say something
-            let end = round + 1 >= most;
-            let mut body = json!({"messages": with_notes(&msgs, &notes)});
+            let mut body = json!({"messages": msgs});
             if mind.local {
                 body["temperature"] = json!(0.4);
                 body["top_p"] = json!(0.9);
                 body["max_tokens"] = json!(ctx / 5);
                 mind.may_think(&mut body);
             }
-            // (on the PC the tools stay where they are, to be left alone: without them everything would be read again)
-            if (!end || mind.local) && !tools.is_empty() {
+            // at the end it has to say something
+            if round + 1 < most && !tools.is_empty() {
                 body["tools"] = json!(tools);
-                if end {
-                    body["tool_choice"] = json!("none");
-                    if let Some(l) = body["messages"].as_array_mut() {
-                        add(l.last_mut(), ENOUGH);
-                    }
-                } else if std::mem::take(&mut must) {
+                if std::mem::take(&mut must) {
                     body["tool_choice"] = json!("required");
                 }
             }
@@ -3476,24 +3436,15 @@ mod tests {
         starts.dedup();
         // some ten questions go by before it begins anew
         assert!(starts.len() > 2 && starts.len() < 10, "{}", starts.len());
-        // the notes stand in front of the first question, and only there
-        let l = with_notes(&all, "YANG KAMU INGAT");
-        assert!(words_of(&l[1]).contains("INGAT") && words_of(&l[1]).ends_with("kata "));
-        assert_eq!((&l[0], &l[3]), (&all[0], &all[3]));
-        let (rules, notes) = rules_of("Dedy", 20_000, Some(("- a\n".into(), String::new())), false);
-        assert!(
-            !rules.contains("KAMU INGAT TENTANG")
-                && notes.starts_with("YANG KAMU INGAT TENTANG Dedy")
-        );
+        let rules = rules_of("Dedy", 20_000, Some(("- a\n".into(), String::new())), false);
         // each place is filled in, on every system
         assert!(
-            notes.contains("Dedy:\n- a\n") && notes.contains("(belum ada)"),
-            "{notes}"
+            rules.contains("Dedy:\n- a\n") && rules.contains("(belum ada)"),
+            "{rules}"
         );
-        assert!(!format!("{rules}{notes}{LEARN}{TOOLS}").contains('\r'));
         assert!(
-            !format!("{rules}{notes}").contains(['{', '}']),
-            "{rules}{notes}"
+            !format!("{rules}{LEARN}{TOOLS}").contains('\r') && !rules.contains(['{', '}']),
+            "{rules}"
         );
     }
 
