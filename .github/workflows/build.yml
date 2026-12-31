@@ -203,8 +203,17 @@ jobs:
           curl -sSfL --retry 5 "$at/llama-${{ steps.v.outputs.tag }}-bin-win-vulkan-x64.zip" -o v.zip
           7z x -y c.zip >/dev/null; 7z x -y v.zip >/dev/null; rm -f ggml-vulkan.dll
           cp ../llama-src/build/bin/Release/ggml-cuda.dll .; ls -l ggml-cuda.dll
-          ./llama-server.exe --list-devices > out.txt 2>&1 || true; cat out.txt
-          grep -qi "loaded CUDA backend\|cuda" out.txt || { echo "::error::the part for CUDA is not loaded"; exit 1; }
+          # as the engine does it: loaded, with all that it needs, and asked for its devices
+          python - <<'PY'
+          import ctypes, os
+          d = os.getcwd(); os.add_dll_directory(d)
+          b = ctypes.WinDLL(os.path.join(d, "ggml-base.dll")); g = ctypes.WinDLL(os.path.join(d, "ggml-cuda.dll"))
+          g.ggml_backend_init.restype = ctypes.c_void_p
+          r = g.ggml_backend_init(); assert r, "no backend"
+          b.ggml_backend_reg_name.restype = ctypes.c_char_p; b.ggml_backend_reg_name.argtypes = [ctypes.c_void_p]
+          b.ggml_backend_reg_dev_count.restype = ctypes.c_size_t; b.ggml_backend_reg_dev_count.argtypes = [ctypes.c_void_p]
+          name = b.ggml_backend_reg_name(r).decode(); print(name, "devices:", b.ggml_backend_reg_dev_count(r)); assert name == "CUDA"
+          PY
           7z a -mx=9 "../${{ steps.v.outputs.file }}" ggml-cuda.dll >/dev/null; ls -l ../*.zip
       - uses: actions/upload-artifact@v6
         with:

@@ -217,6 +217,14 @@ impl Pictures {
             return Resp::from_parts(parts, full(raw));
         };
         let h = &mut parts.headers;
+        // a page of a chapter stays as it is: going back to it asks nothing for a week
+        if what == What::Page && !h.contains_key(header::CACHE_CONTROL) {
+            h.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=604800"),
+            );
+            h.append(header::VARY, HeaderValue::from_static("cookie"));
+        }
         h.remove(header::LAST_MODIFIED);
         h.remove(header::ACCEPT_RANGES);
         if let Ok(v) = HeaderValue::from_str(&tag) {

@@ -106,8 +106,8 @@ const AGAIN: &[&str] = &[
     "32",
 ];
 
-/// how the engine guesses the next words; `helper`: with the small model for it
-fn spec_args(helper: bool, again: bool) -> Vec<&'static str> {
+/// how the engine guesses the next words; `helper`: with the small model for it, `most` words at a time
+fn spec_args(helper: bool, again: bool, most: &'static str) -> Vec<&'static str> {
     let mut l = match (helper, again) {
         (true, true) => vec!["--spec-type", "ngram-mod,draft-mtp"],
         (true, false) => vec!["--spec-type", "draft-mtp"],
@@ -118,7 +118,7 @@ fn spec_args(helper: bool, again: bool) -> Vec<&'static str> {
         l.extend(AGAIN);
     }
     if helper {
-        l.extend(["--spec-draft-n-max", "1"]);
+        l.extend(["--spec-draft-n-max", most]);
     }
     l
 }
@@ -485,6 +485,8 @@ pub struct State {
     pub ways: BTreeMap<String, String>,
     /// how many tokens a second it reads, as last seen; 0: not known yet
     pub reads: f64,
+    /// models that answer sooner here when their helper guesses two words at a time
+    pub two: Vec<String>,
     /// models that answer sooner here with their talk in 8 bits
     pub eight: Vec<String>,
     /// models that answer sooner here with the engine for older NVIDIA cards
@@ -574,6 +576,7 @@ impl Engine {
                 alone: serde_json::from_value(known["alone"].clone()).unwrap_or_default(),
                 ways: serde_json::from_value(known["ways"].clone()).unwrap_or_default(),
                 reads: known["reads"].as_f64().unwrap_or(0.0),
+                two: serde_json::from_value(known["two"].clone()).unwrap_or_default(),
                 eight: serde_json::from_value(known["eight"].clone()).unwrap_or_default(),
                 cuda: serde_json::from_value(known["cuda"].clone()).unwrap_or_default(),
                 cuda_tried: known["cuda_tried"].as_str().unwrap_or("").into(),
@@ -899,6 +902,7 @@ impl Engine {
             s.speeds.clear();
             s.alone.clear();
             s.ways.clear();
+            s.two.clear();
             s.eight.clear();
             s.cuda.clear();
             s.room = Some(0);
@@ -912,7 +916,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -1125,7 +1129,12 @@ impl Engine {
             let again =
                 !is_mixture(&file(main)) && std::env::var_os("ASISTEN_TANPA_TEBAK").is_none();
             if quick.is_some() || again {
-                c.args(spec_args(quick.is_some(), again));
+                let two = self.state().two.iter().any(|m| m == model);
+                c.args(spec_args(
+                    quick.is_some(),
+                    again,
+                    if two { "2" } else { "1" },
+                ));
             }
             if card && self.state().eight.iter().any(|m| m == model)
                 || std::env::var_os("ASISTEN_KV8").is_some()
@@ -1458,7 +1467,7 @@ impl Engine {
         // from the start, as if it ran here for the first time
         self.stop();
         self.set(|s| {
-            for l in [&mut s.alone, &mut s.eight, &mut s.cuda] {
+            for l in [&mut s.alone, &mut s.two, &mut s.eight, &mut s.cuda] {
                 l.retain(|a| a != id);
             }
         });
@@ -1483,7 +1492,7 @@ impl Engine {
             speed = self.tune(id, speed)?;
         }
         if self.on_card() {
-            speed = self.quicker(id, speed)?;
+            speed = self.quicker(id, speed, helped)?;
         }
         self.set(|s| {
             s.speeds.insert(id.into(), (speed * 10.0).round() / 10.0);
@@ -1500,9 +1509,9 @@ impl Engine {
         r
     }
 
-    /// Tries the talk in 8 bits, and the engine for older NVIDIA cards where it was fetched, each on top of what was best
+    /// Tries two guessed words at a time, the talk in 8 bits, and the engine for older NVIDIA cards where it was fetched, each on top of what was best
     /// so far, and keeps what answers sooner. What was fetched and helps no model goes from the disk again.
-    fn quicker(&self, id: &str, speed: f64) -> Result<f64, String> {
+    fn quicker(&self, id: &str, speed: f64, helped: bool) -> Result<f64, String> {
         let mut best = (speed, self.state().reads);
         let say = |what: &str, r: (f64, f64)| {
             format!("{what}: menulis {:.1}, membaca {:.0} token/detik", r.0, r.1).replace('.', ",")
@@ -1511,16 +1520,19 @@ impl Engine {
         let cuda = self.cuda().filter(|_| self.cuda_exe().is_some());
         // it was slower, and not only kept from running by an old driver: not offered again
         let mut tried = false;
-        for what in ["8 bit", "CUDA"] {
+        for what in ["Tebakan 2 kata", "Ingatan 8 bit", "CUDA"] {
+            if what == "Tebakan 2 kata" && !helped {
+                continue;
+            }
             if what == "CUDA" && cuda.is_none() {
                 continue;
             }
             let put = |on: bool| {
                 self.set(|s| {
-                    let l = if what == "CUDA" {
-                        &mut s.cuda
-                    } else {
-                        &mut s.eight
+                    let l = match what {
+                        "CUDA" => &mut s.cuda,
+                        "Ingatan 8 bit" => &mut s.eight,
+                        _ => &mut s.two,
                     };
                     l.retain(|a| a != id);
                     if on {
@@ -1539,7 +1551,7 @@ impl Engine {
             match r {
                 // (a little that is lost in 8 bits has to be worth it)
                 Ok(r)
-                    if waits(r.0, r.1) * if what == "CUDA" { 1.0 } else { 1.05 }
+                    if waits(r.0, r.1) * if what == "Ingatan 8 bit" { 1.05 } else { 1.0 }
                         < waits(best.0, best.1) =>
                 {
                     trials.push(say(what, r) + ", dipakai");
@@ -2066,10 +2078,10 @@ mod tests {
     #[test]
     fn guesses_and_older_cards() {
         assert_eq!(
-            spec_args(true, true).join(" "),
+            spec_args(true, true, "1").join(" "),
             "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 16 --spec-ngram-mod-n-min 8 --spec-ngram-mod-n-max 32 --spec-draft-n-max 1"
         );
-        assert!(spec_args(false, false).is_empty());
+        assert!(spec_args(false, false, "1").is_empty());
         for n in [
             "NVIDIA GeForce GTX 980M",
             "NVIDIA GeForce GTX 970",

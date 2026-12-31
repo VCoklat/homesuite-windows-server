@@ -233,8 +233,8 @@ pub fn ask(b: &Batch) -> Value {
             } else {
                 "- \"ringkas\" selalu \"\".\n"
             },
-        )
-        .replace("{klien}", client);
+        );
+    // (who the client is stands with the messages, not in the rules: those are the same for every chat, and so are read once)
     let now = At::ms(b.now);
     let mut u = format!(
         "SEKARANG: {}, {}\n\nKALENDER:\n{}\nCHAT: \"{}\"{}\n\nSUDAH DICATAT:\n",
