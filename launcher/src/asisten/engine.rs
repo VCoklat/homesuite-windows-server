@@ -156,9 +156,9 @@ pub static PACKS: &[Pack] = &[
     Pack {
         id: "nemotron-bolt-e4b",
         name: "Nemotron 3.5 Bolt E4B",
-        about: "dari NVIDIA, dilatih dari Gemma 4 E4B: paling teliti memakai alat dan mencatat dari chat, bisa melihat gambar. Sedikit lebih besar, jadi bisa lebih lambat di kartu grafis 4 GB",
-        card: 3500,
-        reads: 2950,
+        about: "dari NVIDIA, dilatih dari Gemma 4 E4B: paling teliti memakai alat dan mencatat dari chat, bisa melihat gambar. Tidak muat seluruhnya di kartu grafis 4 GB, jadi lebih lambat di sana",
+        card: 3990,
+        reads: 3460,
         ram: 0,
         asked: true,
         files: &[
@@ -172,8 +172,8 @@ pub static PACKS: &[Pack] = &[
         id: "nemotron-bolt-e4b-kecil",
         name: "Nemotron 3.5 Bolt E4B, versi kecil",
         about: "Nemotron yang dipadatkan (IQ4_XS): hampir seteliti yang besar, dan lebih longgar di kartu grafis 4 GB. Bisa melihat gambar",
-        card: 3150,
-        reads: 2600,
+        card: 3410,
+        reads: 2880,
         ram: 0,
         asked: true,
         files: &[
