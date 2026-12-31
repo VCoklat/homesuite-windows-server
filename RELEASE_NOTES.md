@@ -1,10 +1,6 @@
-**Ini versi uji.** Dipasang di folder sendiri, di samping 0.13.0, dan tidak ditawarkan sebagai pembaruan 0.13.0. Data dan cadangan 0.13.0 tidak disentuh.
+### Panggilan WhatsApp
 
-### Cara mencoba
-
-1. Di 0.13.0, buat cadangan dari halaman awal, lalu tutup VH Suite. Kedua versi memakai alamat yang sama, jadi hanya satu yang bisa berjalan.
-2. Ekstrak versi ini ke folder baru, jalankan, lalu pulihkan cadangan tadi.
-3. Tautkan WhatsApp sekali lagi. Versi ini menjadi perangkat tertaut sendiri, supaya kuncinya tidak bentrok dengan 0.13.0.
+- **Suara lawan bicara yang hening diperbaiki.** Sebagian HP mengirim suaranya dalam bungkus cadangan. VH Suite membacanya sebagai "diam", jadi panggilan tersambung normal tetapi tidak terdengar apa-apa.
 
 ### Chat tanpa server Matrix
 
