@@ -47,11 +47,11 @@ jobs:
           gh release view -R koma-reader/koma-server --json tagName,assets -q '.tagName,(.assets[]|"\(.name) \(.size)")'
           gh release view -R RustXNG/RustXNG --json tagName,assets -q '.tagName,(.assets[]|"\(.name) \(.size)")'
           gh release download -R koma-reader/koma-server -p '*x86_64-pc-windows-msvc.zip' -D k
-          gh release download -R RustXNG/RustXNG -p '*windows*' -D x || gh release download -R RustXNG/RustXNG -p '*pc-windows*' -D x
+          gh release download -R RustXNG/RustXNG -p '*x86_64-pc-windows-msvc.exe' -O rustxng.exe
           gh release download v0.13.0 -R VCoklat/homesuite-windows-server -p component-manga.zip -p component-search.zip -D h
-          for d in k x h; do (cd $d; for z in *.zip; do 7z x -y -bso0 "$z"; done; find . -maxdepth 3 | head -30); done
+          for d in k h; do (cd $d; for z in *.zip; do 7z x -y -bso0 "$z"; done; find . -maxdepth 3 | head -30); done
       - shell: bash
         run: python -u build/banding/banding.py manga . "$(find h -name java.exe | head -1)" "$(find h -name 'Suwayomi-Server.jar' | head -1)" "$(find k -name 'koma*.exe' | head -1)"
       - if: always()
         shell: bash
-        run: python -u build/banding/banding.py cari . "$(which bun)" "$(dirname "$(find h -path '*apps/search/package.json' -not -path '*node_modules*' | head -1)")" "$(pwd -W)/$(find x -name 'rustxng.exe' | head -1)"
+        run: python -u build/banding/banding.py cari . "$(which bun)" "$(dirname "$(find h -path '*apps/search/package.json' -not -path '*node_modules*' | head -1)")" "$(pwd -W)/rustxng.exe"
