@@ -28,7 +28,7 @@ PARTS = [
     # yt-dlp changes often (YouTube changes often): its packages are their own part
     ("yt-dlp", [r"python/Lib"]),
     ("python", [r"python/.*"]),
-    ("ffmpeg", [r"bin/ff(mpeg|probe)(\.exe)?", r"bin/[^/]+\.dll"]),
+    ("ffmpeg", [r"bin/ff(mpeg|probe)(\.exe)?", r"bin/[^/]+\.dll", r"bin/LICENSE-ffmpeg\.txt"]),
     ("reddit", [r"bin/redlib(\.exe)?"]),
     ("rss", [r"bin/yarr(\.exe)?"]),
     ("files", [r"bin/filebrowser(\.exe)?", r"apps/files"]),

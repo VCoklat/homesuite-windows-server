@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111b21">
 <title>VH Suite</title>
+<script>const ports = fetch('/ports.json', { cache: 'no-store' }).then(r => r.json()); ports.catch(() => {});</script>
 <link rel="icon" href="/icons/home.svg">
 <link rel="apple-touch-icon" href="/icons/home-180.png">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -129,7 +130,8 @@
 </main>
 <script>
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  fetch('/ports.json', { cache: 'no-store' }).then(r => r.json()).then(p => {
+  // asked for in the head already, while the page itself still comes
+  ports.then(p => {
     document.querySelectorAll('.app').forEach(a => {
       const port = p[a.dataset.app];
       if (!port) { a.classList.add('off'); a.querySelector('i').textContent = 'tidak aktif (lihat homesuite.env)'; return; }
@@ -142,7 +144,10 @@
   }).catch(() => {});
 
   function when(t) { return t || ''; }
+  let again = 0; // one look at a time, and none while nobody sees the page
   async function status() {
+    clearTimeout(again);
+    if (document.hidden) return;
     try {
       // a PC that is off never answers, so the wait has an end
       const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 6000);
@@ -161,11 +166,11 @@
       if (b.error) text += ' Masalah terakhir: ' + b.error;
       el.textContent = text + ' Folder: ' + b.dir;
       btns.hidden = !local; btns.querySelectorAll('button').forEach(x => { x.disabled = b.running; });
-      setTimeout(status, b.running ? 2000 : 15000);
+      clearTimeout(again); again = setTimeout(status, b.running ? 2000 : 15000);
     } catch (e) {
       document.body.classList.add('away');
       document.querySelectorAll('.app[data-svc] i').forEach(i => { i.textContent = ''; });
-      setTimeout(status, 15000);
+      clearTimeout(again); again = setTimeout(status, 15000);
     }
   }
   if (!local) document.getElementById('bhint').insertAdjacentHTML('afterbegin', 'Tombol backup muncul di halaman ini saat dibuka di PC server (http://localhost:9400). ');
@@ -174,6 +179,7 @@
     if (!r.ok) alert(await r.text());
     status();
   };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) status(); });
   status();
   if (location.protocol === 'https:' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});

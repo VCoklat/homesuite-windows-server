@@ -85,9 +85,22 @@ jobs:
           go-version-file: gomuks-src/go.mod
           cache-dependency-path: gomuks-src/go.sum
 
+      # both pages are the same as long as their source and what is changed in it are: built again only then
+      - id: chat-page
+        uses: actions/cache@v4
+        with:
+          path: gomuks-src/web/dist
+          key: chat-page-${{ steps.v.outputs.gomuks }}-${{ hashFiles('build/gomuks/**', 'web/gomuks/**') }}-1
+      - id: office-page
+        uses: actions/cache@v4
+        with:
+          path: office-src/dist
+          key: office-page-${{ steps.v.outputs.newoffice }}-${{ hashFiles('patches/office/**') }}-1
+
       # the chat page (gomuks' web part, with HomeSuite's chat list: pin, star, archive, filters): the same
       # files for Windows and Linux, built once here; each system then builds only gomuks' program around them
       - name: Build Chat (gomuks web + HomeSuite patch)
+        if: steps.chat-page.outputs.cache-hit != 'true'
         working-directory: gomuks-src
         env:
           GOTOOLCHAIN: auto
@@ -97,10 +110,12 @@ jobs:
           du -sh web/dist
 
       - uses: pnpm/action-setup@v4
+        if: steps.office-page.outputs.cache-hit != 'true'
         with:
           package_json_file: office-src/package.json
 
       - name: Build Office (newoffice)
+        if: steps.office-page.outputs.cache-hit != 'true'
         working-directory: office-src
         run: |
           git apply --whitespace=nowarn ../patches/office/homesuite.patch

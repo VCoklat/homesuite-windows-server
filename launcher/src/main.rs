@@ -822,13 +822,14 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             precompress::run(
                 &root,
                 &[
+                    // the small ones first: they are opened first, and Office takes minutes
+                    "apps/portal",
+                    "apps/asisten",
+                    "apps/player",
+                    "tubehaus/web",
+                    "apps/game",
                     "apps/pdf",
                     "apps/office",
-                    "apps/portal",
-                    "apps/player",
-                    "apps/game",
-                    "apps/asisten",
-                    "tubehaus/web",
                 ],
             )
         });
