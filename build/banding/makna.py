@@ -70,6 +70,8 @@ def model(repo):
             w = [k for k in tok.encode(x, add_special_tokens=False).ids if k not in unk]
             if w: out[i] = m[w].sum(0)
         return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    for x in ("Berapa ukuran eksosom pada penelitian ini?", "The extracellular vesicles crossed the blood–brain barrier (BBB) at 37 °C.", "IFNγ dan TGF-β1 meningkat 2,5× — ﬁbroblas CaCO₃ naïve", "kafé ＡＢＣ １２３ ½ ™ é", "細胞外小胞 です。", "İstanbul ΣΑΣ Straße don't a\u00adb x\u200by 😀 안녕"):
+        k = tok.encode(x, add_special_tokens=False); print("REF", json.dumps([x, k.ids, k.tokens, [round(float(v), 5) for v in of([x])[0][:3]]], ensure_ascii=False))
     return of
 def score(name, qv, pv, right):
     s = qv @ pv.T; r = np.array([(s[i] > s[i, g]).sum() + 1 for i, g in enumerate(right)])
