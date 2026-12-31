@@ -151,6 +151,8 @@ pub struct Asisten {
     asks: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     /// what was to be done on a page and is not done yet, by chat: "ya" goes on with it
     unfinished: Mutex<HashMap<String, String>>,
+    /// from which message on a long talk is still given to the model (talk.rs, keep_from)
+    kept_from: Mutex<HashMap<String, String>>,
     /// a message or an email that was asked for and did not go out yet, by chat
     to_send: Mutex<HashMap<String, String>>,
     /// chats in which the next answer picks one out of a list
@@ -274,6 +276,7 @@ async fn serve(
         painter: Arc::new(browser::Browser::new(dir.join("tmp-gambar"))),
         asks: Default::default(),
         unfinished: Default::default(),
+        kept_from: Default::default(),
         to_send: Default::default(),
         picks: Default::default(),
         edits: Default::default(),

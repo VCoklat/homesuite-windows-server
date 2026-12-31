@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures_util::TryStreamExt;
@@ -21,6 +21,7 @@ use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
 use crate::calls;
 use crate::pack;
@@ -105,6 +106,9 @@ pub fn host_of<B>(req: &Request<B>) -> String {
 }
 
 // ------------------------------------------------------------------------------------- listening
+/// how long one may take to begin (a slow line, or a browser that opened a connection in advance)
+const SILENT: Duration = Duration::from_secs(30);
+
 /// `sound`: the port on this PC for the sound of calls (calls.rs), where a page may send it over its own port
 pub async fn listen(
     addr: SocketAddr,
@@ -117,6 +121,8 @@ pub async fn listen(
     tokio::spawn(async move {
         loop {
             let Ok((stream, remote)) = listener.accept().await else {
+                // no room for another one just now: it stays so for a moment, and trying without a pause keeps a core busy
+                tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             };
             let _ = stream.set_nodelay(true);
@@ -139,9 +145,11 @@ pub async fn listen(
                     }
                     Some(acc) => {
                         let mut b = [0u8; 1];
-                        match stream.peek(&mut b).await {
+                        // who says nothing, or never finishes its greeting, does not hold a place for ever
+                        let begins = timeout(SILENT, stream.peek(&mut b)).await;
+                        match begins.unwrap_or(Ok(0)) {
                             Ok(1) if b[0] == 0x16 => {
-                                if let Ok(tls) = acc.accept(stream).await {
+                                if let Ok(Ok(tls)) = timeout(SILENT, acc.accept(stream)).await {
                                     serve_conn(
                                         TokioIo::new(tls),
                                         Ctx {

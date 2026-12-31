@@ -1,6 +1,6 @@
 //! What can be asked of the chats, at the addresses and in the words of the Matrix client-server API.
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use http_body_util::{BodyExt, Limited};
@@ -755,7 +755,7 @@ impl Chat {
                 })?;
                 Ok(json!({"room_id": room}))
             }
-            ("POST", ["search"]) => self.st.lock().unwrap().search(me, a),
+            ("POST", ["search"]) => search(&self.st, me, a),
             (_, ["rooms", room, more @ ..]) => self.room(m, &who, room, more, a),
             // keys: the chats are not encrypted here, but the chat page wants a place for its own
             (_, ["keys", ..] | ["room_keys", ..] | ["sendToDevice", ..]) => {
@@ -1447,6 +1447,95 @@ fn usual_rules(me: &str) -> Value {
     }})
 }
 
+fn search(st: &Mutex<Store>, me: &str, a: &Ask) -> Result<Value> {
+    let c = &a.body["search_categories"]["room_events"];
+    let words: Vec<String> = c["search_term"]
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .map(|w| w.to_lowercase())
+        .collect();
+    let part = Part::of(&c["filter"]);
+    let most = part.limit.unwrap_or(10).min(100);
+    let (before, after) = (
+        c["event_context"]["before_limit"].as_u64(),
+        c["event_context"]["after_limit"].as_u64(),
+    );
+    let from = a
+        .q("next_batch")
+        .and_then(|n| n.strip_prefix('s')?.parse().ok())
+        .unwrap_or(i64::MAX);
+    // Piece by piece, and the store is free between them: a search through years of messages does not hold up the others.
+    const PIECE: i64 = 20_000;
+    let (rooms, mut at) = {
+        let s = st.lock().unwrap();
+        let mut rooms = std::collections::HashMap::new();
+        for r in s.rooms_of(me, "join")? {
+            let id = s.room_id(r)?;
+            if part.takes_room(&id) {
+                rooms.insert(r, id);
+            }
+        }
+        (rooms, from.min(s.seq + 1))
+    };
+    let mut found = vec![];
+    let mut next = None;
+    while !words.is_empty() && at > 0 && next.is_none() {
+        let to = (at - PIECE).max(0);
+        next = st
+            .lock()
+            .unwrap()
+            .with_words(&words, &rooms, (to, at), most, &mut found)?;
+        at = to;
+        std::thread::yield_now();
+    }
+    let this = st.lock().unwrap();
+    let all = Part::default();
+    let mut l = vec![];
+    for e in &found {
+        let room = &rooms[&e.rid];
+        let mut v = json!({"rank": 1, "result": with_room(e.json(None), room)});
+        if c["event_context"].is_object() {
+            let (b, start, _) = this.page(
+                e.rid,
+                e.seq - 1,
+                0,
+                before.unwrap_or(5).min(20) as usize,
+                &all,
+                true,
+            )?;
+            let (f, end, _) = this.page(
+                e.rid,
+                e.seq,
+                this.seq,
+                after.unwrap_or(5).min(20) as usize,
+                &all,
+                false,
+            )?;
+            let mut names = json!({});
+            for x in b.iter().chain(&f).chain([e]) {
+                if let Some(m) = this.state(e.rid, "m.room.member", &x.sender)? {
+                    let c = m.content();
+                    names[&x.sender] =
+                        json!({"displayname": c["displayname"], "avatar_url": c["avatar_url"]});
+                }
+            }
+            let j = |l: &[Event]| {
+                l.iter()
+                    .map(|e| with_room(e.json(None), room))
+                    .collect::<Vec<_>>()
+            };
+            v["context"] = json!({"start": format!("s{start}"), "end": format!("s{end}"), "events_before": j(&b), "events_after": j(&f), "profile_info": names});
+        }
+        l.push(v);
+    }
+    let mut out = json!({"count": l.len(), "results": l, "highlights": words, "state": {}});
+    if let Some(n) = next {
+        out["next_batch"] = json!(n);
+    }
+    Ok(json!({"search_categories": {"room_events": out}}))
+}
+
 impl Store {
     /// false: there already
     pub fn new_user(&mut self, user: &str, password: Option<&str>, own: bool) -> Result<bool> {
@@ -1833,106 +1922,43 @@ impl Store {
 
     /// Every word of what is looked for, in the messages of one's own rooms. Without a list of all words beside the
     /// messages: that would be written at each message, and looked at by the assistant only
-    fn search(&self, me: &str, a: &Ask) -> Result<Value> {
-        let c = &a.body["search_categories"]["room_events"];
-        let words: Vec<String> = c["search_term"]
-            .as_str()
-            .unwrap_or("")
-            .split_whitespace()
-            .map(|w| w.to_lowercase())
-            .collect();
-        let part = Part::of(&c["filter"]);
-        let most = part.limit.unwrap_or(10).min(100);
-        let (before, after) = (
-            c["event_context"]["before_limit"].as_u64(),
-            c["event_context"]["after_limit"].as_u64(),
-        );
-        let from = a
-            .q("next_batch")
-            .and_then(|n| n.strip_prefix('s')?.parse().ok())
-            .unwrap_or(i64::MAX);
-        let mut rooms = std::collections::HashMap::new();
-        for r in self.rooms_of(me, "join")? {
-            let id = self.room_id(r)?;
-            if part.takes_room(&id) {
-                rooms.insert(r, id);
-            }
-        }
-        let mut found = vec![];
-        let mut next = None;
-        if !words.is_empty() {
-            let mut q = self.db.prepare_cached(&format!(
-                "SELECT {EVENT} FROM event e WHERE e.type='m.room.message' AND e.seq<? ORDER BY e.seq DESC"
+    /// The messages with all these words before `from`, down to `to`, until there are `most`. Then: where to go on.
+    #[allow(clippy::too_many_arguments)]
+    fn with_words(
+        &self,
+        words: &[String],
+        rooms: &std::collections::HashMap<i64, String>,
+        (to, from): (i64, i64),
+        most: usize,
+        found: &mut Vec<Event>,
+    ) -> Result<Option<String>> {
+        let mut q = self.db.prepare_cached(&format!(
+                "SELECT {EVENT} FROM event e WHERE e.type='m.room.message' AND e.seq<? AND e.seq>=? ORDER BY e.seq DESC"
             ))?;
-            let mut rows = q.query([from])?;
-            while let Some(r) = rows.next()? {
-                if !rooms.contains_key(&r.get(1)?) {
-                    continue;
+        let mut rows = q.query([from, to])?;
+        while let Some(r) = rows.next()? {
+            if !rooms.contains_key(&r.get(1)?) {
+                continue;
+            }
+            let raw = r.get_ref(7)?.as_str().unwrap_or("");
+            // (quick look first: most messages are passed over without being taken apart)
+            if raw.is_ascii()
+                && !words
+                    .iter()
+                    .all(|w| !w.is_ascii() || has(raw.as_bytes(), w.as_bytes()))
+            {
+                continue;
+            }
+            let e = Event::of(r)?;
+            let body = e.content()["body"].as_str().unwrap_or("").to_lowercase();
+            if words.iter().all(|w| body.contains(w)) {
+                if found.len() == most {
+                    return Ok(Some(format!("s{}", e.seq + 1)));
                 }
-                let raw = r.get_ref(7)?.as_str().unwrap_or("");
-                // (quick look first: most messages are passed over without being taken apart)
-                if raw.is_ascii()
-                    && !words
-                        .iter()
-                        .all(|w| !w.is_ascii() || has(raw.as_bytes(), w.as_bytes()))
-                {
-                    continue;
-                }
-                let e = Event::of(r)?;
-                let body = e.content()["body"].as_str().unwrap_or("").to_lowercase();
-                if words.iter().all(|w| body.contains(w)) {
-                    if found.len() == most {
-                        next = Some(format!("s{}", e.seq + 1));
-                        break;
-                    }
-                    found.push(e);
-                }
+                found.push(e);
             }
         }
-        let all = Part::default();
-        let mut l = vec![];
-        for e in &found {
-            let room = &rooms[&e.rid];
-            let mut v = json!({"rank": 1, "result": with_room(e.json(None), room)});
-            if c["event_context"].is_object() {
-                let (b, start, _) = self.page(
-                    e.rid,
-                    e.seq - 1,
-                    0,
-                    before.unwrap_or(5).min(20) as usize,
-                    &all,
-                    true,
-                )?;
-                let (f, end, _) = self.page(
-                    e.rid,
-                    e.seq,
-                    self.seq,
-                    after.unwrap_or(5).min(20) as usize,
-                    &all,
-                    false,
-                )?;
-                let mut names = json!({});
-                for x in b.iter().chain(&f).chain([e]) {
-                    if let Some(m) = self.state(e.rid, "m.room.member", &x.sender)? {
-                        let c = m.content();
-                        names[&x.sender] =
-                            json!({"displayname": c["displayname"], "avatar_url": c["avatar_url"]});
-                    }
-                }
-                let j = |l: &[Event]| {
-                    l.iter()
-                        .map(|e| with_room(e.json(None), room))
-                        .collect::<Vec<_>>()
-                };
-                v["context"] = json!({"start": format!("s{start}"), "end": format!("s{end}"), "events_before": j(&b), "events_after": j(&f), "profile_info": names});
-            }
-            l.push(v);
-        }
-        let mut out = json!({"count": l.len(), "results": l, "highlights": words, "state": {}});
-        if let Some(n) = next {
-            out["next_batch"] = json!(n);
-        }
-        Ok(json!({"search_categories": {"room_events": out}}))
+        Ok(None)
     }
 
     /// the chat page's copy of its message keys

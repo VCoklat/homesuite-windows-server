@@ -135,6 +135,7 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("data"));
     let _ = std::fs::create_dir_all(&data);
+    util::no_marking_by_accident();
     open_log(&data.join("logs").join("homesuite.log"));
 
     let code = match args.command.clone() {
@@ -151,7 +152,10 @@ fn main() -> ExitCode {
                 if let Some(old) = moving::offer(&root, &data) {
                     match command("--restore", old.to_str(), &root, &data, &cfg) {
                         // its settings came along: read anew by a start of its own
-                        Ok(()) => return again(),
+                        Ok(()) => {
+                            util::show_the_rest();
+                            return again();
+                        }
                         Err(e) => say!("launcher", "{e}"),
                     }
                 }
@@ -167,6 +171,7 @@ fn main() -> ExitCode {
             rt.block_on(serve(root, data, cfg, args))
         }
     };
+    util::show_the_rest();
     ExitCode::from(code as u8)
 }
 

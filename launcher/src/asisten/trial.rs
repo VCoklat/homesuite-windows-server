@@ -189,7 +189,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
     let tools: Vec<Value> = serde_json::from_str(super::tools::TOOLS).unwrap_or_default();
     let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let now = At::read(&text("sekarang")).unwrap_or(At::now());
-    let rules = talk::rules_of(
+    let (rules, notes) = talk::rules_of(
         &text("nama"),
         now.day,
         Some((text("ingatan"), text("dekat"))),
@@ -216,7 +216,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
         let mut must = false;
         let (mut done, mut nudged) = (String::new(), false);
         let mut used: Vec<String> = vec![];
-        let mut read = talk::Read::new(&format!("{rules}\n{ask}"));
+        let mut read = talk::Read::new(&format!("{rules}\n{notes}\n{ask}"));
         if let Some(
             o @ (super::orders::Order::Done(_)
             | super::orders::Order::Cancel(_)
@@ -226,8 +226,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
             println!("\n(every day this is done without the model: {o:?})");
         }
         for round in 0..12 {
-            let mut b =
-                json!({"messages": msgs, "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
+            let mut b = json!({"messages": talk::with_notes(&msgs, &notes), "temperature": 0.4, "top_p": 0.9, "max_tokens": 900});
             mind.may_think(&mut b);
             if round < 11 {
                 b["tools"] = json!(tools);

@@ -4,27 +4,23 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
-static LOG: Mutex<Option<File>> = Mutex::new(None);
+/// the file, and how large it is by now
+static LOG: Mutex<Option<(File, u64)>> = Mutex::new(None);
 static LOG_AT: OnceLock<PathBuf> = OnceLock::new();
 
 pub fn open_log(path: &Path) {
     if let Some(d) = path.parent() {
         let _ = fs::create_dir_all(d);
     }
-    // a log over 20 MB starts again (the previous one is kept as .old)
-    if fs::metadata(path)
-        .map(|m| m.len() > 20 << 20)
-        .unwrap_or(false)
-    {
-        let _ = fs::rename(path, path.with_extension("log.old"));
-    }
     let _ = LOG_AT.set(path.to_path_buf());
-    *LOG.lock().unwrap() = OpenOptions::new().create(true).append(true).open(path).ok();
+    *LOG.lock().unwrap() = begin_log(path);
 }
 
 /// empties the log and the one before it: something in them should not have been written down
@@ -41,13 +37,89 @@ pub fn close_log() {
     *LOG.lock().unwrap() = None;
 }
 
+/// The window with the log, written by a thread of its own: a window that takes nothing for a while (someone marks text in
+/// it) then holds up nobody. What does not fit in the queue is left out of the window; the file has all of it.
+fn shown() -> &'static (SyncSender<String>, AtomicUsize) {
+    static SHOWN: OnceLock<(SyncSender<String>, AtomicUsize)> = OnceLock::new();
+    SHOWN.get_or_init(|| {
+        let (to, from) = sync_channel::<String>(2000);
+        std::thread::spawn(move || {
+            for line in from {
+                let _ = writeln!(std::io::stdout(), "{line}");
+                shown().1.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+        (to, AtomicUsize::new(0))
+    })
+}
+
+/// before the program ends: the last lines still reach the window, if it takes them
+pub fn show_the_rest() {
+    for _ in 0..50 {
+        if shown().1.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A click into the window marks text there, and as long as something is marked, Windows lets no program write to it.
+/// Off: with Edit > Mark in the window's menu it still goes, on purpose.
+pub fn no_marking_by_accident() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Console::{
+            GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_EXTENDED_FLAGS,
+            ENABLE_QUICK_EDIT_MODE, STD_INPUT_HANDLE,
+        };
+        let h = GetStdHandle(STD_INPUT_HANDLE);
+        let mut mode = 0;
+        if GetConsoleMode(h, &mut mode) != 0 {
+            SetConsoleMode(h, (mode | ENABLE_EXTENDED_FLAGS) & !ENABLE_QUICK_EDIT_MODE);
+        }
+    }
+}
+
+const LOG_MOST: u64 = 20 << 20;
+
 pub fn say(tag: &str, msg: &str) {
     let line = format!("[{tag}] {msg}");
-    let mut log = LOG.lock().unwrap();
-    println!("{line}");
-    if let Some(f) = log.as_mut() {
-        let _ = writeln!(f, "{} {line}", timestamp());
+    {
+        let mut log = LOG.lock().unwrap();
+        if let Some((f, size)) = log.as_mut() {
+            let whole = format!("{} {line}\n", timestamp());
+            let _ = f.write_all(whole.as_bytes());
+            *size += whole.len() as u64;
+            if *size > LOG_MOST {
+                // (closed first: Windows does not rename an open file)
+                *log = None;
+                if let Some(p) = LOG_AT.get() {
+                    *log = begin_log(p);
+                }
+            }
+        }
     }
+    let (to, waiting) = shown();
+    waiting.fetch_add(1, Ordering::SeqCst);
+    if to.try_send(line).is_err() {
+        waiting.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// a log over 20 MB starts again (the previous one is kept as .old)
+fn begin_log(path: &Path) -> Option<(File, u64)> {
+    let size = || fs::metadata(path).map_or(0, |m| m.len());
+    if size() > LOG_MOST {
+        let _ = fs::rename(path, path.with_extension("log.old"));
+    }
+    // (if it could not be renamed: not again for every line)
+    let from = size();
+    let f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()?;
+    Some((f, if from > LOG_MOST { 0 } else { from }))
 }
 
 #[macro_export]
