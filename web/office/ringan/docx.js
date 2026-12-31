@@ -267,6 +267,7 @@ export class Docx {
     if (loose.length) {
       const first = seen.keys().next().value;
       if (first) seen.set(first, loose.join('') + seen.get(first));
+      else if (this.texts(e._p).length) seen.set(this.texts(e._p).pop(), loose.join(''));
       else { const r = this.el('r'), t = this.el('t'); const m = kid(kid(e._p, 'pPr'), 'rPr'); if (m) { const c = this.el('rPr'); for (const x of m.children) c.append(x.cloneNode(true)); r.append(c); } r.append(t); e._p.append(r); seen.set(t, loose.join('')); }
     }
     for (const t of this.texts(e._p)) { const s = (seen.get(t) ?? '').replace(/\u200b/g, ''); if (t.textContent !== s) { this.write(t, s); this.dirty = true; } }

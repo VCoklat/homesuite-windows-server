@@ -11,7 +11,7 @@ button:hover { background:var(--bg); }
 button.main { background:var(--accent); color:#fff; font-weight:600; }
 button.main:disabled { opacity:.45; }
 @media (prefers-color-scheme: dark) { button.main { color:#0d1726; } }
-body:not(.is-word) .word, body:not(.is-sheet) .sheet { display:none !important; }
+body:not(.is-word):not(.is-show) .word, body:not(.is-show) .show, body:not(.is-sheet) .sheet { display:none !important; }
 @media (max-width:480px) { #state { display:none; } button { padding:0 8px; min-width:36px; } }
 
 #main { overflow:auto; overscroll-behavior:contain; position:relative; grid-row:3; }
@@ -52,3 +52,22 @@ body:not(.is-word) .word, body:not(.is-sheet) .sheet { display:none !important; 
 .start button { background:var(--card); border:1px solid var(--line); min-height:52px; text-align:left; }
 #say { position:fixed; left:50%; bottom:calc(64px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#26343c; color:#fff; padding:10px 16px; border-radius:12px; max-width:92vw; z-index:20; } #say:empty { display:none; }
 @media print { header, #bar, #tabs, #say { display:none !important; } body { display:block; background:#fff; } #main { overflow:visible; } .page { width:auto; margin:0; padding:0; box-shadow:none; } .page p { content-visibility:visible; } }
+
+/* PowerPoint: slides under one another, each drawn at its own size and made to fit */
+.deck { display:grid; justify-content:center; gap:14px; padding:14px 0 40px; }
+.frame { position:relative; width:var(--w); height:var(--h); overflow:hidden; background:#fff; box-shadow:0 1px 5px #0003; content-visibility:auto; contain-intrinsic-size:var(--w) var(--h); }
+.frame[data-now] { outline:3px solid var(--accent); }
+.frame::after { content:attr(data-n); position:absolute; left:6px; bottom:4px; font-size:12px; color:#fff; background:#0007; border-radius:6px; padding:0 6px; pointer-events:none; }
+.slide { position:absolute; left:0; top:0; transform-origin:0 0; overflow:hidden; color:#000; font:18px/1.2 Carlito, Arimo, Arial, sans-serif; }
+.frame > .slide { transform:scale(var(--fit)); }
+.shape, .group, .back { position:absolute; } .back { inset:0; } .group { left:0; top:0; transform-origin:0 0; }
+.shape.pic { overflow:hidden; } .shape.pic img { position:absolute; max-width:none; }
+.shape.other { display:grid; place-items:center; text-align:center; border:1px dashed #999; color:#555; background:#f3f4f6; font-size:16px; }
+.text { position:absolute; inset:0; display:flex; flex-direction:column; }
+.slide p { margin:0; outline:none; white-space:pre-wrap; overflow-wrap:break-word; min-height:1em; flex:none; }
+.text.one p { white-space:pre; }
+.slide .mark { padding:0; min-width:.9em; }
+.slide table { border-collapse:collapse; table-layout:fixed; } .slide td { border:1px solid #fff; padding:4px 9px; }
+.play { position:fixed; inset:0; z-index:30; background:#000; outline:none; cursor:none; }
+@media (max-width:480px) { .is-show .word { display:none !important; } }
+@media print { .deck { display:block; padding:0; } .frame { box-shadow:none; break-after:page; } .frame::after { content:none; } }

@@ -1,4 +1,4 @@
-// VH Office Ringan: opens Word and Excel files at once, for reading and for changing text and numbers. Some 60 KB in all, where
+// VH Office Ringan: opens Word, Excel and PowerPoint files at once, for reading and for changing what they say. Some 130 KB in all, where
 // the full editor brings 70 MB; "Lengkap" hands the same file, with what was changed, to that one.
 const $ = (id) => document.getElementById(id), main = $('main');
 let doc = null, name = '', handle = null, grid = null, sheet = null, saved = true;
@@ -24,7 +24,7 @@ function keep() {
 const forget = () => { clearTimeout(later); store('hs-ringan', (s) => s.delete('draf')).catch(() => {}); };
 
 // ---- opening
-const kind = (n) => (/\.(docx|docm|dotx|dotm)$/i.test(n) ? 'word' : /\.(xlsx|xlsm|xltx)$/i.test(n) ? 'sheet' : /\.csv$/i.test(n) ? 'csv' : null);
+const kind = (n) => (/\.(docx|docm|dotx|dotm)$/i.test(n) ? 'word' : /\.(xlsx|xlsm|xltx)$/i.test(n) ? 'sheet' : /\.csv$/i.test(n) ? 'csv' : /\.(pptx|pptm|ppsx|potx)$/i.test(n) ? 'show' : null);
 
 async function open(n, bytes, from = null) {
   const k = kind(n);
@@ -34,12 +34,13 @@ async function open(n, bytes, from = null) {
   try {
     let d;
     if (k === 'word') d = await (await import('./docx.js')).Docx.open(bytes);
+    else if (k === 'show') d = await (await import('./pptx.js')).Pptx.open(bytes);
     else { const x = await import('./xlsx.js'); d = k === 'csv' ? await x.fromCsv(decode(bytes)) : await x.Xlsx.open(bytes); }
     doc = d; name = n; handle = from; saved = true; grid?.watch.disconnect(); grid = null;
-    document.body.className = k === 'word' ? 'is-word' : 'is-sheet';
+    document.body.className = k === 'word' ? 'is-word' : k === 'show' ? 'is-show' : 'is-sheet';
     $('name').textContent = document.title = n; $('full').hidden = $('save').hidden = false; $('save').disabled = true; state('');
     main.onscroll = null;
-    if (k === 'word') { const p = document.createElement('div'); p.className = 'page'; main.replaceChildren(p); await d.render(p); d.listen(changed); main.scrollTop = 0; } else await showBook();
+    if (k !== 'sheet' && k !== 'csv') { const p = document.createElement('div'); p.className = k === 'word' ? 'page' : 'deck'; main.replaceChildren(p); await d.render(p); d.listen(changed); main.scrollTop = 0; } else await showBook();
     say('');
   } catch (e) {
     say('');
@@ -60,7 +61,7 @@ function home(why = '', instead = null) {
   document.body.className = ''; doc = null; $('name').textContent = document.title = 'VH Office Ringan'; $('full').hidden = $('save').hidden = true; state('');
   const s = document.createElement('div'); s.className = 'start';
   const b = (t, f) => { const e = document.createElement('button'); e.textContent = t; e.onclick = f; return e; }, p = (t, k = 'p') => { const e = document.createElement(k); e.textContent = t; return e; };
-  s.append(p('VH Office Ringan', 'h1'), p(why || 'Baca dan ubah teks Word, isi Excel, dan CSV. Untuk mengatur format, gambar, bagan, atau PowerPoint, pakai yang lengkap.'));
+  s.append(p('VH Office Ringan', 'h1'), p(why || 'Baca dan ubah Word, Excel, PowerPoint, dan CSV. Untuk mengatur format, gambar, bagan, atau animasi, pakai yang lengkap.'));
   if (instead) s.append(b('Buka di VH Office lengkap', instead));
   s.append(b('📂 Buka berkas', pick), b('📄 Dokumen baru', async () => open('Dokumen.docx', await (await import('./docx.js')).blankDocx())), b('📊 Lembar baru', async () => open('Lembar.xlsx', await (await import('./xlsx.js')).blankXlsx())), b('VH Office lengkap', () => { location.href = '/home'; }));
   main.replaceChildren(s);
@@ -70,7 +71,7 @@ function home(why = '', instead = null) {
 async function pick() {
   if (!('showOpenFilePicker' in window)) return $('pick').click();
   try {
-    const [h] = await showOpenFilePicker({ types: [{ description: 'Word, Excel, CSV', accept: { 'application/octet-stream': ['.docx', '.docm', '.dotx', '.xlsx', '.xlsm', '.xltx', '.csv'] } }] });
+    const [h] = await showOpenFilePicker({ types: [{ description: 'Word, Excel, PowerPoint, CSV', accept: { 'application/octet-stream': ['.docx', '.docm', '.dotx', '.xlsx', '.xlsm', '.xltx', '.csv', '.pptx', '.pptm', '.ppsx', '.potx'] } }] });
     const f = await h.getFile(); await open(f.name, await f.arrayBuffer(), h);
   } catch (e) { if (e.name !== 'AbortError') $('pick').click(); }
 }
@@ -119,6 +120,7 @@ $('line').onkeydown = (e) => {
 document.addEventListener('keydown', (e) => {
   const cmd = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (cmd && k === 's') { e.preventDefault(); save(); return; }
+  if (e.key === 'F5' && doc?.play) { e.preventDefault(); doc.play(); return; }
   if (!grid || document.activeElement === $('line')) return;
   const move = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageDown: [20, 0], PageUp: [-20, 0], Enter: [1, 0], Tab: [0, e.shiftKey ? -1 : 1] }[e.key];
   if (cmd && k === 'z') { e.preventDefault(); undo(); } else if (cmd && k === 'c') { navigator.clipboard?.writeText(doc.shown(sheet, ...grid.at)); } else if (move) { e.preventDefault(); grid.pick(grid.at[0] + move[0], grid.at[1] + move[1]); } else if (e.key === 'F2') begin();
@@ -137,7 +139,8 @@ function undo() { const l = doc.back(); if (!l) return; if (l[0] !== sheet) go(l
 
 for (const b of document.querySelectorAll('[data-do]')) {
   b.onpointerdown = (e) => e.preventDefault(); // what is selected stays selected
-  b.onclick = () => { if (b.dataset.do === 'undo') undo(); else if (doc.style(b.dataset.do)) changed(); else say('Pilih dulu tulisannya.'); };
+  b.onclick = () => { const d = b.dataset.do;
+    if (d === 'undo') undo(); else if (d === 'play') doc.play(); else if (d === 'copy') doc.copy().then((y) => (y ? changed() : say('Ketuk dulu slidenya.'))); else if (d === 'up' || d === 'down') { if (doc.move(d === 'up' ? -1 : 1)) changed(); else if (!doc.now) say('Ketuk dulu slidenya.'); } else if (d === 'del') { if (!doc.now) say('Ketuk dulu slidenya.'); else if (confirm('Hapus slide ini?')) { if (doc.remove()) changed(); else say('Slide terakhir tidak bisa dihapus.'); } } else if (doc.style(b.dataset.do)) changed(); else say('Pilih dulu tulisannya.'); };
 }
 $('save').onclick = save; $('full').onclick = () => full();
 $('home').onclick = () => { type(); if (saved || confirm('Perubahan belum disimpan. Tetap tutup? Salinannya masih bisa dilanjutkan dari halaman depan.')) home(); };

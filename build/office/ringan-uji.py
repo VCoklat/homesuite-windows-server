@@ -11,6 +11,11 @@ d=docx.Document(); d.add_heading('Judul Laporan',1); p=d.add_paragraph('Ini para
 d.add_paragraph('satu',style='List Number'); d.add_paragraph('dua',style='List Number'); d.add_paragraph('titik',style='List Bullet')
 t=d.add_table(2,2); t.cell(0,0).text='A1'; t.cell(1,1).text='B2'; d.sections[0].header.paragraphs[0].text='KEPALA'
 from PIL import Image; b=io.BytesIO(); Image.new('RGB',(40,30),'red').save(b,'PNG'); b.seek(0); d.add_picture(b); d.add_paragraph('Akhir & <selesai>'); d.save(D+'/a.docx')
+from pptx import Presentation; from pptx.util import Inches,Pt as P2; from pptx.enum.shapes import MSO_SHAPE; from pptx.chart.data import CategoryChartData; from pptx.enum.chart import XL_CHART_TYPE
+q=Presentation(); s=q.slides.add_slide(q.slide_layouts[0]); s.shapes.title.text='Judul Besar'; s.placeholders[1].text='Anak judul'; s.notes_slide.notes_text_frame.text='catatan'
+s=q.slides.add_slide(q.slide_layouts[1]); s.shapes.title.text='Isi'; f=s.placeholders[1].text_frame; f.text='Satu'; f.add_paragraph().text='Dua'; z=f.add_paragraph(); z.text='Anak'; z.level=1
+s=q.slides.add_slide(q.slide_layouts[6]); b.seek(0); s.shapes.add_picture(b,Inches(1),Inches(1),Inches(2)); o=s.shapes.add_shape(MSO_SHAPE.OVAL,Inches(4),Inches(1),Inches(3),Inches(2)); o.text='Bulat'; tb=s.shapes.add_table(2,2,Inches(1),Inches(4),Inches(4),Inches(1)).table; tb.cell(0,0).text='Kol'; tb.cell(1,1).text='Sel'
+cd=CategoryChartData(); cd.categories=['a']; cd.add_series('s',(1,)); s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED,Inches(6),Inches(4),Inches(3),Inches(2),cd); q.save(D+'/a.pptx')
 w=openpyxl.Workbook(); s=w.active; s.title='Data'; s.append(['Barang','Harga','Jumlah','Total']); 
 for i in range(2,6): s.append([f'b{i}',1500.5*i,i,f'=B{i}*C{i}'])
 s['D6']='=SUM(D2:D5)'; s['D7']='=IF(D6>100,"besar","kecil")'; s['D8']='=SUMIF(A2:A5,"b3",D2:D5)'; s['D9']="=Lain!A1*2"; s['D10']='=VLOOKUP("b4",A2:D5,2,FALSE)'; s['E1']='=IFERROR(1/0,"x")'
@@ -35,7 +40,7 @@ try:
       g.click('text=lalu biasa.'); g.keyboard.press('Home'); [g.keyboard.press('Shift+ArrowRight') for _ in range(3)]; g.keyboard.press('Control+i')
       with g.expect_download() as dl: g.keyboard.press('Control+s')
       dl.value.save_as(D+'/b.docx'); r=docx.Document(D+'/b.docx'); tx=[p.text for p in r.paragraphs]
-      ok('word saved',tx[:3]==['Judul Laporan 2026','Baris baru!','Ini paragraf tebal lalu biasa.'] and tx[-1]=='Akhir & <selesai>' and r.sections[0].header.paragraphs[0].text=='KEPALA' and r.paragraphs[2].runs[0].text=='Ini' and r.paragraphs[2].runs[0].italic and not r.paragraphs[2].runs[1].italic and r.paragraphs[1].style.name=='Normal',(tx,[(x.text,x.italic) for x in r.paragraphs[2].runs]))
+      ok('word saved',tx[:3]==['Judul Laporan 2026','Baris baru!','Ini paragraf tebal lalu biasa.'] and tx[-1]=='Akhir & <selesai>' and r.sections[0].header.paragraphs[0].text=='KEPALA' and r.paragraphs[2].runs[0].text=='Ini' and r.paragraphs[2].runs[0].italic and not r.paragraphs[2].runs[1].italic and r.paragraphs[1].style.name=='Normal' and len(r.paragraphs[1].runs)==1,(tx,[(x.text,x.italic) for x in r.paragraphs[2].runs]))
       g.set_input_files('#pick',D+'/a.xlsx'); 
       try: g.wait_for_selector('.cells .c.at',timeout=5000)
       except Exception: print(err, g.inner_text('body')[:400]); raise 
@@ -52,6 +57,23 @@ try:
       g.set_input_files('#pick',D+'/a.csv'); g.wait_for_function("document.title=='a.csv'"); put('B2','13,5')
       with g.expect_download() as dl: g.click('#save')
       dl.value.save_as(D+'/b.csv'); t=open(D+'/b.csv').read(); ok('csv',t=='nama;nilai\nAni;13.5\n"B; x";007\n',repr(t))
+      g.set_input_files('#pick',D+'/a.pptx'); g.wait_for_selector('.frame:nth-child(2) .slide p'); g.wait_for_timeout(300)
+      fr=lambda n: g.locator(f'.frame:nth-child({n})')
+      ok('slides show',g.locator('.frame').count()==3 and 'Judul Besar' in fr(1).inner_text() and fr(2).locator('.mark').count()==3 and fr(1).locator('p').first.evaluate('e=>parseFloat(getComputedStyle(e).fontSize)')>50,fr(2).inner_text())
+      if old: g.screenshot(path='/tmp/rg/p.png',full_page=True)
+      fr(1).locator('p').first.click(); g.keyboard.press('End'); g.keyboard.type(' 2026'); fr(2).locator('p',has_text='Dua').click(); g.keyboard.press('End'); g.keyboard.press('Enter'); g.keyboard.type('Baru'); g.keyboard.press('Shift+Home'); g.keyboard.press('Control+b')
+      g.click('[data-do=copy]'); g.wait_for_timeout(300); fr(3).locator('p',has_text='Isi').wait_for(); fr(3).locator('p').first.click(); g.keyboard.press('End'); g.keyboard.type(' salinan'); g.click('[data-do=up]')
+      fr(4).locator('p',has_text='Bulat').click(); g.keyboard.press('End'); g.keyboard.type('!'); fr(4).locator('p',has_text='Sel').click(); g.keyboard.press('End'); g.keyboard.type('2')
+      g.click('[data-do=play]'); g.wait_for_selector('.play .slide'); back=g.evaluate("getComputedStyle(document.querySelector('.play .slide')).backgroundColor")
+      if old: g.wait_for_timeout(200); g.screenshot(path='/tmp/rg/q.png')
+      g.keyboard.press('Escape'); g.wait_for_timeout(200)
+      with g.expect_download() as dl: g.click('#save')
+      dl.value.save_as(D+'/b.pptx'); r=Presentation(D+'/b.pptx'); S=list(r.slides); T=lambda s:[p.text for h in s.shapes if h.has_text_frame for p in h.text_frame.paragraphs]; run=[p for h in S[2].shapes if h.has_text_frame for p in h.text_frame.paragraphs if p.text=='Baru'][0].runs[0]
+      ok('white behind it',back=='rgb(255, 255, 255)' or back=='rgba(255, 255, 255, 1)',back)
+      ok('slides saved',len([1 for h in S[2].shapes if h.has_text_frame for p in h.text_frame.paragraphs if p.text=='Baru' for _ in p.runs])==1 and [T(s) for s in S]==[['Judul Besar 2026','Anak judul'],['Isi salinan','Satu','Dua','Baru','Anak'],['Isi','Satu','Dua','Baru','Anak'],['Bulat!']] and run.font.bold and S[0].notes_slide.notes_text_frame.text=='catatan' and [h for h in S[3].shapes if h.has_table][0].table.cell(1,1).text=='Sel2' and any(h.has_chart for h in S[3].shapes),[T(s) for s in S])
+      g.once('dialog',lambda x:x.accept()); fr(2).locator('p').first.click(); g.click('[data-do=del]'); g.wait_for_timeout(200)
+      with g.expect_download() as dl: g.click('#save')
+      dl.value.save_as(D+'/c.pptx'); ok('a slide less',[T(s)[0] for s in Presentation(D+'/c.pptx').slides]==['Judul Besar 2026','Isi','Bulat!'])
       cx.close()
     ok('no errors',not [e for e in err if 'favicon' not in e and '404' not in e],err[:5]); br.close()
 finally: srv.kill()

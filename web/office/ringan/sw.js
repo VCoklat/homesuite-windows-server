@@ -1,5 +1,5 @@
 // The light Office works without a network: its few files are kept, and asked for anew while the server answers.
-const NAME = 'hs-ringan-1', FILES = ['./', 'app.js', 'style.css', 'zip.js', 'docx.js', 'xlsx.js', 'formula.js'];
+const NAME = 'hs-ringan-1', FILES = ['./', 'app.js', 'style.css', 'zip.js', 'docx.js', 'xlsx.js', 'formula.js', 'pptx.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((l) => Promise.all(l.filter((n) => n.startsWith('hs-ringan-') && n !== NAME).map((n) => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
