@@ -6,6 +6,7 @@ mod apps;
 mod asisten;
 mod backup;
 mod calls;
+mod chat;
 mod email;
 mod games;
 mod laptop;
@@ -86,6 +87,9 @@ fn parse_args() -> Result<Args, String> {
 fn main() -> ExitCode {
     // the email part of the chat: this program again, started by itself
     let own: Vec<String> = std::env::args().skip(1).collect();
+    if own.first().is_some_and(|a| a == "--chat") {
+        return ExitCode::from(chat::main(&own[1..]) as u8);
+    }
     if own.first().is_some_and(|a| a == "--email") {
         return ExitCode::from(email::main(&own[1..]) as u8);
     }
