@@ -300,6 +300,7 @@ jobs:
 
       # the launcher and web server (Rust): replaces the Python launcher and Caddy
       - name: Build HomeSuite-Server.exe
+        env: { HOMESUITE_VERSION: "${{ needs.web.outputs.version }}" }
         working-directory: launcher
         shell: pwsh
         env:
@@ -855,6 +856,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build the launcher
+        env: { HOMESUITE_VERSION: "${{ needs.web.outputs.version }}" }
         run: (cd launcher && cargo build --release --locked)
 
       - name: Cached redlib

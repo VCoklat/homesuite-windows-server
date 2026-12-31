@@ -197,7 +197,7 @@ fn status_json(p: &Portal) -> String {
         .iter()
         .map(|s| serde_json::json!({ "name": s.spec.name, "label": s.spec.label, "state": format!("{:?}", s.phase()).to_lowercase() }))
         .collect();
-    serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "apps": apps, "backup": p.backup.status() }).to_string()
+    serde_json::json!({ "version": option_env!("HOMESUITE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")), "apps": apps, "backup": p.backup.status() }).to_string()
 }
 
 // ------------------------------------------------------------------------------------- chat
