@@ -97,7 +97,7 @@ def main():
             for f in files:
                 # what is packed already gets no smaller, and opens sooner as it is
                 z.write(os.path.join(root, *f.split("/")), f, zipfile.ZIP_STORED if PACKED.search(f) else None)
-        print(f"{name:10} {len(files):6} files  {os.path.getsize(zpath) >> 20:5} MB  {', '.join(paths)[:90]}", flush=True)
+        print(f"{name:10} {len(files):6} files  {os.path.getsize(zpath) >> 20:5} MB  {h.hexdigest()[:12]}  {', '.join(paths)[:90]}", flush=True)
         return {"name": name, "paths": paths, "hash": h.hexdigest(), "asset": asset, "size": os.path.getsize(zpath),
                 "sha256": hashlib.sha256(open(zpath, "rb").read()).hexdigest()}
 

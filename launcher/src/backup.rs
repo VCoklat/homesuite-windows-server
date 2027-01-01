@@ -44,7 +44,7 @@ pub fn excluded(rel: &str) -> bool {
     let top = first2.first().copied().unwrap_or("");
     let two = first2.get(1).copied().unwrap_or("");
     let three = first2.get(2).copied().unwrap_or("");
-    matches!(top, "logs" | "player" | "backup-tmp" | "pictures")
+    matches!(top, "logs" | "player" | "backup-tmp" | "pictures" | "office-fonts")
         || (top == "home" && matches!(three, "Temp" | ".cache"))
         || (top == "tubehaus" && matches!(two, "dl" | "sabr" | "deno" | "tmp"))
         || (top == "files" && two == "cache")
@@ -398,6 +398,7 @@ mod tests {
             "asisten/model",
             "asisten/model/gemma.gguf",
             "asisten/browser/Default/Cookies",
+            "office-fonts/63f6.br",
         ] {
             assert!(excluded(f), "{f}");
         }
