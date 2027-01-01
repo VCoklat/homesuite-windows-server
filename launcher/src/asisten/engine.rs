@@ -325,9 +325,10 @@ fn sum_of(file: &Path) -> Result<String, String> {
     }
 }
 
-/// how long an ordinary answer takes, in seconds: 1500 tokens to read, 150 to write
+/// How long an ordinary answer takes, in seconds: 500 tokens to read, 150 to write. (The engine keeps what it read: of the
+/// 5,000 tokens before a question, the next one reads 100 to 300 anew, and the first of a talk some 2,000.)
 fn waits(speed: f64, reads: f64) -> f64 {
-    let read = if reads > 0.0 { 1500.0 / reads } else { 15.0 };
+    let read = if reads > 0.0 { 500.0 / reads } else { 5.0 };
     read + 150.0 / speed.max(0.01)
 }
 
@@ -553,7 +554,9 @@ fn better_thinking(model: &str) -> bool {
         .to_lowercase()
         .replace('_', "-")
         .contains("gemma4-e2b")
-        || model.to_lowercase().contains("gemma-4-e2b")
+        || ["gemma-4-e2b", "bolt-e2b", "sealion-v5-e2b"]
+            .iter()
+            .any(|n| model.to_lowercase().contains(n))
 }
 
 impl Engine {
@@ -1097,7 +1100,13 @@ impl Engine {
                     let nodes = if self.state().spare { "10" } else { "30" };
                     c.env("GGML_VK_MAX_NODES_PER_SUBMIT", nodes);
                     // (CUDA hands over its work bit by bit by itself, and reads quicker in larger pieces)
-                    c.args(if cuda.is_some() && !self.state().spare {
+                    // (and larger pieces need more of its memory: a model that hardly fits writes slower for it)
+                    let loose = self
+                        .packs
+                        .iter()
+                        .find(|p| p.id == model)
+                        .is_some_and(|p| p.card + 1100 < self.room());
+                    c.args(if cuda.is_some() && loose && !self.state().spare {
                         ["-b", "1024", "-ub", "512"]
                     } else {
                         ["-b", "512", "-ub", "320"]
@@ -1244,6 +1253,20 @@ impl Engine {
         fs::read(&self.log)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default()
+    }
+
+    /// An engine that ends in the middle of an answer leaves only a broken line behind: what it wrote last says why.
+    fn why_it_ended(&self, e: String) -> String {
+        std::thread::sleep(Duration::from_millis(300));
+        let gone = match &mut *self.child.lock().unwrap() {
+            Some(c) => !matches!(c.try_wait(), Ok(None)),
+            None => false, // (it was ended by us, and told why already)
+        };
+        if gone {
+            format!("{e}; mesinnya berhenti: {}", self.last_words())
+        } else {
+            e
+        }
     }
 
     fn last_words(&self) -> String {
@@ -1559,7 +1582,8 @@ impl Engine {
         let cuda = self.cuda().filter(|_| self.cuda_exe().is_some());
         // it was slower, and not only kept from running by an old driver: not offered again
         let mut tried = false;
-        for what in ["Tebakan 2 kata", "Ingatan 8 bit", "CUDA"] {
+        // (CUDA first: the other two are then tried with whichever engine was quicker)
+        for what in ["CUDA", "Tebakan 2 kata", "Ingatan 8 bit"] {
             if what == "Tebakan 2 kata" && !helped {
                 continue;
             }
@@ -1589,7 +1613,8 @@ impl Engine {
             drop(one);
             let r = r
                 .and_then(|_| self.measured_once(id))
-                .and_then(|r| self.right_mind().map(|_| r));
+                .and_then(|r| self.right_mind().map(|_| r))
+                .map_err(|e| self.why_it_ended(e));
             tried |= what == "CUDA" && r.is_ok();
             match r {
                 // (a little that is lost in 8 bits has to be worth it)
@@ -1646,7 +1671,8 @@ impl Engine {
         drop(one);
         let r = r
             .and_then(|_| self.measured_once(id))
-            .and_then(|r| self.repeated().map(|q| (r.0, q)));
+            .and_then(|r| self.repeated().map(|q| (r.0, q)))
+            .map_err(|e| self.why_it_ended(e));
         let good = matches!(r, Ok((s, q)) if s >= speed * 0.97 && q >= before * 1.15);
         if !good {
             self.set(|s| s.again.retain(|a| a != id));
@@ -1702,7 +1728,10 @@ impl Engine {
         if std::ptr::eq(self.packs, EARS) || !self.on_card() || !cuda_card(&self.state().card) {
             return None;
         }
-        serde_json::from_slice(&fs::read(self.exe.with_file_name("cuda.json")).ok()?).ok()
+        let mut c: Cuda =
+            serde_json::from_slice(&fs::read(self.exe.with_file_name("cuda.json")).ok()?).ok()?;
+        c.engine.url = c.engine.url.replace("{versi}", crate::util::VERSION);
+        Some(c)
     }
 
     fn cuda_dir(&self) -> PathBuf {
@@ -2161,6 +2190,9 @@ mod tests {
         // reading counts as well: what writes a little slower and reads twice as fast wins
         assert!(waits(9.0, 200.0) < waits(10.0, 60.0));
         assert!(waits(12.0, 80.0) < waits(6.0, 90.0));
+        // a GTX 980M, 31 December 2026: Gemma E4B is quicker with Vulkan, E2B with CUDA
+        assert!(waits(25.9, 180.0) < waits(15.6, 700.0));
+        assert!(waits(45.0, 1000.0) < waits(41.0, 300.0));
     }
 
     #[test]

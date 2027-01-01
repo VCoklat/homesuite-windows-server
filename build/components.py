@@ -39,7 +39,7 @@ PARTS = [
 # Parts that came after 0.8.1. An update adds nothing that a folder never had (the Lite package has no manga reader on
 # purpose), so each of these brings a file along that every folder has: for the update it is there already.
 LATER = {"game": "Hotspot.cmd", "asisten": "Hotspot.cmd", "ai": "Hotspot.cmd"}
-SKIP = re.compile(r"^(data|backups|homesuite\.env|components\.json|\.update)$|\.gz$|/\.precompressed$")
+SKIP = re.compile(r"^(data|backups|homesuite\.env|components\.json|\.update)$|\.gz$|/\.precompressed$|(^|/)__pycache__/")
 
 
 def entries(root):
@@ -105,6 +105,11 @@ def main():
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         comps = list(pool.map(pack, [n for n, _ in PARTS if groups.get(n)]))
     doc = json.dumps({"version": version, "components": comps}, indent=1)
+    # what somebody with the version before fetches: a part that looks new without being so costs 1 Mbps lines minutes
+    if len(sys.argv) > 3 and os.path.isfile(sys.argv[3]):
+        old = {c["name"]: c["hash"] for c in json.load(open(sys.argv[3], encoding="utf-8"))["components"]}
+        new = [c for c in comps if old.get(c["name"]) != c["hash"]]
+        print(f"update from the release before: {sum(c['size'] for c in new) / 1e6:.1f} MB,", ", ".join(f"{c['name']} {c['size'] / 1e6:.1f}" for c in new))
     for d in (root, outdir):
         open(os.path.join(d, "components.json"), "w", encoding="utf-8").write(doc)
 

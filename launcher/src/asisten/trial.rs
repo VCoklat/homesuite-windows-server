@@ -233,6 +233,8 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 b["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
                     b["tool_choice"] = json!("required");
+                } else if let Some(c) = talk::at_once(ask, round, |_| true) {
+                    b["tool_choice"] = c;
                 }
             }
             let mut s = match llm::ask(mind, b, &stop, &mut |_| {}) {
@@ -316,9 +318,16 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 );
             }
         }
+        // (what it was told in between is shown, but it is no tool that it took)
+        let took: Vec<&str> = calls
+            .iter()
+            .filter(|c| !c.starts_with("(disuruh"))
+            .map(|c| c.as_str())
+            .collect();
+        let took = took.join(" | ");
         let used = calls.join(" | ");
-        let ok = is(&q["alat"], &used).unwrap_or(true)
-            && !is(&q["bukan"], &used).unwrap_or(false)
+        let ok = is(&q["alat"], &took).unwrap_or(true)
+            && !is(&q["bukan"], &took).unwrap_or(false)
             && is(&q["harus"], &out).unwrap_or(true)
             && !is(&q["jangan"], &out).unwrap_or(false);
         all += 1;

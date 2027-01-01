@@ -357,12 +357,15 @@ pub fn chat(
 }
 
 // ------------------------------------------------------------------------------------- office
-pub fn office(dir: PathBuf) -> Handler {
+pub fn office(dir: PathBuf, data: &Path) -> Handler {
+    let far = Arc::new(crate::fonts::Far::new(&dir, data));
     h(move |req, _ctx| {
-        let dir = dir.clone();
+        let (dir, far) = (dir.clone(), far.clone());
         async move {
             let path = req.uri().path().to_string();
             let mut found = None;
+            // most of it is there only packed (only_packed in build/build.py)
+            let mut packed = None;
             if let Some(base) = resolve(&dir, &path) {
                 let s = base.to_string_lossy().to_string();
                 for c in [
@@ -375,8 +378,51 @@ pub fn office(dir: PathBuf) -> Handler {
                         break;
                     }
                 }
+                if found.is_none() {
+                    let p = PathBuf::from(format!("{s}.br"));
+                    if is_file(&p) {
+                        packed = Some(p);
+                    }
+                }
             }
+            let mut stand_in = false;
+            if let Some(n) = path.strip_prefix("/fonts/").filter(|n| far.has(n)) {
+                let (all, n) = (far.clone(), n.to_string());
+                match tokio::task::spawn_blocking(move || all.get(&n)).await {
+                    Ok(Ok(p)) => packed = Some(p),
+                    // No internet now: the editor stops at a font that does not come, so it gets another. Nothing of this is
+                    // kept (build.py, not_kept), and the next document asks again.
+                    _ => {
+                        let p = dir.join("fonts").join(format!("{}.br", far.near()));
+                        packed = is_file(&p).then_some(p);
+                        stand_in = true;
+                    }
+                }
+            }
+            let font = path.starts_with("/fonts/");
+            let how_long = if path.starts_with("/assets/") || font {
+                "public, max-age=31536000, immutable"
+            } else if path.starts_with("/sdkjs/common/spell/") {
+                // the spell checker bypasses the service worker: the browser's own cache keeps it offline
+                "public, max-age=2592000"
+            } else {
+                "no-cache"
+            };
             let mut r = match found {
+                None if packed.is_some() => {
+                    let kind = if font {
+                        "font/ttf"
+                    } else {
+                        mime(Path::new(&path))
+                    };
+                    let mut r = packed_only(&req, &packed.unwrap_or_default(), kind).await;
+                    set(
+                        &mut r,
+                        "cache-control",
+                        if stand_in { "no-store" } else { how_long },
+                    );
+                    r
+                }
                 None => {
                     let mut r = send_file(
                         req.headers(),
@@ -412,7 +458,6 @@ pub fn office(dir: PathBuf) -> Handler {
                     r
                 }
                 Some(f) => {
-                    let font = path.starts_with("/fonts/");
                     let mut r = send_file(
                         req.headers(),
                         req.method(),
@@ -423,15 +468,7 @@ pub fn office(dir: PathBuf) -> Handler {
                         },
                     )
                     .await;
-                    let cc = if path.starts_with("/assets/") || font {
-                        "public, max-age=31536000, immutable"
-                    } else if path.starts_with("/sdkjs/common/spell/") {
-                        // the spell checker bypasses the service worker: the browser's own cache keeps it offline
-                        "public, max-age=2592000"
-                    } else {
-                        "no-cache"
-                    };
-                    set(&mut r, "cache-control", cc);
+                    set(&mut r, "cache-control", how_long);
                     r
                 }
             };
@@ -442,8 +479,8 @@ pub fn office(dir: PathBuf) -> Handler {
 }
 
 // ------------------------------------------------------------------------------------- pdf
-/// a file that is there only packed (the parts of PdfCraft's program)
-async fn packed_only(req: &Req, packed: &Path) -> Resp {
+/// a file that is there only packed (the parts of PdfCraft's program, most of Office)
+async fn packed_only(req: &Req, packed: &Path, kind: &str) -> Resp {
     let takes = req
         .headers()
         .get(header::ACCEPT_ENCODING)
@@ -462,7 +499,7 @@ async fn packed_only(req: &Req, packed: &Path) -> Resp {
         return match whole {
             Ok(Some(b)) => {
                 let mut r = hyper::Response::new(full(b));
-                set(&mut r, "content-type", "application/octet-stream");
+                set(&mut r, "content-type", kind);
                 r
             }
             _ => text(StatusCode::INTERNAL_SERVER_ERROR, "read error"),
@@ -473,7 +510,7 @@ async fn packed_only(req: &Req, packed: &Path) -> Resp {
         req.method(),
         packed,
         FileOpts {
-            content_type: Some("application/octet-stream"),
+            content_type: Some(kind),
             gzip: false,
             ..Default::default()
         },
@@ -507,7 +544,7 @@ pub fn pdf(dir: PathBuf) -> Handler {
                     let part = !is_file(&f) && is_file(&packed);
                     if part || is_file(&f) {
                         let mut r = if part {
-                            packed_only(&req, &packed).await
+                            packed_only(&req, &packed, "application/octet-stream").await
                         } else {
                             file(&req, &f).await
                         };

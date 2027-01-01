@@ -8,6 +8,7 @@ mod backup;
 mod calls;
 mod chat;
 mod email;
+mod fonts;
 mod games;
 mod laptop;
 mod line;
@@ -508,7 +509,10 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
             "Office",
             any(lan, p("OFFICE_PORT", 9402)),
             Some(tls_cfg.clone()),
-            line::with_line(sites::with_receive(sites::office(root.join("apps/office")))),
+            line::with_line(sites::with_receive(sites::office(
+                root.join("apps/office"),
+                &data
+            ))),
             "https"
         );
     } else {

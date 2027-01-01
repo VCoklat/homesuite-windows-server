@@ -191,7 +191,7 @@ jobs:
         shell: cmd
         working-directory: llama-src
         run: |
-          git apply --ignore-whitespace ..\patches\llama\maxwell.patch || exit /b 1
+          for %%p in (..\patches\llama\*.patch) do git apply --ignore-whitespace %%p || exit /b 1
           choco install ninja -y >nul
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
           cmake -S . -B build -G "Ninja Multi-Config" -DGGML_BACKEND_DL=ON -DGGML_NATIVE=OFF -DGGML_CPU=OFF -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=52 -DGGML_CUDA_CCCL_VERSION=v3.4.3 || exit /b 1
@@ -309,7 +309,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-cache
-          key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
+          key: packed-${{ hashFiles('UPSTREAM.env', 'patches/office/**') }}-2
+          restore-keys: packed-
 
       # mautrix-whatsapp has no Windows release, so it is built here
       - uses: actions/checkout@v5
@@ -604,6 +605,8 @@ jobs:
         shell: pwsh
         run: |
           $root = "dist/HomeSuite-Server"
+          # (the large fonts of Office: beside the release, which is not there yet)
+          $env:OFFICE_FONTS_FROM = (Resolve-Path dist/components/office-fonts.bin).Path
           $p = Start-Process "$root/HomeSuite-Server.exe" -ArgumentList "--no-browser" -PassThru
           $ok = $true
           $ports = $null
@@ -632,7 +635,7 @@ jobs:
             return $code
           }
           foreach ($u in "https://localhost:9401/", "https://localhost:9401/_matrix/client/versions", "https://localhost:9401/hs-register",
-                         "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
+                         "https://localhost:9402/", "https://localhost:9402/manifest.json", "https://localhost:9402/fonts/103", "https://localhost:9402/sdkjs/cell/sdk-all.js", "https://localhost:9402/offline-pack.json", "https://localhost:9402/editor?new=docx",
                          "https://localhost:9403/", "https://localhost:9403/sw.js", "https://localhost:9403/manifest.webmanifest",
                          "https://localhost:9404/", "https://localhost:9404/sw.js",
                          "https://localhost:9406/", "https://localhost:9406/sw.js", "https://localhost:9406/manifest.webmanifest", "https://localhost:9406/api/ping", "https://localhost:9406/hs-receive", "https://localhost:9406/hs-tube.json",
@@ -690,7 +693,7 @@ jobs:
             }
             # calls: the bridge listens for the chat page, and only for one that is signed in
             $call = curl.exe -s "http://127.0.0.1:9419/hs-call/check?user=x&room=y"
-            $door = Get-Url "https://localhost:9401/_gomuks/hs-call/check?user=x&room=y"
+            $door = Get-Url "https://localhost:9401/_gomuks/hs-call/check?user=x&room=y" "401"
             Write-Host "calls: $call, without a sign-in: $door"
             if ($call -notmatch "not-connected" -or $door -ne "401") { Write-Host "::error::calls are not there"; $ok = $false }
           } catch { Write-Host "::error::chat check failed: $($_.Exception.Message) $($_.ErrorDetails.Message)"; $ok = $false }
@@ -768,7 +771,9 @@ jobs:
             if ($dlls) { Write-Host "::error::$($f.Name) needs $($dlls -join ', ')"; $ok = $false }
           }
           if (-not $ok) { exit 1 }
-          python build/components.py $r dist/components
+          Get-ChildItem -Recurse -Directory -Filter __pycache__ "$r/python", "$r/tubehaus" | Remove-Item -Recurse -Force
+          curl.exe -sSfL --retry 3 -o sebelumnya.json "https://github.com/${{ github.repository }}/releases/latest/download/components.json"
+          python build/components.py $r dist/components sebelumnya.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Push-Location dist
           # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
@@ -950,7 +955,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-cache
-          key: pdf-packed-${{ steps.v.outputs.pdfcraft }}-1
+          key: packed-${{ hashFiles('UPSTREAM.env', 'patches/office/**') }}-2
+          restore-keys: packed-
 
       - uses: actions/setup-go@v6
         if: steps.whatsapp-cache.outputs.cache-hit != 'true' || steps.instagram-cache.outputs.cache-hit != 'true' || steps.yarr-cache.outputs.cache-hit != 'true' || steps.gomuks-cache.outputs.cache-hit != 'true'

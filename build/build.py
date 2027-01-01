@@ -192,6 +192,11 @@ def part_python(out, v, args, record):
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-compile",
                            "--target", site, "--platform", "win_amd64", "--python-version", pv.rsplit(".", 1)[0],
                            "--implementation", "cp", "--only-binary=:all:", args.ytdlp_spec])
+    # pip lists the files in another order each time: a part that looks new for every update
+    for f in glob.glob(os.path.join(site, "*.dist-info", "RECORD")):
+        lines = sorted(open(f, encoding="utf-8", newline="").read().splitlines())
+        with open(f, "w", encoding="utf-8", newline="\n") as o:
+            o.write("\n".join(lines) + "\n")
     for junk in glob.glob(os.path.join(site, "bin")) + glob.glob(os.path.join(site, "share")) + glob.glob(os.path.join(site, "**", "__pycache__"), recursive=True):
         shutil.rmtree(junk, ignore_errors=True)
     pth = os.path.join(pdir, f"python{major_minor}._pth")
@@ -256,6 +261,28 @@ def part_ffmpeg(out, record, args):
     record["ffmpeg"] = "BtbN master-latest win64-gpl-shared"
 
 
+UPX = ("https://github.com/upx/upx/releases/download/v5.0.2/upx-5.0.2-win64.zip", "1cff6d6ee01c404d4a1ae56003056bd4cfa28d0a5cea1d0950daaf872a4facc9")
+
+
+def without_upx(blob):
+    """FileBrowser comes packed with UPX: it unpacks itself into memory at each start, all of it, and Windows can give none
+    of that back. Unpacked here the download is as large as before, and only what is used stays in memory."""
+    if b"UPX!" not in blob[:4096]:
+        return blob
+    z = fetch(UPX[0])
+    if hashlib.sha256(z).hexdigest() != UPX[1]:
+        sys.exit("upx: not the file that was expected")
+    d = tempfile.mkdtemp()
+    tool, f = os.path.join(d, "upx.exe"), os.path.join(d, "fb.exe")
+    unzip_member(z, "upx.exe", tool)
+    with open(f, "wb") as o:
+        o.write(blob)
+    subprocess.check_call([tool, "-q", "-d", f])
+    plain = open(f, "rb").read()
+    print(f"  files: unpacked, {len(blob) >> 20} MB -> {len(plain) >> 20} MB on the disk", flush=True)
+    return plain
+
+
 def part_tools(out, v, args, record):
     """yarr (when the workflow did not build it), FileBrowser, Koma, whisper.cpp (optional)."""
     bindir = os.path.join(out, "bin")
@@ -272,7 +299,7 @@ def part_tools(out, v, args, record):
     repo, tag = v["FILEBROWSER"].split()
     if win:
         with open(os.path.join(bindir, "filebrowser.exe"), "wb") as f:
-            f.write(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe"))
+            f.write(without_upx(fetch(f"https://github.com/{repo}/releases/download/{tag}/filebrowser.exe")))
     else:
         # the asset is a plain binary or a .tar.gz, by release: take what this one has
         a = next((a for a in gh_release(repo, tag)["assets"] if "linux-amd64" in a["name"] and not a["name"].endswith((".sha256", ".txt"))), None)
@@ -446,10 +473,11 @@ def part_asisten(out, v, args, record):
     # the engine for NVIDIA's cards of 2014 to 2016: only where to get it, for a PC that has one (engine.rs, `Cuda`)
     if win and args.cuda_zip:
         b = open(args.cuda_zip, "rb").read()
-        patch = open(os.path.join(REPO, "patches", "llama", "maxwell.patch"), "rb").read()
+        patch = b"".join(open(p, "rb").read().replace(b"\r\n", b"\n") for p in sorted(glob.glob(os.path.join(REPO, "patches", "llama", "*.patch"))))
         size, sum_ = v["CUDART"].split()
-        at = "https://github.com/{}/releases/download/v{}/{}".format(
-            os.environ.get("GITHUB_REPOSITORY", "VCoklat/homesuite-windows-server"), os.environ["HOMESUITE_VERSION"], os.path.basename(args.cuda_zip))
+        # (the launcher puts its own version there: with it in this file, 20 MB of engine looked new in every update)
+        at = "https://github.com/{}/releases/download/v{{versi}}/{}".format(
+            os.environ.get("GITHUB_REPOSITORY", "VCoklat/homesuite-windows-server"), os.path.basename(args.cuda_zip))
         with open(os.path.join(to, "cuda.json"), "w", encoding="utf-8", newline="\n") as o:
             json.dump({"version": f"{tag}-{hashlib.sha256(patch).hexdigest()[:8]}",
                        "engine": {"url": at, "size": len(b), "sum": hashlib.sha256(b).hexdigest()},
@@ -672,6 +700,70 @@ def stamp_wasm(dest):
     print(f"  office: the converter's address is x2t.wasm.br?v={tag}", flush=True)
 
 
+FAR = 1_200_000  # bytes
+
+
+def far_fonts(dest, outdir):
+    """Large fonts that the offline pack has not got (Korean, Japanese, Tibetan, handwritten Chinese, ...: 23 files, 125 of the
+    362 MB) stay out of the package. office-fonts.bin beside the release holds them one after the other, and the launcher
+    fetches the one that a document asks for, once (launcher/src/fonts.rs); fonts-far.json says where each of them lies."""
+    d = os.path.join(dest, "fonts")
+    near = {p for p, _, _ in json.load(open(os.path.join(dest, "offline-files.json"), encoding="utf-8"))["files"]}
+    l = sorted((f for f in os.listdir(d) if os.path.getsize(os.path.join(d, f)) > FAR and "/fonts/" + f not in near), key=int)
+    # shown in place of one that cannot be fetched now: it has Chinese, Japanese and Latin letters
+    catalog = open(os.path.join(dest, "sdkjs", "common", "AllFonts.js"), encoding="utf-8-sig").read()
+    names = json.loads(re.search(r'__fonts_files"\] = (\[.*?\]);', catalog, re.S).group(1))
+    near_one = names[int(re.search(r'\["Noto Sans SC",(\d+)', catalog).group(1))]
+    if "/fonts/" + near_one not in near:
+        sys.exit("far_fonts: Noto Sans SC is not in the offline pack")
+    packed = brotli_all([os.path.join(d, f) for f in l])
+    os.makedirs(outdir, exist_ok=True)
+    at, where = 0, {}
+    with open(os.path.join(outdir, "office-fonts.bin"), "wb") as o:
+        for f, q in zip(l, packed):
+            o.write(q)
+            where[f] = [at, len(q), hashlib.sha256(q).hexdigest()]
+            at += len(q)
+            os.remove(os.path.join(d, f))
+    with open(os.path.join(dest, "fonts-far.json"), "w", encoding="utf-8") as o:
+        json.dump({"near": near_one, "fonts": where}, o, separators=(",", ":"))
+    print(f"  office: {len(l)} large fonts are fetched when a document asks for them, {at >> 20} MB", flush=True)
+
+
+def not_kept(path):
+    """A font that stands in for one that could not be fetched (sites.rs, no-store) is not for the worker to keep: it would stay."""
+    s = open(path, encoding="utf-8").read()
+    a = "networkResponse.status === 200 && networkResponse.type === 'basic') {"
+    if s.count(a) < 1:
+        sys.exit(f"{path}: keeps its files in another way; not_kept needs updating")
+    s = s.replace(a, a.replace(") {", " && networkResponse.headers.get('cache-control') !== 'no-store') {"))
+    with open(path, "w", encoding="utf-8", newline="\n") as o:
+        o.write(s)
+
+
+def only_packed(dest):
+    """Each larger file of the editors is there once, packed with brotli, as it is sent: no second copy on the disk, and no
+    minutes of work for the PC after each update. Pages stay as they are (the launcher reads them)."""
+    l = []
+    for base, _, fs in os.walk(dest):
+        for f in fs:
+            p = os.path.join(base, f)
+            if os.path.getsize(p) >= 2048 and not f.endswith(".html") and re.search(r"\.(js|mjs|css|json|svg|wasm|txt|ttf|otf|ico|xml|bin|data)$|/fonts/\d+$", p.replace("\\", "/"), re.I) \
+                    and os.path.dirname(p) != dest:
+                l.append(p)
+    l.sort()
+    was = now = 0
+    for p, q in zip(l, brotli_all(l)):
+        n = os.path.getsize(p)
+        if len(q) < n * 0.9:
+            with open(p + ".br", "wb") as o:
+                o.write(q)
+            os.remove(p)
+            was += n
+            now += len(q)
+    print(f"  office: kept packed only, {was >> 20} MB -> {now >> 20} MB", flush=True)
+
+
 def part_office(out, v, args, record):
     dest = os.path.join(out, "apps", "office")
     copytree(args.office_dist, dest, skip=lambda r: r in ("_headers", "_redirects", "sitemap.xml", "robots.txt"))
@@ -714,9 +806,11 @@ def part_office(out, v, args, record):
     with open(os.path.join(dest, "document_editor_service_worker.js"), "w", encoding="utf-8") as o:
         o.write('// HomeSuite: what older pages of the editors ask for; the same worker as the rest of Office\nimportScripts("/sw.js");\n')
     finish_worker(os.path.join(dest, "sw.js"))
+    not_kept(os.path.join(dest, "sw.js"))
     blank_documents(dest)
     stamp_wasm(dest)
     write_office_pack(dest)
+    far_fonts(dest, os.path.join(os.path.dirname(os.path.abspath(out)), "components"))
     mpath = os.path.join(dest, "manifest.json")
     m = json.load(open(mpath, encoding="utf-8"))
     m.update(name="VH Office", short_name="VH Office", id="/", start_url="/home", scope="/",
@@ -728,6 +822,7 @@ def part_office(out, v, args, record):
              file_handlers=[{"action": "/editor?open=launch", "accept": OFFICE_TYPES}],
              launch_handler={"client_mode": "focus-existing"})
     json.dump(m, open(mpath, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    only_packed(dest)
     record["newoffice"] = v["NEWOFFICE"]
 
 
@@ -755,13 +850,14 @@ def lighter_font(data, latin=False, **axes):
     from fontTools import subset
     from fontTools.ttLib import TTFont
     from fontTools.varLib import instancer
-    f = TTFont(io.BytesIO(data))
+    # (without the date of the build in it: the same font, the same bytes)
+    f = TTFont(io.BytesIO(data), recalcTimestamp=False)
     if axes:
         f = instancer.instantiateVariableFont(f, axes)
     plain = io.BytesIO()
     f.flavor = None
     f.save(plain)
-    f = TTFont(io.BytesIO(plain.getvalue()))
+    f = TTFont(io.BytesIO(plain.getvalue()), recalcTimestamp=False)
     if latin:
         o = subset.Options()
         o.hinting = False
@@ -773,6 +869,32 @@ def lighter_font(data, latin=False, **axes):
     f.flavor = "woff2"
     f.save(out)
     return out.getvalue()
+
+
+def brotli_all(paths):
+    """each of these files packed, as small as it gets. What an earlier build packed already is taken from there."""
+    brotli = need("brotli")
+    from concurrent.futures import ThreadPoolExecutor
+    kept = os.environ.get("HOMESUITE_BUILD_CACHE")
+
+    def one(path):
+        raw = open(path, "rb").read()
+        f = kept and os.path.join(kept, hashlib.sha256(raw).hexdigest() + ".q11w24.br")
+        if f and os.path.exists(f):
+            q = open(f, "rb").read()
+            try:
+                if brotli.decompress(q) == raw:
+                    return q
+            except brotli.error:
+                pass
+        q = brotli.compress(raw, quality=11, lgwin=24)
+        if f:
+            os.makedirs(kept, exist_ok=True)
+            with open(f, "wb") as o:
+                o.write(q)
+        return q
+    with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+        return list(pool.map(one, paths))
 
 
 def split_program(path, size=8 << 20):

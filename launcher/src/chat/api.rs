@@ -197,6 +197,14 @@ async fn go(chat: Arc<Chat>, req: Req) -> Result<Resp> {
         ["client", "v3" | "r0", "register"] => return chat.register(&ask).await,
         _ => {}
     }
+    // A search reads years of messages. All chats share one thread: on that one, everybody else waited until it was done.
+    if at[..] == ["client", "v3", "search"] {
+        let c = chat.clone();
+        return tokio::task::spawn_blocking(move || c.simple(&ask))
+            .await
+            .map_err(|_| Error(500, "M_UNKNOWN", "search".into()))?
+            .map(|v| reply(200, &v));
+    }
     chat.simple(&ask).map(|v| reply(200, &v))
 }
 
@@ -1487,7 +1495,8 @@ fn search(st: &Mutex<Store>, me: &str, a: &Ask) -> Result<Value> {
             .unwrap()
             .with_words(&words, &rooms, (to, at), most, &mut found)?;
         at = to;
-        std::thread::yield_now();
+        // (a lock goes to whoever asks first, which would be this loop each time)
+        std::thread::sleep(Duration::from_millis(1));
     }
     let this = st.lock().unwrap();
     let all = Part::default();

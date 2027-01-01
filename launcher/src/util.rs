@@ -396,6 +396,12 @@ impl Cfg {
     }
 }
 
+/// of this release
+pub const VERSION: &str = match option_env!("HOMESUITE_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub fn port_busy(port: u16) -> bool {
     TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], port)),

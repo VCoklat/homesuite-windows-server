@@ -746,7 +746,7 @@ fn about_a_chat(a: &str) -> bool {
     static SAID: OnceLock<Regex> = OnceLock::new();
     static NOT: OnceLock<Regex> = OnceLock::new();
     SAID.get_or_init(|| {
-        Regex::new(r"\b(?:bilang|ngomong|cerita|nulis|nanya|nanyain|minta|janji|kirim|ngirim|jawab|bales|balas)\s+(?:apa|gimana|kapan|berapa)\b|\bapa\s+(?:kata|jawaban|balasan)\b|\b(?:rangkum|rangkumin|rangkuman|ringkas|ringkasin|ringkasan|cari|cariin|carikan|cek|lihat|liat|baca)\b.*\b(?:chat|chatku|obrolan|percakapan|wa|whatsapp|dm|inbox|email|imel)\b").unwrap()
+        Regex::new(r"\b(?:bilang|ngomong|cerita|nulis|nanya|nanyain|minta|janji|kirim|ngirim|jawab|bales|balas)\s+(?:apa|gimana|kapan|berapa)\b|\b(?:lalu|kemarin|kemaren|semalam|tempo hari|terakhir)\b.*\b(?:di|ng|mem)?(?:bahas|bahasnya|omongin|obrolin)\s+apa\b|\b(?:di|ng|mem)?(?:bahas|omongin|obrolin)\s+apa\b.*\b(?:lalu|kemarin|kemaren|semalam|terakhir)\b|\bapa\s+(?:kata|jawaban|balasan)\b|\b(?:rangkum|rangkumin|rangkuman|ringkas|ringkasin|ringkasan|cari|cariin|carikan|cek|lihat|liat|baca)\b.*\b(?:chat|chatku|obrolan|percakapan|wa|whatsapp|dm|inbox|email|imel)\b").unwrap()
     })
     .is_match(a)
         // what to say to somebody, and this very talk
@@ -895,6 +895,26 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     }
     needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
 }
+
+/// What only looks something up is taken at once where the question plainly asks for it: a small model otherwise says first that
+/// it will, is told to, and the person waits for both. ASISTEN_ALAT=0/1: for the trial
+pub fn at_once(asked: &str, round: usize, offered: impl Fn(&str) -> bool) -> Option<Value> {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let on = *ON.get_or_init(|| std::env::var("ASISTEN_ALAT").map_or(AT_ONCE, |v| v != "0"));
+    if !on || round > 0 {
+        return None;
+    }
+    let l: Vec<Value> = needs_tool(asked)?
+        .iter()
+        .filter(|t| LOOKS.contains(t) && offered(t))
+        .map(|t| json!({"type": "function", "function": {"name": t}}))
+        .collect();
+    (!l.is_empty()).then(
+        || json!({"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": l}}),
+    )
+}
+
+const AT_ONCE: bool = false;
 
 /// a message that is to go out: its words are no work of their own
 fn sends_only(asked: &str) -> bool {
@@ -2492,6 +2512,10 @@ impl Asisten {
                 body["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
                     body["tool_choice"] = json!("required");
+                } else if let Some(c) =
+                    at_once(asked, round, |t| has(&tools, t)).filter(|_| mind.local)
+                {
+                    body["tool_choice"] = c;
                 }
             }
             let mut tries = 0;
