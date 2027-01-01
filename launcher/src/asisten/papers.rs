@@ -455,7 +455,9 @@ impl Papers {
         if !far.is_empty() || !own.is_empty() {
             // The lists by their order alone: the points of one say nothing beside the other's. Words count for more in the
             // question's own language, where the same thing is mostly said by the same word. Measured by
-            // `found_by_meaning` (makna-uji.yml).
+            // `found_by_meaning` (makna-uji.yml, 2 January 2027; the answer among the first five, without the meaning of
+            // pieces in the question's language / with 0.75): Indonesian pages 92.7 / 95.9 and 91.8 / 93.9 %, with the
+            // same in English beside them 89.6 / 92.6 %, the answer in English only 72.0 / 70.2 %.
             let foreign: std::collections::HashSet<&str> = far.iter().map(|f| f.3.trim()).collect();
             for (i, f) in out.iter_mut().enumerate() {
                 let own = !foreign.contains(f.text.as_str());
@@ -917,7 +919,7 @@ fn own_counts() -> f64 {
 fn own_counts() -> f64 {
     tests::COUNTS.lock().unwrap().unwrap_or(OWN)
 }
-const OWN: f64 = 0.5;
+const OWN: f64 = 0.75;
 
 /// The language of a text, by its small words
 fn tongue(s: &str) -> Option<Tongue> {

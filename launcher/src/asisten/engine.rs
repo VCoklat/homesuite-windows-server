@@ -248,12 +248,12 @@ pub static PACKS: &[Pack] = &[
             ("https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/0a56066026514e99eaca8d72c7a2aa7486308d4b/mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf", 990_373_664, "0035614a946f6a2a3030f54d1745552a787acec3ece6f54739d87124008490ed"),
         ],
     },
-    // (31 December 2026, build/asisten/uji.txt: better at its tasks than the Gemma that it was made from, a little
-    // worse at noting things down from chats)
+    // (1 January 2027, build/asisten/uji.txt: as good at its tasks as the Gemma that it was made from, a little worse at
+    // noting things down from chats)
     Pack {
         id: "sealion-e2b",
         name: "SEA-LION v5 E2B",
-        about: "dari AI Singapore, Gemma 4 E2B yang dilatih lagi untuk bahasa Indonesia dan tetangganya: ringan, dan paling pandai mengerjakan permintaan di ukurannya, tapi sedikit kurang teliti mencatat dari chat; berpikir dulu sebelum menjawab. Bisa melihat gambar",
+        about: "dari AI Singapore, Gemma 4 E2B yang dilatih lagi untuk bahasa Indonesia dan tetangganya: ringan, di uji kami setara Gemma 4 E2B untuk mengerjakan permintaan, tapi sedikit kurang teliti mencatat dari chat; berpikir dulu sebelum menjawab. Bisa melihat gambar",
         card: 1950,
         reads: 1600,
         ram: 0,
@@ -1272,12 +1272,17 @@ impl Engine {
 
     /// An engine that ends in the middle of an answer leaves only a broken line behind: what it wrote last says why.
     fn why_it_ended(&self, e: String) -> String {
-        std::thread::sleep(Duration::from_millis(300));
-        let gone = match &mut *self.child.lock().unwrap() {
-            Some(c) => !matches!(c.try_wait(), Ok(None)),
-            None => false, // (it was ended by us, and told why already)
-        };
+        // Windows looks at a program that broke for a second or two before it is gone
+        let gone = (0..12).any(|_| {
+            std::thread::sleep(Duration::from_millis(250));
+            match &mut *self.child.lock().unwrap() {
+                Some(c) => !matches!(c.try_wait(), Ok(None)),
+                None => false, // (it was ended by us, and told why already)
+            }
+        });
         if gone {
+            // the next start begins a new log
+            let _ = fs::copy(&self.log, self.log.with_extension("gagal.log"));
             format!("{e}; mesinnya berhenti: {}", self.last_words())
         } else {
             e

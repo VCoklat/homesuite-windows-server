@@ -30,7 +30,7 @@ Menjalankan selusin aplikasi self-hosted dari repo upstream masing-masing berart
 |---|---|---|
 | **Instalasi & operasional** | 12+ layanan/container terpisah, butuh Docker/WSL & setup manual tiap app | **Satu folder portabel** Windows & Linux (`HomeSuite-Server.exe`), tanpa Docker/VM; semua app dijaga oleh pengawas proses Rust (Windows Job Object) |
 | **Jaringan, HTTPS & update** | Reverse proxy & sertifikat diurus sendiri; tiap app di-update terpisah | **Satu proxy HTTPS & CA lokal** (atau satu klik `Tailscale-HTTPS.cmd`), kompresi file web sekali saja, dan **update per komponen** (`components.json` + `component-*.zip`) |
-| **Efisiensi runtime** | Banyak runtime duplikat (Node/Deno/Python kedua/Java penuh) | **Satu `bun`** (degoog, TubeHaus, tantangan yt-dlp — tanpa Deno), **`python -m yt_dlp`** (tanpa Python ganda), Java Manga dipangkas **`jlink`**, dan opsi paket **Lite** |
+| **Efisiensi runtime** | Banyak runtime duplikat (Node/Deno/Python kedua/Java penuh) | **Satu `bun`** (degoog, TubeHaus, tantangan yt-dlp — tanpa Deno), **`python -m yt_dlp`** (tanpa Python ganda), server manga **Koma** tanpa Java, dan opsi paket **Lite** |
 | **Chat, Email & Telepon** | `gomuks` polos; `matrimail` sering kehilangan email saat terputus; `mautrix-whatsapp` tanpa telepon web | **`gomuks` bertema WhatsApp** (bahasa Indonesia, filter, semat/bintang/arsip, antrean offline, hemat baterai 4 menit), **bridge Email IMAP/SMTP sendiri** di dalam launcher, serta **telepon & video call WhatsApp 1:1 dan grup** (`hscalls`/`meowcaller`) |
 | **AI Pribadi** | Tidak ada asisten terintegrasi ke chat, dokumen, email, browser, dan sistem PC | **`VH AI` custom Rust** (tanpa harness pihak ketiga): baca chat aman (JSON saja), memori/jadwal deterministik, dokumen + pencarian makna lintas bahasa tanpa ONNX runtime, 15 Skills, MCP + OAuth, kontrol browser dengan persetujuan, usulan balasan, dan diagnostik laptop |
 | **Offline & migrasi** | Konfigurasi & backup berbeda per aplikasi | **Portal/Office/PDF/Pemutar/Game tetap terbuka saat server mati** (diuji di Chrome tiap rilis), **backup harian hard link NTFS**, serta **`Pindah-PC.cmd` / `pindah-pc.sh`** lintas versi & OS (termasuk sandi email) |
@@ -70,9 +70,10 @@ Menjalankan selusin aplikasi self-hosted dari repo upstream masing-masing berart
 
 Berjalan sebagai proses terpisah dari launcher ([`launcher/src/asisten`](launcher/src/asisten)) dengan akun Matrix `@asisten` dan antarmuka di [`web/asisten`](web/asisten). **Tidak menggunakan framework/agent harness pihak ketiga** — seluruh orkestrasi, tool calling, MCP, Skills, dan pembaca dokumen ditulis langsung dalam Rust.
 
-- **Mesin lokal (`llama.cpp` Vulkan / CPU)**: tidur otomatis saat tidak dipakai. Pemilihan model otomatis menyesuaikan kartu grafis dengan target ≥ 15 token/detik ([`engine.rs`](launcher/src/asisten/engine.rs)); berkas `.gguf` sendiri juga didukung.
+- **Mesin lokal (`llama.cpp` Vulkan / CUDA untuk kartu NVIDIA lama / CPU)**: tidur otomatis saat tidak dipakai. Pemilihan model otomatis menyesuaikan kartu grafis dengan target ≥ 15 token/detik ([`engine.rs`](launcher/src/asisten/engine.rs)); berkas `.gguf` sendiri juga didukung.
   - **Gemma 4 E4B**: pilihan bawaan seimbang untuk GPU 4 GB.
-  - **Gemma 4 E2B (mode berpikir)**: ringan dan lebih teliti (uji internal 30 Des 2026: tugas dengan alat **22/30**, catatan dari chat **38/41**, balasan **10/12**; mode berpikir bisa dimatikan di *Atur*).
+  - **Gemma 4 E2B (mode berpikir)**: ringan dan lebih teliti (uji internal 1 Jan 2027: tugas dengan alat **29–30/32**, catatan dari chat **39/41**, balasan **9–10/12**; mode berpikir bisa dimatikan di *Atur*).
+  - **SEA-LION v5 E2B**: Gemma 4 E2B yang dilatih lagi untuk bahasa Asia Tenggara; setara Gemma 4 E2B untuk tugas, sedikit kurang teliti mencatat (**28–32/32**, **35–38/41**).
   - **Nemotron 3.5 Bolt E4B**: bisa dipilih di *Atur* dan mendukung gambar (uji internal 30 Des 2026: **26–27/30**, **40/41**, **10–11/12**; unduhan 6,1 GB).
   - **Qwen4-35B-A3B (MoE)**: tersedia untuk PC dengan RAM besar, dengan penyetelan otomatis empat mode eksekusi.
 - **Akurat & aman secara arsitektur**:
@@ -94,9 +95,9 @@ Emulator berjalan sepenuhnya di browser ([`web/game`](web/game)) sehingga tidak 
 
 ## Build, Uji Ketat & Rilis
 
-- **Versi saat ini**: lihat [`RELEASE_VERSION`](RELEASE_VERSION) (`0.12.13`) dan catatan perubahan di [`RELEASE_NOTES.md`](RELEASE_NOTES.md) (`build/release-notes.sh`).
+- **Versi saat ini**: lihat [`RELEASE_VERSION`](RELEASE_VERSION) dan catatan perubahan di [`RELEASE_NOTES.md`](RELEASE_NOTES.md) (`build/release-notes.sh`).
 - **Paket Windows & Linux**: `.github/workflows/build.yml` membangun aset `web` (`gomuks` web + patch dan `newoffice`) di Linux, lalu membangun launcher & seluruh layanan di Windows (`win64`, `win64-lite` tanpa Manga, dan `component-*.zip`) serta Linux (`HomeSuite-Server-linux-x64.tar.gz`). Di Linux, Python 3 + `yt-dlp` diambil dari sistem (`pip install yt-dlp`), `ffmpeg` sudah ikut, dan tersedia `update.sh` serta `install-service.sh` (systemd).
-- **Uji otomatis sebelum rilis**: seluruh komponen dijalankan dari folder berspasi, diperiksa endpoint HTTPS, pendaftaran chat & bot WhatsApp/IG, konversi video `ffmpeg`, PWA offline di Chrome, backup/restore saat berjalan, pembersihan proses saat launcher ditutup, ditambah workflow ketat [`launcher-uji.yml`](.github/workflows/launcher-uji.yml), [`telepon-uji.yml`](.github/workflows/telepon-uji.yml) (panggilan asli di Chrome), [`tubehaus-uji.yml`](.github/workflows/tubehaus-uji.yml), dan [`pindah.yml`](.github/workflows/pindah.yml). Pekerjaan publikasi menunggu seluruh uji lulus.
+- **Uji otomatis sebelum rilis**: seluruh komponen dijalankan dari folder berspasi, diperiksa endpoint HTTPS, pendaftaran chat & bot WhatsApp/IG, konversi video `ffmpeg`, PWA offline di Chrome, backup/restore saat berjalan, pembersihan proses saat launcher ditutup, ditambah workflow ketat [`launcher-uji.yml`](.github/workflows/launcher-uji.yml), [`telepon-uji.yml`](.github/workflows/telepon-uji.yml) (panggilan asli di Chrome), dan [`tubehaus-uji.yml`](.github/workflows/tubehaus-uji.yml). Pekerjaan publikasi menunggu seluruh uji lulus.
 - **Rilis mingguan**: setiap Senin 03:23 UTC (10:23 WIB) membangun ulang dengan `yt-dlp` dan `ffmpeg` terbaru menjadi `vX.Y.Z-weekly.TANGGAL`; versi komponen lain mengikuti [`UPSTREAM.env`](UPSTREAM.env).
 
 ---
