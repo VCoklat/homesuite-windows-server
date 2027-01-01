@@ -248,6 +248,20 @@ pub static PACKS: &[Pack] = &[
             ("https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/0a56066026514e99eaca8d72c7a2aa7486308d4b/mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf", 990_373_664, "0035614a946f6a2a3030f54d1745552a787acec3ece6f54739d87124008490ed"),
         ],
     },
+    // (31 December 2026, build/asisten/uji.txt: better at its tasks than the Gemma that it was made from, and quicker than E4B)
+    Pack {
+        id: "sealion-e2b",
+        name: "SEA-LION v5 E2B",
+        about: "dari AI Singapore, Gemma 4 E2B yang dilatih lagi untuk bahasa Indonesia dan tetangganya: ringan, dan paling teliti memakai alat di ukurannya; berpikir dulu sebelum menjawab. Bisa melihat gambar",
+        card: 1950,
+        reads: 1600,
+        ram: 0,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/159dcc2fe2b9d998339dd36fc5721abe2f28c3a5/Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf", 3_427_875_808, "f526c36f5df7733c3bc346ba19ca2b25c6a5d34bb972a8e200699d45504fd76e"),
+            ("https://huggingface.co/aisingapore/Gemma-SEA-LION-v5-E2B-GGUF/resolve/159dcc2fe2b9d998339dd36fc5721abe2f28c3a5/mmproj-Gemma-SEA-LION-v5-E2B-F16.gguf", 985_654_368, "5fd5a20966258fc65899eabc45bccb879ba4c45327a8721f0e7dbd29939dfda6"),
+        ],
+    },
     Pack {
         id: "gemma4-e2b",
         name: "Gemma 4 E2B",
@@ -554,7 +568,7 @@ fn better_thinking(model: &str) -> bool {
         .to_lowercase()
         .replace('_', "-")
         .contains("gemma4-e2b")
-        || ["gemma-4-e2b", "bolt-e2b", "sealion-v5-e2b"]
+        || ["gemma-4-e2b", "bolt-e2b", "sealion-e2b", "sea-lion-v5-e2b"]
             .iter()
             .any(|n| model.to_lowercase().contains(n))
 }

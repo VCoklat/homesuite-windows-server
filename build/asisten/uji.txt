@@ -39,9 +39,8 @@
 # 28 28 / 28 25 of 32 tasks, notes 38 each time, replies 11; only 8 to 35 of 100 guessed words were right;
 # nemotron-bolt-e4b-kecil+kv8 29 30 / 41 40 / 11 10, as without
 # "+alat": what only looks something up is taken at once (talk.rs, at_once)
-gemma4-e2b
-gemma4-e2b+alat
-gemma4-e4b
-gemma4-e4b+alat
-luar nemotron-bolt-e2b Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF Nemotron-3.5-Bolt-E2B-3.4GB-Q4_K_M.gguf Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF mmproj-Nemotron-3.5-Bolt-E2B-F16.gguf
-luar sealion-v5-e2b aisingapore/Gemma-SEA-LION-v5-E2B-GGUF Gemma-SEA-LION-v5-E2B-Q4_K_M.gguf aisingapore/Gemma-SEA-LION-v5-E2B-GGUF mmproj-Gemma-SEA-LION-v5-E2B-F16.gguf
+# 1 January 2027, tasks (of 32; what it was told in between no longer counts as a tool it took) / notes (of 41) / replies (of 12):
+# gemma4-e4b 30 29 / 38 38 / 11 11, +alat 28 27 / 38 38 / 11 11; gemma4-e2b+alat 30 29 / 39 39 / 9 10; nemotron-bolt-e2b (Me-Daniel's
+# Q4_K_M, 3.4 GB) 28 / 38 / 12; sealion-v5-e2b (Q4_K_M) 32 / 36 / 11, and quicker than both others of its size
+# luar nemotron-bolt-e2b Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF Nemotron-3.5-Bolt-E2B-3.4GB-Q4_K_M.gguf Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF mmproj-Nemotron-3.5-Bolt-E2B-F16.gguf
+sealion-e2b

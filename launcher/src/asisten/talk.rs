@@ -1042,6 +1042,15 @@ pub fn unread(said: &str, asked: &str, read: &str) -> Vec<String> {
         "minggu",
         "maaf",
         "sumber",
+        // units: "20 sampai 28 derajat Celsius" was right, and sent back three times over
+        "celsius",
+        "fahrenheit",
+        "rupiah",
+        "dolar",
+        "gram",
+        "kilogram",
+        "meter",
+        "kilometer",
     ];
     let said = LINK
         .get_or_init(|| Regex::new(r"\]\([^)]*\)|https?://\S+").unwrap())
@@ -3953,6 +3962,7 @@ mod tests {
             ("**Prabowo Subianto**, sejak Oktober 2024.", vec![]),
             ("Presiden Indonesia saat ini H. Prabowo Subianto. Mau Anda baca profilnya?", vec![]),
             ("Maaf, saya belum menemukannya di Wikipedia.", vec![]),
+            ("Suhunya sekitar 2024 derajat Celsius.", vec![]),
         ] {
             assert_eq!(unread(said, q, &read), want, "{said}");
         }
