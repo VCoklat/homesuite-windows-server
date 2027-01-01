@@ -192,9 +192,10 @@ def part_python(out, v, args, record):
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-compile",
                            "--target", site, "--platform", "win_amd64", "--python-version", pv.rsplit(".", 1)[0],
                            "--implementation", "cp", "--only-binary=:all:", args.ytdlp_spec])
-    # pip lists the files in another order each time: a part that looks new for every update
+    # Pip makes the programs in bin anew each time, with the time in them, and lists their checksums. They are not taken along
+    # (below), so their lines go too: else this part looked new in every update.
     for f in glob.glob(os.path.join(site, "*.dist-info", "RECORD")):
-        lines = sorted(open(f, encoding="utf-8", newline="").read().splitlines())
+        lines = sorted(l for l in open(f, encoding="utf-8", newline="").read().splitlines() if not re.match(r"(\.\./)+(bin|Scripts|share)/|bin/", l.strip('"')))
         with open(f, "w", encoding="utf-8", newline="\n") as o:
             o.write("\n".join(lines) + "\n")
     for junk in glob.glob(os.path.join(site, "bin")) + glob.glob(os.path.join(site, "share")) + glob.glob(os.path.join(site, "**", "__pycache__"), recursive=True):

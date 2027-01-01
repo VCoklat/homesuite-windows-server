@@ -233,7 +233,7 @@ fn questions(mind: &Mind, file: &str) -> i32 {
                 b["tools"] = json!(tools);
                 if std::mem::take(&mut must) {
                     b["tool_choice"] = json!("required");
-                } else if let Some(c) = talk::at_once(ask, round, |_| true) {
+                } else if let Some(c) = talk::at_once(&mind.model, ask, round, |_| true) {
                     b["tool_choice"] = c;
                 }
             }

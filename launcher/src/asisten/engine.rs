@@ -248,11 +248,12 @@ pub static PACKS: &[Pack] = &[
             ("https://huggingface.co/AtomicChat/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/0a56066026514e99eaca8d72c7a2aa7486308d4b/mmproj-NVIDIA-Nemotron-3.5-Bolt-E4B-F16.gguf", 990_373_664, "0035614a946f6a2a3030f54d1745552a787acec3ece6f54739d87124008490ed"),
         ],
     },
-    // (31 December 2026, build/asisten/uji.txt: better at its tasks than the Gemma that it was made from, and quicker than E4B)
+    // (31 December 2026, build/asisten/uji.txt: better at its tasks than the Gemma that it was made from, a little
+    // worse at noting things down from chats)
     Pack {
         id: "sealion-e2b",
         name: "SEA-LION v5 E2B",
-        about: "dari AI Singapore, Gemma 4 E2B yang dilatih lagi untuk bahasa Indonesia dan tetangganya: ringan, dan paling teliti memakai alat di ukurannya; berpikir dulu sebelum menjawab. Bisa melihat gambar",
+        about: "dari AI Singapore, Gemma 4 E2B yang dilatih lagi untuk bahasa Indonesia dan tetangganya: ringan, dan paling pandai mengerjakan permintaan di ukurannya, tapi sedikit kurang teliti mencatat dari chat; berpikir dulu sebelum menjawab. Bisa melihat gambar",
         card: 1950,
         reads: 1600,
         ram: 0,

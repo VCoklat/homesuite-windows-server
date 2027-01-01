@@ -896,11 +896,20 @@ pub fn needs_tool(asked: &str) -> Option<&'static [&'static str]> {
     needs_the_web(asked).then_some(&["cari_web", "buka_halaman", "browser"])
 }
 
-/// What only looks something up is taken at once where the question plainly asks for it: a small model otherwise says first that
-/// it will, is told to, and the person waits for both. ASISTEN_ALAT=0/1: for the trial
-pub fn at_once(asked: &str, round: usize, offered: impl Fn(&str) -> bool) -> Option<Value> {
-    static ON: OnceLock<bool> = OnceLock::new();
-    let on = *ON.get_or_init(|| std::env::var("ASISTEN_ALAT").map_or(AT_ONCE, |v| v != "0"));
+/// What only looks something up is taken at once where the question plainly asks for it: Gemma E2B otherwise says first that it
+/// will, is told to, and the person waits for both (29 and 30 of its 32 tasks, else 27). The larger ones did no better with it (28
+/// and 27, else 30 and 29), and choose by themselves. ASISTEN_ALAT=0/1: for the trial
+pub fn at_once(
+    model: &str,
+    asked: &str,
+    round: usize,
+    offered: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    static SET: OnceLock<Option<bool>> = OnceLock::new();
+    let m = model.to_lowercase();
+    let on = SET
+        .get_or_init(|| std::env::var("ASISTEN_ALAT").ok().map(|v| v != "0"))
+        .unwrap_or(m.contains("gemma4-e2b") || m.contains("gemma-4-e2b"));
     if !on || round > 0 {
         return None;
     }
@@ -913,8 +922,6 @@ pub fn at_once(asked: &str, round: usize, offered: impl Fn(&str) -> bool) -> Opt
         || json!({"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": l}}),
     )
 }
-
-const AT_ONCE: bool = false;
 
 /// a message that is to go out: its words are no work of their own
 fn sends_only(asked: &str) -> bool {
@@ -2522,7 +2529,7 @@ impl Asisten {
                 if std::mem::take(&mut must) {
                     body["tool_choice"] = json!("required");
                 } else if let Some(c) =
-                    at_once(asked, round, |t| has(&tools, t)).filter(|_| mind.local)
+                    at_once(&mind.model, asked, round, |t| has(&tools, t)).filter(|_| mind.local)
                 {
                     body["tool_choice"] = c;
                 }
@@ -3949,6 +3956,27 @@ mod tests {
         ] {
             assert!(!says_ordered(t), "{t}");
         }
+    }
+
+    #[test]
+    fn looked_up_at_once() {
+        let c = |m: &str, q: &str, n| at_once(m, q, n, |_| true);
+        let t = c("gemma4-e2b", "Pak Andi bilang apa soal harga?", 0).unwrap();
+        assert_eq!(t["allowed_tools"]["mode"], "required");
+        assert_eq!(
+            t["allowed_tools"]["tools"][0]["function"]["name"],
+            "cari_chat"
+        );
+        // once; not for what goes out to others; not without a need; and the larger ones choose by themselves
+        assert!(c("gemma4-e2b", "Pak Andi bilang apa soal harga?", 1).is_none());
+        assert!(c("gemma4-e2b", "kirim wa ke Rina: aku telat", 0).is_none());
+        assert!(c("gemma4-e2b", "makasih ya", 0).is_none());
+        assert!(c("gemma4-e4b", "Pak Andi bilang apa soal harga?", 0).is_none());
+        assert_eq!(
+            needs_tool("rapat minggu lalu bahas apa?").unwrap()[0],
+            "cari_chat"
+        );
+        assert_eq!(needs_tool("buku ini membahas apa?"), None);
     }
 
     #[test]
