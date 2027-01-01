@@ -14,6 +14,11 @@ on:
         description: "How many times the hardest ones (a question to the web, an order in a shop) are tried"
         default: "1"
 
+# a newer push makes the older one's answer worthless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

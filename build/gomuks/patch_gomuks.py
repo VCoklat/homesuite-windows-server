@@ -435,6 +435,9 @@ FIXES = {
          "\t\"description\": \"WhatsApp, Instagram, dan email di server sendiri (VH Suite, dengan gomuks)\",\n"
          "\t\"theme_color\": \"#00a884\",\n\t\"background_color\": \"#ffffff\",\n"
          "\t\"launch_handler\": { \"client_mode\": [\"navigate-existing\", \"auto\"] },\n"),
+        # VH Chat's own icon (copied below), which an app on a phone takes from here
+        ("\"src\": \"gomuks-maskable.png\",\n\t\t\t\"sizes\": \"1200x1200\"", "\"src\": \"gomuks-maskable.png\",\n\t\t\t\"sizes\": \"512x512\""),
+        ("\"src\": \"gomuks.png\",\n\t\t\t\"sizes\": \"880x880\"", "\"src\": \"gomuks.png\",\n\t\t\t\"sizes\": \"512x512\""),
     ],
     "web/vite.config.ts": [
         ("import elementCallPlugin from \"./vite-element-call.ts\"\n",
@@ -773,6 +776,9 @@ def main(src):
     shutil.copyfile(os.path.join(ours, "homesuite.css"), os.path.join(src, "web", "src", "homesuite.css"))
     shutil.copytree(os.path.join(ours, "src"), os.path.join(src, "web", "src"), dirs_exist_ok=True)
     shutil.copytree(os.path.join(ours, "web"), os.path.join(src, "web"), dirs_exist_ok=True)
+    icons = os.path.join(ours, "..", "icons")
+    shutil.copyfile(os.path.join(icons, "chat-512.png"), os.path.join(src, "web", "public", "gomuks.png"))
+    shutil.copyfile(os.path.join(icons, "chat-maskable-512.png"), os.path.join(src, "web", "public", "gomuks-maskable.png"))
     for name, svg in (("archive", ARCHIVE_SVG), ("mail", MAIL_SVG), ("star", STAR_SVG), ("asisten", ASISTEN_SVG), ("notes", NOTES_SVG)):
         icon = os.path.join(src, "web", "src", "icons", f"{name}.svg")
         if not os.path.exists(icon):

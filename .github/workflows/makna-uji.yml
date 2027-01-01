@@ -3,6 +3,11 @@ name: makna-uji
 on:
   push:
     paths: ["build/banding/makna.py", "build/banding/soal.py", "launcher/src/asisten/meaning.rs", "launcher/src/asisten/papers.rs", ".github/workflows/makna-uji.yml"]
+# a newer push makes the older one's answer worthless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:

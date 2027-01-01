@@ -7,6 +7,11 @@ on:
     paths: ["build/tubehaus/**", "UPSTREAM.env", ".github/workflows/tubehaus-uji.yml"]
   workflow_dispatch:
 
+# a newer push makes the older one's answer worthless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

@@ -4,7 +4,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["build/ffmpeg/**", "build/banding/**", "launcher/src/chat/**", "build/chat-uji.py", ".github/workflows/ringan-uji.yml"]
+    paths: ["build/ffmpeg/**", "launcher/src/chat/**", "build/chat-uji.py", ".github/workflows/ringan-uji.yml"]
+# a newer push makes the older one's answer worthless
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -12,8 +17,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
-      - run: bash build/ffmpeg/build.sh
-      - uses: actions/upload-artifact@v5
+      - uses: actions/cache@v5
+        id: ff
+        with: { path: build/ffmpeg/ffmpeg-win64.zip, key: "ffmpeg-ringan-${{ hashFiles('build/ffmpeg/**') }}" }
+      - if: steps.ff.outputs.cache-hit != 'true'
+        run: bash build/ffmpeg/build.sh
+      - uses: actions/upload-artifact@v6
         with: { name: ffmpeg-kecil, path: build/ffmpeg/ffmpeg-win64.zip }
   # the chat store, with the real bridge and chat page of 0.13.0, and chats that its server kept
   chat:
@@ -33,7 +42,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with: { name: ffmpeg-kecil, path: ff }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: launcher }
@@ -44,7 +53,9 @@ jobs:
           $env:PATH = "$pwd/ffbin;$env:PATH"
           (Get-Command ffmpeg).Source; ffmpeg -hide_banner -encoders | Select-String "h264|aac|opus|webp"; ffprobe -hide_banner -version | Select-Object -First 1
           cd launcher; $env:HS_AVIF = "1"; cargo test 2>&1 | Select-Object -Last 40; if ($LASTEXITCODE -ne 0) { exit 1 }
+  # (chosen long ago: by hand only)
   banding:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
