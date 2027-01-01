@@ -24,3 +24,5 @@
 - **Gemma 4 E2B langsung mencari** di chat, catatan, atau web saat pertanyaannya jelas memerlukan itu. Sebelumnya ia sering menjawab dulu, lalu disuruh mencari.
 - **"Rapat minggu lalu bahas apa?"** sekarang dicari di chat.
 - **Jawaban cuaca yang benar tidak lagi ditolak.** "28 derajat Celsius" dulu dikira nama yang dikarang.
+
+Perubahan besar sebelumnya ada di catatan [0.14.2](https://github.com/VCoklat/homesuite-windows-server/releases/tag/v0.14.2).
