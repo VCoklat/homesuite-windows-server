@@ -1,28 +1,18 @@
-**Update ke versi ini sekitar 158 MB, sekali saja**, karena cara penyimpanan Office dan beberapa bagian lain berubah. Di 1 Mbps itu sekitar 21 menit, dan dilanjutkan kalau terputus. Update sesudahnya jauh lebih kecil.
+**Update dari 0.14.3 sekitar 37 MB**: hanya launcher dan halaman VH Chat yang berubah. Di 1 Mbps itu sekitar 5 menit, dan dilanjutkan kalau terputus. Dari versi sebelum 0.14.3 lebih besar.
 
-### Lebih hemat data dan disk
+### Lebih cepat dan hemat data
 
-- **Update hanya mengunduh bagian yang benar-benar berubah.** Sebelumnya mesin AI, pencarian, TubeHaus, yt-dlp, dan File ikut terunduh di setiap versi walaupun isinya sama: 82 MB untuk 0.14.2. Update kecil sekarang sekitar 10 MB.
-- **Office berkurang dari 349 MB menjadi 81 MB di disk**, dan tidak lagi membuat salinan kedua sesudah setiap update. Pekerjaan itu dulu memakan beberapa menit prosesor pada start pertama. Word, Excel, dan PowerPoint tetap sama.
-- **23 font besar yang jarang dipakai** (antara lain Korea, Jepang, Tibet, dan kaligrafi Mandarin) diunduh sekali saat sebuah dokumen memerlukannya, lalu disimpan. Tanpa internet, dokumennya tetap terbuka dengan font pengganti.
-- **Paket lengkap berkurang sekitar 93 MB.**
-
-### Lebih ringan
-
-- **File tidak lagi membongkar dirinya ke memori** setiap kali dinyalakan. Windows sekarang bisa melepas bagian yang tidak dipakai.
-
-### VH Chat
-
-- **Mencari tidak lagi menahan orang lain.** Catatan 0.14.2 menyebut ini sudah beres, ternyata belum. Pada uji dengan sejuta pesan, orang lain dulu menunggu sampai 372 milidetik, sekarang paling lama 9 milidetik.
+- **Foto dari HP baru sekarang ikut dikecilkan.** Foto berwarna Display P3 (iPhone dan banyak HP Android) sebelumnya dikirim dalam ukuran asli, sering beberapa MB. Sekarang dikirim sebagai AVIF seperti foto lain, dan warna P3-nya tetap. Browser lama tanpa AVIF tetap mendapat foto aslinya.
+- **VH Chat tidak lagi memutus sambungan terlalu cepat.** Saat HP dibuka lagi, VH Chat hanya memberi server 0,9 detik untuk menjawab, lalu menyambung ulang dari awal. Di internet lambat itu sering terjadi percuma. Sekarang 2,5 detik.
 
 ### VH AI
 
-- **CUDA untuk kartu NVIDIA lama:** perbaikan untuk kesalahan di llama.cpp yang dapat mematikan mesin AI di tengah jawaban. Karena mesinnya baru, buka Pengaturan, lalu tekan **Unduh dan ukur** di "Percepat kartu NVIDIA lama ini". Yang diunduh sekitar 60 MB. Sampai itu dilakukan, AI-nya memakai Vulkan.
-- **Pemilihan CUDA atau Vulkan lebih tepat.** Kecepatan menulis sekarang dihitung lebih besar daripada kecepatan membaca, karena sebagian besar obrolan sudah diingat mesinnya.
-- **Kalau sebuah percobaan kecepatan gagal, sebabnya ditampilkan**, bukan hanya "sambungan terputus".
-- **Model baru yang bisa dipilih: SEA-LION v5 E2B** (4,4 GB), Gemma 4 E2B yang dilatih lagi oleh AI Singapore untuk bahasa Indonesia. Di uji kami ia menyelesaikan 30 dan 32 dari 32 permintaan; Gemma 4 E2B 27. Mencatat dari chat sedikit kurang teliti: 35 dan 36 dari 41, Gemma 41.
-- **Gemma 4 E2B langsung mencari** di chat, catatan, atau web saat pertanyaannya jelas memerlukan itu. Sebelumnya ia sering menjawab dulu, lalu disuruh mencari.
-- **"Rapat minggu lalu bahas apa?"** sekarang dicari di chat.
-- **Jawaban cuaca yang benar tidak lagi ditolak.** "28 derajat Celsius" dulu dikira nama yang dikarang.
+- **Pencarian dokumen berbahasa Indonesia lebih tepat.** Pencarian berdasarkan makna sekarang juga bekerja dari pertanyaan Indonesia ke dokumen Indonesia, tidak hanya antarbahasa. Jawaban masuk lima potongan teratas pada 95,9% pertanyaan (sebelumnya 92,7%) di satu kumpulan soal dan 93,9% (sebelumnya 91,8%) di kumpulan lain. Kalau jawabannya hanya ada dalam bahasa Inggris, hasilnya turun sedikit: 70,2% dari 72,0%.
+- **Tulis *stop* sekarang juga menghentikan ringkasan dokumen dan berita.** Sebelumnya ringkasan dokumen panjang berjalan sampai selesai.
+- **Keterangan SEA-LION v5 E2B dibetulkan.** Kemampuannya setara Gemma 4 E2B untuk mengerjakan permintaan, bukan lebih baik, dan sedikit kurang teliti mencatat dari chat.
+- **Kalau mesin AI berhenti saat mencari setelan tercepat, catatannya disimpan** di `asisten-mesin.gagal.log` supaya penyebabnya bisa dicari.
+- **Petunjuk untuk model dipersingkat.** Kalimat yang mengingatkan model bahwa isi web, chat, dan email adalah data, bukan perintah, sudah tidak ada. Persetujuan sebelum mengirim pesan atau menekan tombol penting tetap berlaku.
 
-Perubahan besar sebelumnya ada di catatan [0.14.2](https://github.com/VCoklat/homesuite-windows-server/releases/tag/v0.14.2).
+### Keamanan
+
+- **Backup hanya bisa dimulai dari PC server.** Sebelumnya perangkat lain di Tailscale juga bisa memulainya lewat alamat HTTPS Tailscale.
