@@ -364,6 +364,8 @@ impl Papers {
         let about = sense.and_then(|m| m.of(asked));
         let mine = tongue(asked).unwrap_or(Tongue::Indonesian);
         let mut far: Vec<(f32, usize, usize, &str, usize)> = vec![];
+        // and those in its own
+        let mut own: Vec<(f32, usize, usize, &str, usize)> = vec![];
         let (mut pieces, mut letters) = (0f64, 0f64);
         for (of, p) in all.iter().enumerate() {
             let numbers = about.as_ref().and_then(|_| p.sense.get());
@@ -401,8 +403,9 @@ impl Papers {
                     }
                     if let (Some(q), Some(l)) = (&about, numbers) {
                         let v = l.get(nth * DIM..(nth + 1) * DIM);
-                        if let Some(v) = v.filter(|_| tongue(piece).is_some_and(|t| t != mine)) {
-                            far.push((near(q, v), of, i, piece, at));
+                        if let (Some(v), Some(t)) = (v, tongue(piece)) {
+                            let l = if t == mine { &mut own } else { &mut far };
+                            l.push((near(q, v), of, i, piece, at));
                         }
                     }
                     nth += 1;
@@ -449,35 +452,39 @@ impl Papers {
             })
             .collect();
         out.sort_by(|a, b| b.score.total_cmp(&a.score));
-        if !far.is_empty() {
-            // Both lists by their order alone: the points of one say nothing beside the other's. A piece in the question's
-            // own language stands in one list only, and counts half as much again there: so (900 questions, Belebele) an
-            // answer in Indonesian is found among the first five as before (94.9 %, now 93.8 %), one in English far more
-            // often (28 %, now 67 %).
+        if !far.is_empty() || !own.is_empty() {
+            // The lists by their order alone: the points of one say nothing beside the other's. Words count for more in the
+            // question's own language, where the same thing is mostly said by the same word. Measured by
+            // `found_by_meaning` (makna-uji.yml).
             let foreign: std::collections::HashSet<&str> = far.iter().map(|f| f.3.trim()).collect();
             for (i, f) in out.iter_mut().enumerate() {
                 let own = !foreign.contains(f.text.as_str());
                 f.score = if own { 1.5 } else { 1.0 } / (3.0 + i as f64);
             }
-            far.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (i, (_, of, page, piece, at)) in far.iter().take(50).enumerate() {
-                let p = &all[*of];
-                let page = if p.pages.len() > 1 { page + 1 } else { 0 };
-                let more = 1.0 / (3.0 + i as f64);
-                let text = piece.trim();
-                match out
-                    .iter_mut()
-                    .find(|f| f.path == p.path && f.page == page && f.text == text)
-                {
-                    Some(f) => f.score += more,
-                    None => out.push(Found {
-                        path: p.path.clone(),
-                        name: p.name().to_string(),
-                        page,
-                        text: text.to_string(),
-                        at: *at,
-                        score: more,
-                    }),
+            for (l, counts) in [(&mut far, 1.0), (&mut own, own_counts())] {
+                l.sort_by(|a, b| b.0.total_cmp(&a.0));
+                for (i, (_, of, page, piece, at)) in l.iter().take(50).enumerate() {
+                    if counts == 0.0 {
+                        break;
+                    }
+                    let p = &all[*of];
+                    let page = if p.pages.len() > 1 { page + 1 } else { 0 };
+                    let more = counts / (3.0 + i as f64);
+                    let text = piece.trim();
+                    match out
+                        .iter_mut()
+                        .find(|f| f.path == p.path && f.page == page && f.text == text)
+                    {
+                        Some(f) => f.score += more,
+                        None => out.push(Found {
+                            path: p.path.clone(),
+                            name: p.name().to_string(),
+                            page,
+                            text: text.to_string(),
+                            at: *at,
+                            score: more,
+                        }),
+                    }
                 }
             }
             out.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -901,6 +908,17 @@ enum Tongue {
     English,
 }
 
+/// What the meaning of a piece in the question's own language counts for, beside 1.5 for its words
+#[cfg(not(test))]
+fn own_counts() -> f64 {
+    OWN
+}
+#[cfg(test)]
+fn own_counts() -> f64 {
+    tests::COUNTS.lock().unwrap().unwrap_or(OWN)
+}
+const OWN: f64 = 0.5;
+
 /// The language of a text, by its small words
 fn tongue(s: &str) -> Option<Tongue> {
     const INDONESIAN: &[&str] = &[
@@ -1140,11 +1158,15 @@ impl Asisten {
         // a book: parts of it, from the beginning to the end
         let step = all.len().div_ceil(8).max(1);
         let mut out = head;
+        let stop = self.stop_of(room);
         for (k, part) in all.iter().enumerate().step_by(step) {
+            if stop.load(Ordering::SeqCst) {
+                return Err("dihentikan".into());
+            }
             let msgs = json!([{"role": "system", "content": rules}, {"role": "user", "content": format!("DOKUMEN: {} (bagian {} dari {})\n\n{part}", p.name(), k + 1, all.len())}]);
-            let m = mind.clone();
+            let (m, s) = (mind.clone(), stop.clone());
             let r = tokio::task::spawn_blocking(move || {
-                llm::fill(&m, msgs, "rangkuman", FORM, 600, &AtomicBool::new(false))
+                llm::fill(&m, msgs, "rangkuman", FORM, 600, &s)
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));
@@ -1172,6 +1194,60 @@ impl Asisten {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) static COUNTS: Mutex<Option<f64>> = Mutex::new(None);
+
+    /// How often is the answer among the first pieces? MAKNA holds makna2.bin and soal-*.json ({"pages": [..], "asked":
+    /// [[question, page], ..]}, build/banding/soal.py).
+    #[test]
+    #[ignore]
+    fn found_by_meaning() {
+        let d = std::path::PathBuf::from(std::env::var("MAKNA").unwrap());
+        let mut l: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|f| {
+                f.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("soal-"))
+            })
+            .collect();
+        l.sort();
+        assert!(!l.is_empty());
+        for f in l {
+            let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+            let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+            let isi = d.join(format!("isi-{name}"));
+            std::fs::create_dir_all(&isi).unwrap();
+            for (i, p) in v["pages"].as_array().unwrap().iter().enumerate() {
+                std::fs::write(isi.join(format!("{i:04}.txt")), p.as_str().unwrap()).unwrap();
+            }
+            let p = Papers::new(d.join(format!("dokumen-{name}")));
+            // makna2.bin stands beside that folder
+            p.learn_meanings().unwrap();
+            p.look(&[isi.to_string_lossy().into_owned()]);
+            let asked = v["asked"].as_array().unwrap();
+            for c in [0.0, 0.15, 0.3, 0.5, 0.75, 1.0, 1.5] {
+                *COUNTS.lock().unwrap() = Some(c);
+                let (mut first, mut five) = (0, 0);
+                for a in asked {
+                    let want = format!("{:04}.txt", a[1].as_u64().unwrap());
+                    let l = p.search(a[0].as_str().unwrap(), None, 5, 3);
+                    first += usize::from(l.first().is_some_and(|f| f.name == want));
+                    five += usize::from(l.iter().any(|f| f.name == want));
+                }
+                let n = asked.len() as f64 / 100.0;
+                println!(
+                    "{name} ({} questions, {} pages) own {c}: first {:.1}%, among five {:.1}%",
+                    asked.len(),
+                    v["pages"].as_array().unwrap().len(),
+                    first as f64 / n,
+                    five as f64 / n
+                );
+            }
+            *COUNTS.lock().unwrap() = None;
+        }
+    }
 
     #[test]
     fn letters_of_all_kinds() {

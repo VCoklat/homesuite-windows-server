@@ -527,9 +527,7 @@ impl Asisten {
             Some(Password::Besides) => "\n(Halaman ini tidak minta masuk. Isian kata sandinya dilewati saja; yang lain tetap bisa diisi dan ditekan.)",
             None => "",
         };
-        Ok(format!(
-            "Isi halaman:\n{r}{sign_in}"
-        ))
+        Ok(format!("Isi halaman:\n{r}{sign_in}"))
     }
 }
 

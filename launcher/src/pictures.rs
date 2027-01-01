@@ -249,7 +249,11 @@ impl Pictures {
 
     /// The light picture, kept or made now; None: the original is as good (or it could not be made in time).
     async fn make(&self, key: &str, raw: &Bytes, screen: Screen, what: What) -> Option<Bytes> {
-        let turn = plain(raw)?;
+        let (turn, colours) = plain(raw)?;
+        // WebP has no name for them
+        if colours == Colours::Wide && screen.old {
+            return None;
+        }
         let dir = self.dir.join(&key[..2]);
         let file = dir.join(format!("{key}.avif"));
         if let Some(kept) = kept(&file).await {
@@ -273,7 +277,7 @@ impl Pictures {
                 &tmp,
                 what.width(screen.width),
                 what,
-                turn,
+                (turn, colours),
                 screen.old,
             ),
         )
@@ -376,7 +380,7 @@ async fn convert(
     out: &Path,
     (width, from): (u32, u32),
     what: What,
-    turn: u8,
+    (turn, colours): (u8, Colours),
     old: bool,
 ) -> bool {
     let upright = match turn {
@@ -413,7 +417,10 @@ async fn convert(
             "-colorspace",
             "smpte170m",
             "-color_primaries",
-            "bt709",
+            match colours {
+                Colours::Usual => "bt709",
+                Colours::Wide => "smpte432",
+            },
             "-color_trc",
             "iec61966-2-1",
             "-c:v",
@@ -494,9 +501,27 @@ fn cookie<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .find_map(|p| p.trim().strip_prefix(name)?.strip_prefix('='))
 }
 
-/// What a picture has besides its dots: None when a light copy would lose it (movement, transparency, colours beyond
-/// sRGB, ink colours), so it stays as it is; else how it has to be turned (EXIF: 1 is upright).
-fn plain(raw: &[u8]) -> Option<u8> {
+/// Which colours the numbers of a picture stand for
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Colours {
+    /// as on most screens
+    Usual,
+    /// Display P3, as most phones take their photos: the same numbers, told by a name that AVIF has too
+    Wide,
+}
+
+/// a colour profile's name, in letters of one byte or of two
+fn named(profile: &[u8], name: &str) -> bool {
+    let two: Vec<u8> = name.bytes().flat_map(|b| [0, b]).collect();
+    [name.as_bytes(), &two[..]]
+        .iter()
+        .any(|n| profile.windows(n.len()).any(|w| w == *n))
+}
+
+/// What a picture has besides its dots: None when a light copy would lose it (movement, transparency, colours that are
+/// not known here, ink colours), so it stays as it is; else how it has to be turned (EXIF: 1 is upright), and its colours.
+fn plain(raw: &[u8]) -> Option<(u8, Colours)> {
+    use Colours::{Usual, Wide};
     let has = |part: &[u8], what: &[u8]| part.windows(what.len()).any(|w| w == what);
     if raw.starts_with(b"RIFF") && raw.len() > 40 && &raw[8..12] == b"WEBP" {
         let clear = match &raw[12..16] {
@@ -504,7 +529,7 @@ fn plain(raw: &[u8]) -> Option<u8> {
             b"VP8L" => raw[24] & 0x10 != 0,
             _ => false,
         };
-        return (!clear).then_some(1);
+        return (!clear).then_some((1, Usual));
     }
     if raw.starts_with(b"\x89PNG") && raw.len() > 40 {
         // what is told before the first dots
@@ -517,24 +542,26 @@ fn plain(raw: &[u8]) -> Option<u8> {
             || [&b"tRNS"[..], b"iCCP", b"acTL"]
                 .iter()
                 .any(|c| has(head, c));
-        return (!clear).then_some(1);
+        return (!clear).then_some((1, Usual));
     }
     if !raw.starts_with(&[0xff, 0xd8]) {
         return None;
     }
-    let (mut at, mut turn) = (2, 1);
+    let (mut at, mut turn, mut colours) = (2, 1, Usual);
     while at + 4 <= raw.len() && raw[at] == 0xff {
         let kind = raw[at + 1];
         let len = usize::from(raw[at + 2]) << 8 | usize::from(raw[at + 3]);
         let part = raw.get(at + 4..at + 2 + len.max(2))?;
         match kind {
-            0xc0..=0xc2 => return (part.get(5)? < &4).then_some(turn),
+            0xc0..=0xc2 => return (part.get(5)? < &4).then_some((turn, colours)),
             0xe1 if part.starts_with(b"Exif\0\0") => turn = turned(&part[6..]).unwrap_or(1),
-            0xe2 if part.starts_with(b"ICC_PROFILE\0")
-                && !has(part, b"sRGB")
-                && !has(part, b"s\0R\0G\0B") =>
-            {
-                return None
+            0xe2 if part.starts_with(b"ICC_PROFILE\0") => {
+                // P3 first: Samsung's name for it has "sRGB" in it as well
+                if named(part, "Display P3") || named(part, "DCI-P3 D65 Gamut with sRGB Transfer") {
+                    colours = Wide;
+                } else if !named(part, "sRGB") {
+                    return None;
+                }
             }
             0xda => return None,
             _ => {}
@@ -757,11 +784,12 @@ mod tests {
         let Some(jpeg) = picture(src, &["-f", "mjpeg"]) else {
             return;
         };
-        assert_eq!(plain(&jpeg), Some(1));
+        let usual = |turn| Some((turn, Colours::Usual));
+        assert_eq!(plain(&jpeg), usual(1));
         for t in 1..=8 {
-            assert_eq!(plain(&with_exif(&jpeg, t)), Some(t));
+            assert_eq!(plain(&with_exif(&jpeg, t)), usual(t));
         }
-        assert_eq!(plain(&with_exif(&jpeg, 9)), Some(1));
+        assert_eq!(plain(&with_exif(&jpeg, 9)), usual(1));
         // a wide colour space (a photo of an iPhone), and the usual one
         let profile = |name: &[u8]| {
             let mut out = jpeg[..2].to_vec();
@@ -772,17 +800,24 @@ mod tests {
             out.extend(&jpeg[2..]);
             out
         };
-        assert_eq!(plain(&profile(b"Display P3")), None);
-        assert_eq!(plain(&profile(b"sRGB IEC61966-2.1")), Some(1));
+        let wide = Some((1, Colours::Wide));
+        assert_eq!(plain(&profile(b"Display P3")), wide);
+        assert_eq!(plain(&profile(b"\0D\0i\0s\0p\0l\0a\0y\0 \0P\x003")), wide);
+        assert_eq!(
+            plain(&profile(b"DCI-P3 D65 Gamut with sRGB Transfer")),
+            wide
+        );
+        assert_eq!(plain(&profile(b"Adobe RGB (1998)")), None);
+        assert_eq!(plain(&profile(b"sRGB IEC61966-2.1")), usual(1));
         let png = |f| picture(src, &["-pix_fmt", f, "-c:v", "png", "-f", "image2pipe"]).unwrap();
-        assert_eq!(plain(&png("rgb24")), Some(1));
-        assert_eq!(plain(&png("gray")), Some(1));
+        assert_eq!(plain(&png("rgb24")), usual(1));
+        assert_eq!(plain(&png("gray")), usual(1));
         assert_eq!(plain(&png("rgba")), None);
         if let Some(w) = picture(
             src,
             &["-pix_fmt", "yuv420p", "-c:v", "libwebp", "-f", "image2pipe"],
         ) {
-            assert_eq!(plain(&w), Some(1));
+            assert_eq!(plain(&w), usual(1));
             let clear = [
                 "-pix_fmt",
                 "yuva420p",

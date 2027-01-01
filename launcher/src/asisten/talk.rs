@@ -3001,6 +3001,12 @@ impl Asisten {
             .is_ok_and(|t| named_in(&host, &t))
     }
 
+    /// what says that the answer being made in this chat is no longer wanted
+    pub(super) fn stop_of(&self, room: &str) -> Arc<AtomicBool> {
+        let all = self.answers.lock().unwrap();
+        all.get(room).cloned().unwrap_or_default()
+    }
+
     /// asks the model; what it writes is shown meanwhile
     pub(super) async fn stream(
         self: &Arc<Self>,

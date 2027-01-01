@@ -3,7 +3,7 @@
 //! after the other, for all of them at once would be far more than it can take in.
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -484,20 +484,24 @@ impl Asisten {
             60_000
         };
         let count = if l.len() == 1 { 4 } else { 2 };
+        let stop = self.stop_of(room);
         let mut out = String::new();
         for (i, p) in l.iter().enumerate() {
             let mut short: Vec<String> = vec![];
             let all = parts(&p.text, most, count);
             for (k, text) in all.iter().enumerate() {
+                if stop.load(Ordering::SeqCst) {
+                    return Err("dihentikan".into());
+                }
                 let part = if all.len() > 1 {
                     format!(" (bagian {} dari {})", k + 1, all.len())
                 } else {
                     String::new()
                 };
                 let msgs = json!([{"role": "system", "content": rules}, {"role": "user", "content": format!("JUDUL: {}{part}\nDARI: {}\n\n{text}", p.title, p.from)}]);
-                let m = mind.clone();
+                let (m, s) = (mind.clone(), stop.clone());
                 let r = tokio::task::spawn_blocking(move || {
-                    llm::fill(&m, msgs, "rangkuman", FORM, 420, &AtomicBool::new(false))
+                    llm::fill(&m, msgs, "rangkuman", FORM, 420, &s)
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));

@@ -155,7 +155,7 @@ pub fn portal(p: Portal) -> Handler {
                 "/status.json" => json(status_json(&p)),
                 "/backup" if req.method() == Method::POST => {
                     // only from this PC: a backup stops the apps for a moment
-                    if !ctx.remote.ip().to_canonical().is_loopback() {
+                    if !from_this_pc(&ctx, req.headers()) {
                         text(
                             StatusCode::FORBIDDEN,
                             "Backup hanya bisa dimulai dari PC server ini.",
@@ -189,6 +189,27 @@ pub fn portal(p: Portal) -> Handler {
             r
         }
     })
+}
+
+/// Someone sits at this PC: its own browser, at an address of its own. What `tailscale serve` passes on comes from this PC
+/// too, but names the device that asked, and the name that it was asked at.
+fn from_this_pc(ctx: &crate::web::Ctx, h: &hyper::HeaderMap) -> bool {
+    let host = h
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let name = host.rsplit_once(':').map_or(host.as_str(), |x| {
+        if x.1.bytes().all(|b| b.is_ascii_digit()) {
+            x.0
+        } else {
+            host.as_str()
+        }
+    });
+    ctx.remote.ip().to_canonical().is_loopback()
+        && !h.contains_key("x-forwarded-for")
+        && !h.keys().any(|k| k.as_str().starts_with("tailscale-"))
+        && ["localhost", "127.0.0.1", "[::1]"].contains(&name)
 }
 
 fn status_json(p: &Portal) -> String {
@@ -1043,6 +1064,43 @@ fn _hv(s: &str) -> HeaderValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_is_begun_at_this_pc_only() {
+        let at = |from: &str, head: &[(&'static str, &str)]| {
+            let ctx = Ctx {
+                remote: from.parse().unwrap(),
+                local: "127.0.0.1:9400".parse().unwrap(),
+                https: false,
+            };
+            let mut h = hyper::HeaderMap::new();
+            for (k, v) in head {
+                h.insert(*k, HeaderValue::from_str(v).unwrap());
+            }
+            from_this_pc(&ctx, &h)
+        };
+        let here = "127.0.0.1:50000";
+        assert!(at(here, &[("host", "localhost:9400")]));
+        assert!(at(here, &[("host", "127.0.0.1:9400")]));
+        assert!(at("[::1]:50000", &[("host", "[::1]:9400")]));
+        // a phone: in the same network, and through tailscale serve
+        assert!(!at("192.168.1.7:50000", &[("host", "localhost:9400")]));
+        assert!(!at(here, &[("host", "pc.nama.ts.net")]));
+        assert!(!at(
+            here,
+            &[
+                ("host", "localhost:9400"),
+                ("x-forwarded-for", "100.90.1.2")
+            ]
+        ));
+        assert!(!at(
+            here,
+            &[("host", "localhost:9400"), ("tailscale-user-login", "a@b")]
+        ));
+        // a page of a stranger whose name leads to this PC
+        assert!(!at(here, &[("host", "127.0.0.1.jahat.example:9400")]));
+        assert!(!at(here, &[]));
+    }
 
     #[test]
     fn names_that_change_with_the_content() {

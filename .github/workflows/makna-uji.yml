@@ -2,7 +2,7 @@
 name: makna-uji
 on:
   push:
-    paths: ["build/banding/makna.py", "launcher/src/asisten/meaning.rs", ".github/workflows/makna-uji.yml"]
+    paths: ["build/banding/makna.py", "build/banding/soal.py", "launcher/src/asisten/meaning.rs", "launcher/src/asisten/papers.rs", ".github/workflows/makna-uji.yml"]
 permissions:
   contents: read
 jobs:
@@ -19,3 +19,5 @@ jobs:
         with: { workspaces: launcher }
       - name: The launcher fetches the model itself, and cuts words as the original does
         run: mkdir -p /tmp/makna && cd launcher && MAKNA=/tmp/makna cargo test --release -- --ignored --nocapture as_the_original && ls -l /tmp/makna
+      - name: How often the answer to a question is among the first pieces of the documents
+        run: pip install -q pyarrow --break-system-packages && python3 build/banding/soal.py /tmp/makna && cd launcher && MAKNA=/tmp/makna cargo test --release -- --ignored --nocapture found_by_meaning

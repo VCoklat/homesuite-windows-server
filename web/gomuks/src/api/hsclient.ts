@@ -20,7 +20,7 @@ import { checkUpdate } from "./wsclient.ts"
 const PING_INTERVAL = 240_000
 const PING_ANSWER = 8_000
 /** a page that comes back asks whether the connection still works, for so long */
-const WAKE_ANSWER = 900
+const WAKE_ANSWER = 2500
 /** something was asked and nothing at all came: ask for a sign of life after the first, give up after the second */
 const ASKED_ANSWER = 3_000
 /** a phone's page out of sight for so long hangs up */
