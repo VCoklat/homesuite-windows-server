@@ -14,6 +14,7 @@ import { isMobileDevice } from "@/util/ismobile.ts"
 import { CancellablePromise } from "@/util/promise.ts"
 import RPCClient from "./rpc.ts"
 import type { RPCCommand } from "./types"
+import { slowLine } from "./line.ts"
 import { keepPage } from "./warm.ts"
 import { checkUpdate } from "./wsclient.ts"
 
@@ -23,6 +24,8 @@ const PING_ANSWER = 8_000
 const WAKE_ANSWER = 2500
 /** something was asked and nothing at all came: ask for a sign of life after the first, give up after the second */
 const ASKED_ANSWER = 3_000
+/** the same on a slow line: an answer that is on its way counts only once all of it is there, and a new connection asks anew */
+const SLOW_ANSWER = 12_000
 /** a phone's page out of sight for so long hangs up */
 const HIDDEN_KEEP = 60_000
 /** how long each attempt may take */
@@ -115,7 +118,7 @@ export default class HSClient extends RPCClient {
 		clearTimeout(this.#hide)
 		if (this.isConnected) {
 			if (Date.now() - this.#lastMessage > 15_000) {
-				this.#sendPing(WAKE_ANSWER)
+				this.#sendPing(slowLine() ? ASKED_ANSWER * 2 : WAKE_ANSWER)
 			}
 		} else if (!this.#conn) {
 			this.#failures = 0
@@ -296,7 +299,7 @@ export default class HSClient extends RPCClient {
 		}
 		asked.sent = true
 		this.send(asked.cmd)
-		this.#answer ??= setTimeout(() => this.#sendPing(ASKED_ANSWER), ASKED_ANSWER)
+		this.#answer ??= setTimeout(() => this.#sendPing(slowLine() ? SLOW_ANSWER : ASKED_ANSWER), ASKED_ANSWER)
 	}
 
 	request<Req, Resp>(command: string, data: Req): CancellablePromise<Resp> {

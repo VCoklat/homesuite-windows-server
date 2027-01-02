@@ -21,6 +21,8 @@ pub const FAST: f64 = 15.0;
 
 /// nobody asked for so long (seconds): longer than the engine takes to fall asleep
 const REST: u64 = 1200;
+/// the same on battery: a card that is held on to takes some watts all the while
+const REST_ON_BATTERY: u64 = 300;
 
 /// a graphics card with less room than this (MB) is an old or a small one
 const SMALL: u32 = 5500;
@@ -838,7 +840,11 @@ impl Engine {
     /// altogether, and starts again with the next one.
     pub fn rest(&self) {
         let quiet = crate::util::now_secs().saturating_sub(self.used.load(Ordering::Relaxed));
-        if quiet < REST || self.busy_talking() || self.trying.load(Ordering::SeqCst) {
+        if quiet < REST_ON_BATTERY
+            || quiet < REST && !crate::util::on_battery()
+            || self.busy_talking()
+            || self.trying.load(Ordering::SeqCst)
+        {
             return;
         }
         let Ok(_one) = self.turn.try_lock() else {

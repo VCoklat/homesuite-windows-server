@@ -7,6 +7,7 @@ mod asisten;
 mod backup;
 mod calls;
 mod chat;
+mod delta;
 mod email;
 mod fonts;
 mod games;

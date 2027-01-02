@@ -280,10 +280,12 @@ pub fn answer(
         format!("{question}\n\nBAHAN dari mesin pencari. Jawab dari sini, dan katakan kalau jawabannya tidak ada di situ:\n{material}")
     };
     if let Some(at) = google(&mind.url).filter(|_| web) {
+        let hushed = |t: &str| super::llm::hushed(t).into_owned();
+        let asked = hushed(&asked);
         let mut talk = vec![];
         if let Some((q, a)) = before {
-            talk.push(json!({"role": "user", "parts": [{"text": q}]}));
-            talk.push(json!({"role": "model", "parts": [{"text": a}]}));
+            talk.push(json!({"role": "user", "parts": [{"text": hushed(q)}]}));
+            talk.push(json!({"role": "model", "parts": [{"text": hushed(a)}]}));
         }
         talk.push(json!({"role": "user", "parts": [{"text": asked}]}));
         let model = mind.model.trim_start_matches("models/");

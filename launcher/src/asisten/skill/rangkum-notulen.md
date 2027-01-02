@@ -1,7 +1,7 @@
 ---
 name: rangkum-notulen
 description: Merangkum rapat, rekaman, obrolan, atau dokumen
-cocok: \b(?:notulen|notula|risalah|transkrip)\b|\b(?:rangkum|rangkumkan|ringkas|ringkaskan|resume)\b.*\b(?:rapat|rekaman|dokumen|pdf|jurnal|materi|obrolan|meeting)\b
+cocok: \b(?:notulen|notula|risalah|transkrip)\b|\b(?:rangkum\w*|ringkas\w*|resume)\b.*\b(?:rapat|rekaman|dokumen|pdf|jurnal|materi|obrolan|meeting)\b
 ---
 Baca dulu bahannya sampai habis: baca_chat untuk obrolan, cari_dokumen untuk file, atau transkrip di obrolan ini.
 Untuk rapat, susun: Inti (2 sampai 3 kalimat); Keputusan; Tugas dalam tabel (tugas, siapa, tenggat); Belum selesai.

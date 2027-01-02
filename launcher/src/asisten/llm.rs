@@ -127,7 +127,7 @@ fn hush(v: &mut Value) {
     }
 }
 
-fn hushed(s: &str) -> std::borrow::Cow<'_, str> {
+pub fn hushed(s: &str) -> std::borrow::Cow<'_, str> {
     use regex_lite::Regex;
     static ALL: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
     let all = ALL.get_or_init(|| {

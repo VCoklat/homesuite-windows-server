@@ -1097,7 +1097,9 @@ impl Asisten {
             let Some((id, b)) = self.next() else {
                 if looked.elapsed() > ways::PAUSE {
                     looked = Instant::now();
-                    self.look_at_ways(&model).await;
+                    if !hot(&mut cool) {
+                        self.look_at_ways(&model).await;
+                    }
                 }
                 continue;
             };

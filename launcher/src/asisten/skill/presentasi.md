@@ -1,7 +1,9 @@
 ---
 name: presentasi
 description: Slide PowerPoint dengan alur yang jelas
-cocok: \b(?:pptx?|powerpoint|presentasi|slide|slides)\b
+cocok: \b(?:pptx?|powerpoint)\b|\b(?:buat|buatkan|bikin|susun|rapikan|jadikan)\b.*\b(?:presentasi\w*|slides?)\b
+mungkin: \b(?:presentasi|slides?)\b
+bukan: \b(?:jam berapa|kapan|di ?mana|jadwal\w*|besok|lusa|nanti|minggu depan|hari ini)\b
 ---
 Buat dengan buat_dokumen jenis ppt; tiap slide diawali '# '.
 1. Tentukan satu pesan utama untuk pendengarnya.

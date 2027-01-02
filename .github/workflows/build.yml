@@ -775,6 +775,10 @@ jobs:
           curl.exe -sSfL --retry 3 -o sebelumnya.json "https://github.com/${{ github.repository }}/releases/latest/download/components.json"
           python build/components.py $r dist/components sebelumnya.json
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # only what differs from the last releases: an update on 1 Mbps takes seconds instead of minutes
+          pip install -q bsdiff4==1.4.4 brotli==1.2.1
+          python build/deltas.py "${{ github.repository }}" $r dist/components
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Push-Location dist
           # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
           7z a -tzip -mx=5 -mmt=on -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server

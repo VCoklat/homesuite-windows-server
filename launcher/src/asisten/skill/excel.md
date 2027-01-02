@@ -1,7 +1,9 @@
 ---
 name: excel
 description: Tabel, anggaran, dan pelacak dalam Excel dengan rumus
-cocok: \b(?:excel|xlsx|spreadsheet)\b
+cocok: \b(?:buat|buatkan|bikin|susun|dalam|jadi|jadikan|ke)\b.*\b(?:excel|xlsx|spreadsheet)\b
+mungkin: \b(?:excel|xlsx|spreadsheet)\b
+bukan: \b(?:cara (?:pakai|install|pasang)|kenapa|tidak bisa|gak bisa|lebih baik|mending|belajar)\b
 ---
 Buat dengan buat_dokumen jenis excel. Satu tabel Markdown per lembar, nama lembar sebagai '# Nama'.
 - Baris pertama adalah judul kolom; satu jenis data per kolom; satuan ditulis di judul kolom.

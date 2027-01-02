@@ -1,7 +1,7 @@
 ---
 name: desain-gambar
 description: Poster, kartu, undangan, dan infografis
-cocok: \b(?:poster|kartu|infografis|undangan|banner|spanduk|flyer)\b
+cocok: \b(?:poster|infografis|undangan|banner|spanduk|flyer|brosur|sertifikat|twibbon)\b|\bkartu (?:ucapan|nama|undangan|lebaran|natal|selamat|ulang tahun|anggota|member)\b
 ---
 Buat dengan buat_gambar. Bentuk: poster tegak, kartu lebar atau kotak, unggahan IG kotak.
 - Satu pesan utama, paling besar (8 sampai 12vw). Teks lain jauh lebih kecil. Kurang dari 40 kata.

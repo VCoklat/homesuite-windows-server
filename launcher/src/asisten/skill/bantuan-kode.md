@@ -1,7 +1,9 @@
 ---
 name: bantuan-kode
 description: Mencari penyebab error, meninjau, dan menjelaskan kode
-cocok: \b(?:error|bug|debug|traceback|exception|stack ?trace)\b|\b(?:kode|coding|script|skrip|fungsi|program)\b.*\b(?:python|javascript|java|php|sql|html|css|rust|kotlin|bash|powershell|arduino|r)\b|\b(?:python|javascript|typescript|php|sql|rust|kotlin|powershell)\b
+cocok: \b(?:debug|traceback|exception|stack ?trace)\b|\b(?:kode|coding|script|skrip|fungsi|program)\b.*\b(?:python|javascript|java|php|sql|html|css|rust|kotlin|bash|powershell|arduino|r)\b|\b(?:python|javascript|typescript|php|sql|rust|kotlin|powershell)\b.*\b(?:error|bug|kode|script|skrip)\b
+mungkin: \b(?:error|bug)\b|\b(?:python|javascript|typescript|php|sql|rust|kotlin|powershell)\b
+bukan: \b(?:hp|laptop|wifi|printer|koma|atm|aplikasi|web|website|situs|wa|whatsapp|tv|lebih baik|mending|belajar)\b
 ---
 1. Baca pesan errornya: jenis, file, dan baris pertama di kode pemilik sendiri.
 2. Sebut penyebab yang paling mungkin dalam satu kalimat, lalu buktinya di kodenya. Kalau ada beberapa kemungkinan, urutkan dan beri cara memastikan tiap satu.

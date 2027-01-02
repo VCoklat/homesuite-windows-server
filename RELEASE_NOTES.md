@@ -1,10 +1,26 @@
-**Update dari 0.14.4 sekitar 37 MB**: launcher dan halaman VH Chat.
+**Update dari 0.14.5 kira-kira 37 MB** (launcher dan halaman VH Chat), dan ini yang terakhir sebesar itu untuk perubahan seperti ini.
+
+### Update jauh lebih kecil
+
+- **Mulai dari versi ini, yang diunduh hanya selisihnya.** Diukur dari 0.14.4 ke 0.14.5: 1,2 MB, dulu 37 MB. Di sinyal 1 Mbps, itu sekitar 10 detik, dulu 5 menit. Hasilnya dicocokkan dengan sidik rilisnya; kalau tidak cocok, bagian itu diunduh utuh seperti biasa. Berlaku untuk update sesudah 0.14.6, dari tiga rilis terakhir, di Windows.
 
 ### VH Chat
 
-- **Ikon VH Chat sendiri di HP.** Sebelumnya aplikasi yang dipasang di HP memakai gambar bawaan gomuks. Aplikasi yang sudah terpasang bisa tetap memakai ikon lama sampai dipasang ulang atau ikonnya diperbarui.
+- **Lebih tahan di sinyal lemah.** Sambungan tidak lagi diputus padahal balasannya masih di jalan, dan lebih sedikit chat yang diambil di awal.
 
-### Pengujian
+### VH AI
 
-- Uji rilis sekarang juga memastikan server manga Koma ikut berhenti saat VH Suite ditutup.
-- VH AI diuji dengan email dan chat yang berisi perintah jebakan.
+- **Panduan kerja (skill) lebih tepat.** "Kartu ATM saya hilang" tidak lagi dianggap minta gambar, dan "presentasi besok jam berapa" tidak lagi dianggap minta PowerPoint.
+- **Dua skill bisa dipakai sekaligus**, misalnya "riset harga kopi lalu buat presentasinya".
+- **Skill buatan Anda bisa terpakai otomatis** kalau semua kata di namanya disebut (minimal dua kata), atau dengan baris `cocok:` di SKILL.md.
+- **Rumus Excel:** titik koma di dalam teks tidak lagi berubah menjadi koma.
+
+### Lebih aman
+
+- Kode OTP dan kata sandi juga disamarkan saat VH AI mencari lewat Gemini.
+- Situs lain yang dibuka di browser PC tidak bisa lagi memulai backup.
+
+### Lebih hemat daya
+
+- Saat laptop memakai baterai, mesin AI berhenti sesudah 5 menit tidak dipakai, dulu 20 menit.
+- Pekerjaan latar VH AI memeriksa suhu kartu grafis dulu.

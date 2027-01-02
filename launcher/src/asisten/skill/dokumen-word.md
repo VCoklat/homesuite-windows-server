@@ -1,7 +1,7 @@
 ---
 name: dokumen-word
 description: Proposal, laporan, surat, dan makalah dalam Word atau PDF
-cocok: \b(?:proposal|laporan|surat|makalah|sop|kontrak|cv|resume)\b.*\b(?:word|docx?|pdf)\b|\b(?:word|docx?|pdf)\b.*\b(?:proposal|laporan|surat|makalah|sop|kontrak)\b|\b(?:buat|buatkan|bikin|susun)\b.*\b(?:proposal|makalah|sop|surat (?:resmi|lamaran|izin|undangan))\b
+cocok: \b(?:proposal|laporan|surat|makalah|sop|kontrak|cv)\b.*\b(?:word|docx?|pdf)\b|\b(?:word|docx?|pdf)\b.*\b(?:proposal|laporan|surat|makalah|sop|kontrak|cv)\b|\b(?:buat|buatkan|bikin|susun)\b.*\b(?:proposal|sop|cv|surat (?:resmi|lamaran|izin|undangan))\b
 ---
 Langsung buat dengan buat_dokumen (jenis word, atau pdf kalau diminta). Yang tidak diketahui ditulis [isi: ...], jangan dikarang.
 - Proposal: ringkasan, latar belakang, tujuan, kegiatan, jadwal (tabel), anggaran (tabel), penutup.

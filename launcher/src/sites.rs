@@ -154,8 +154,8 @@ pub fn portal(p: Portal) -> Handler {
                 "/ports.json" => json(p.ports_json.clone()),
                 "/status.json" => json(status_json(&p)),
                 "/backup" if req.method() == Method::POST => {
-                    // only from this PC: a backup stops the apps for a moment
-                    if !from_this_pc(&ctx, req.headers()) {
+                    // only from this PC, and not by a page of another site in its browser: a backup stops the apps for a moment
+                    if !from_this_pc(&ctx, req.headers()) || !same_origin(&req) {
                         text(
                             StatusCode::FORBIDDEN,
                             "Backup hanya bisa dimulai dari PC server ini.",

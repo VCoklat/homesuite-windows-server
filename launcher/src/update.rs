@@ -223,12 +223,24 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
         );
         return Ok(());
     }
-    let total: u64 = todo.iter().map(|c| c["size"].as_u64().unwrap_or(0)).sum();
+    // what differs from the very version that is here, where the release has that (not from a folder: there it costs nothing)
+    let delta = |c: &serde_json::Value| -> Option<serde_json::Value> {
+        let here = have(c["name"].as_str()?)?;
+        let l = c["deltas"].as_array().filter(|_| from_dir.is_none())?;
+        l.iter().find(|d| d["from"] == here.as_str()).cloned()
+    };
+    let total: u64 = todo
+        .iter()
+        .map(|c| {
+            let d = delta(c);
+            d.as_ref().unwrap_or(c)["size"].as_u64().unwrap_or(0)
+        })
+        .sum();
     say!(
         "update",
-        "{tag}: {} parts changed, {} MB to download: {}",
+        "{tag}: {} parts changed, {:.1} MB to download: {}",
         todo.len(),
-        total >> 20,
+        total as f64 / 1e6,
         todo.iter()
             .map(|c| c["name"].as_str().unwrap_or("?"))
             .collect::<Vec<_>>()
@@ -244,12 +256,15 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
     // (parts of another version are of no use any more)
     for e in fs::read_dir(&kept).map_err(|e| e.to_string())?.flatten() {
         let n = e.file_name().to_string_lossy().to_string();
-        let named = |c: &&serde_json::Value| {
+        let named = |c: &serde_json::Value| {
             c["sha256"]
                 .as_str()
                 .is_some_and(|s| n.starts_with(&s[..s.len().min(16)]))
         };
-        if !todo.iter().any(named) {
+        if !todo
+            .iter()
+            .any(|c| named(c) || delta(c).is_some_and(|d| named(&d)))
+        {
             let _ = fs::remove_file(e.path());
         }
     }
@@ -257,6 +272,36 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
     for c in &todo {
         let name = c["name"].as_str().unwrap_or("?");
         let asset = c["asset"].as_str().unwrap_or("");
+        let dest = work.join("new").join(name);
+        if let Some(d) = delta(c) {
+            say!(
+                "update",
+                "downloading what is new in {name} ({:.1} MB)",
+                d["size"].as_u64().unwrap_or(0) as f64 / 1e6
+            );
+            let built = || -> Result<(), String> {
+                let asset = d["asset"].as_str().unwrap_or("");
+                let sum = d["sha256"].as_str().unwrap_or("");
+                let to = kept.join(format!("{}.zip", &sum[..sum.len().min(16)]));
+                if !to.exists() {
+                    let url = asset_url(asset).ok_or("it is not there")?;
+                    fetch(&url, token, &to, d["size"].as_u64().unwrap_or(0))?;
+                }
+                let b = fs::read(&to).map_err(|e| e.to_string())?;
+                if hex(&Sha256::digest(&b)) != sum {
+                    let _ = fs::remove_file(&to);
+                    return Err("the download is damaged".into());
+                }
+                crate::delta::build(root, &to, &dest, c["hash"].as_str().unwrap_or("-"))
+            };
+            match built() {
+                Ok(()) => continue,
+                Err(e) => {
+                    say!("update", "{name}: {e}; it is fetched whole");
+                    let _ = fs::remove_dir_all(&dest);
+                }
+            }
+        }
         say!(
             "update",
             "downloading {name} ({} MB)",
@@ -289,7 +334,6 @@ pub fn run(root: &Path, cfg: &Cfg) -> Result<(), String> {
         }
         let mut z =
             zip::ZipArchive::new(std::io::BufReader::new(open()?)).map_err(|e| e.to_string())?;
-        let dest = work.join("new").join(name);
         z.extract(&dest).map_err(|e| format!("{asset}: {e}"))?;
     }
     let exe = std::env::current_exe()

@@ -1066,7 +1066,7 @@ fn xlsx(b: &[Block], name: &str) -> Result<Vec<u8>, String> {
                     s.push_str(&format!(
                         "<c r=\"{at}\" s=\"{}\"><f>{}</f></c>",
                         shown[c],
-                        x(&f.replace(';', ","))
+                        x(&commas(f))
                     ));
                 } else if let Some((n, style)) = number(&v).filter(|_| k > 0) {
                     shown[c] = style;
@@ -1950,9 +1950,30 @@ fn pdf(b: &[Block], title: &str) -> Vec<u8> {
     out
 }
 
+/// A formula's arguments stand apart by commas in the file, also where a PC shows semicolons. What stands in quotes stays.
+fn commas(f: &str) -> String {
+    let mut quoted = false;
+    f.chars()
+        .map(|c| {
+            quoted ^= c == '"';
+            if c == ';' && !quoted {
+                ','
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_formula_keeps_its_words() {
+        let f = r#"IF(A1>1;"a; b";"c""; d")&B2;3"#;
+        assert_eq!(commas(f), r#"IF(A1>1,"a; b","c""; d")&B2,3"#);
+    }
 
     const MD: &str = "# Proposal Kerja Sama\n\nKepada **Bu Ratna**, *PT Sentosa*.\nBaris kedua dengan `kode` dan [tautan](https://contoh.id/a?b=1&c=2).\n\n## Biaya\n\n| Hal | Jumlah | Harga |\n|---|---:|---|\n| Rancangan & riset | 2 | Rp 1.250.000 |\n| Pemasangan | 10 | Rp 45.000.000 |\n| Total | =SUM(B2:B3) | =SUM(C2:C3) |\n\n1. Satu\n2. Dua\n   - anak\n3. Tiga\n\n> Catatan penting\n\n---\n\n```\nlet x = 1 < 2;\n```\n";
 

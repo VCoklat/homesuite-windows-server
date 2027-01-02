@@ -9,17 +9,19 @@ use std::sync::OnceLock;
 use regex_lite::Regex;
 use serde_json::{json, Value};
 
-/// those that come with HomeSuite: like any other, with one line more that tells which questions they fit
+/// Those that come with HomeSuite: like any other, with lines more that tell which questions they fit. "cocok": surely;
+/// "mungkin": unless what stands in "bukan" is there too (a word that means something else as often: kartu, rencana, error).
+/// A skill of the person's own may have them too.
 const OURS: &[&str] = &[
     include_str!("skill/riset-mendalam.md"),
     include_str!("skill/cek-fakta.md"),
+    include_str!("skill/tulisan-ilmiah.md"),
     include_str!("skill/dokumen-word.md"),
     include_str!("skill/excel.md"),
     include_str!("skill/presentasi.md"),
     include_str!("skill/rangkum-notulen.md"),
     include_str!("skill/tulis-pesan.md"),
     include_str!("skill/telaah-jurnal.md"),
-    include_str!("skill/tulisan-ilmiah.md"),
     include_str!("skill/analisis-data.md"),
     include_str!("skill/bantuan-kode.md"),
     include_str!("skill/desain-gambar.md"),
@@ -28,10 +30,48 @@ const OURS: &[&str] = &[
     include_str!("skill/terjemahan.md"),
 ];
 
+/// what the work ends in: one of these may stand beside another skill ("riset ..., lalu buat presentasinya")
+const ENDS_IN: &[&str] = &[
+    "dokumen-word",
+    "excel",
+    "presentasi",
+    "desain-gambar",
+    "terjemahan",
+    "tulis-pesan",
+];
+
+/// which questions a skill fits
+#[derive(Default)]
+struct Fits {
+    surely: Option<Regex>,
+    maybe: Option<Regex>,
+    never: Option<Regex>,
+}
+
+impl Fits {
+    fn of(head: &str) -> Fits {
+        let line = |k: &str| {
+            let l = head.lines().find_map(|l| l.strip_prefix(k))?;
+            Regex::new(l.trim()).ok()
+        };
+        Fits {
+            surely: line("cocok: "),
+            maybe: line("mungkin: "),
+            never: line("bukan: "),
+        }
+    }
+
+    /// `asked` in small letters
+    fn fit(&self, asked: &str) -> bool {
+        let is = |r: &Option<Regex>| r.as_ref().is_some_and(|r| r.is_match(asked));
+        is(&self.surely) || is(&self.maybe) && !is(&self.never)
+    }
+}
+
 struct Ours {
     skill: Skill,
     text: &'static str,
-    fits: Regex,
+    fits: Fits,
 }
 
 fn ours() -> &'static [Ours] {
@@ -39,7 +79,6 @@ fn ours() -> &'static [Ours] {
     L.get_or_init(|| {
         let one = |t: &&'static str| {
             let (name, about, at) = head(t)?;
-            let fits = t[..at].lines().find_map(|l| l.strip_prefix("cocok: "))?;
             Some(Ours {
                 skill: Skill {
                     name,
@@ -47,7 +86,7 @@ fn ours() -> &'static [Ours] {
                     folder: PathBuf::new(),
                 },
                 text: t[at..].trim(),
-                fits: Regex::new(fits).ok()?,
+                fits: Fits::of(&t[..at]),
             })
         };
         OURS.iter().filter_map(one).collect()
@@ -69,15 +108,61 @@ pub fn all(dir: &Path, off: &[String]) -> Vec<Skill> {
 }
 
 /// how the work is done that is asked for, if one of ours fits: it is short, and given at once, since a small model
-/// seldom thinks of looking for it
+/// seldom thinks of looking for it. One of the person's own goes first. Two at most, the second for what it ends in.
 pub fn guide(l: &[Skill], asked: &str) -> Option<String> {
     let a = asked.to_lowercase();
     if a.split_whitespace().count() < 2 {
         return None;
     }
+    let say = |name: &str, text: &str| format!("Panduan kerja \"{name}\":\n{text}");
+    let mut out: Vec<String> = l
+        .iter()
+        .filter(|s| !s.folder.as_os_str().is_empty())
+        .find_map(|s| own_guide(s, &a))
+        .map(|(s, t)| say(&s.name, &t))
+        .into_iter()
+        .collect();
     let here = |o: &&Ours| l.iter().any(|s| *s == o.skill);
-    let o = ours().iter().filter(here).find(|o| o.fits.is_match(&a))?;
-    Some(format!("Panduan kerja \"{}\":\n{}", o.skill.name, o.text))
+    for o in ours().iter().filter(here).filter(|o| o.fits.fit(&a)) {
+        if out.len() == 2 {
+            break;
+        }
+        if out.is_empty() || ENDS_IN.contains(&o.skill.name.as_str()) {
+            out.push(say(&o.skill.name, o.text));
+        }
+    }
+    (!out.is_empty()).then(|| out.join("\n\n"))
+}
+
+/// A skill of the person's own that fits what is asked (`asked` in small letters): by its "cocok" line, or else because
+/// all words of its name are there, two at least. A long one is to be read with the tool.
+fn own_guide<'a>(s: &'a Skill, asked: &str) -> Option<(&'a Skill, String)> {
+    let t = fs::read_to_string(s.folder.join("SKILL.md")).ok()?;
+    let (_, _, at) = head(&t)?;
+    let fits = Fits::of(&t[..at]);
+    let yes = if fits.surely.is_some() || fits.maybe.is_some() {
+        fits.fit(asked)
+    } else {
+        let said: Vec<&str> = asked.split(|c: char| !c.is_alphanumeric()).collect();
+        let name = s.name.to_lowercase();
+        let l: Vec<&str> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        l.len() > 1 && l.iter().all(|w| said.contains(w))
+    };
+    let text = t[at..].trim();
+    yes.then(|| {
+        let t = if text.chars().count() <= 2000 {
+            text.to_string()
+        } else {
+            format!(
+                "panggil pakai_skill dengan nama \"{}\" dulu, lalu ikuti.",
+                s.name
+            )
+        };
+        (s, t)
+    })
 }
 
 /// a skill may be so large, and hold so many files
@@ -402,6 +487,53 @@ mod tests {
                 "{t}: {g:.60}"
             );
         }
+        // words that mean something else here
+        for t in [
+            "kartu ATM saya hilang, harus gimana?",
+            "presentasi besok jam berapa?",
+            "apa benar besok libur?",
+            "ada rencana apa besok?",
+            "koma error lagi nih",
+            "cek dengan teliti ya alamatnya",
+        ] {
+            assert!(guide(&l, t).is_none(), "{t}: {:?}", guide(&l, t));
+        }
+        // the one for the work, and the one for what it ends in
+        for (t, a, b) in [
+            (
+                "riset harga kopi lalu buat presentasinya",
+                "riset-mendalam",
+                "presentasi",
+            ),
+            (
+                "buatkan makalah tentang sel dalam Word",
+                "tulisan-ilmiah",
+                "dokumen-word",
+            ),
+            (
+                "terjemahkan abstrak ini ke Inggris",
+                "tulisan-ilmiah",
+                "terjemahan",
+            ),
+        ] {
+            let g = guide(&l, t).unwrap_or_default();
+            let of = |n: &str| g.find(&format!("Panduan kerja \"{n}\""));
+            assert!(of(a) == Some(0) && of(b).is_some(), "{t}: {g:.60}");
+        }
+        for (t, name) in [
+            ("buatkan kartu hafalan biologi sel", "tutor"),
+            ("resume pdf ini dong", "rangkum-notulen"),
+            ("bantu buat rencana belajar", "rencana-keputusan"),
+            ("apakah benar minum es bikin flu", "cek-fakta"),
+            ("lebih baik belajar python atau excel?", "rencana-keputusan"),
+        ] {
+            let g = guide(&l, t).unwrap_or_default();
+            assert!(
+                g.starts_with(&format!("Panduan kerja \"{name}\""))
+                    && g.matches("Panduan kerja").count() == 1,
+                "{t}: {g:.60}"
+            );
+        }
         for t in [
             "besok jadwalku apa?",
             "kirim WA ke Rina: ok",
@@ -463,6 +595,13 @@ mod tests {
         }
         assert!(named(&l, "pakai skill laporan kunjungan untuk PT Maju").is_some());
         assert!(named(&l, "buatkan laporan kunjungan").is_none());
+        // it fits by its name, and goes first
+        let g = guide(&l, "buatkan laporan kunjungan kemarin").unwrap();
+        assert!(
+            g.starts_with("Panduan kerja \"Laporan Kunjungan\":\n# Langkah"),
+            "{g}"
+        );
+        assert!(guide(&l, "laporan hari ini apa saja").is_none());
         assert!(install(&d, b"halo").is_err() && remove(&d, "..").is_err());
         // a long one comes in pieces
         install(

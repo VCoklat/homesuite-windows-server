@@ -3,10 +3,14 @@
 // that got messages since then are asked for, once in a connection; compressed that is a few kilobytes for each.
 import type Client from "./client.ts"
 import type { RoomStateStore } from "./statestore"
+import { slowLine } from "./line.ts"
 import * as warm from "./warm.ts"
 
 const CHATS = 20
 const MAILS = 6
+// on a slow line fewer of them, one after the other: what the person opens comes first
+const SLOW_CHATS = 6
+const SLOW_MAILS = 2
 
 let done = 0
 
@@ -29,10 +33,11 @@ export async function prepareChats(client: Client) {
 	done = connection
 	await warm.allRead
 	const wanted = () => connection === store.connection && document.visibilityState === "visible"
+	const slow = slowLine()
 	const list = store.roomList.current.filter(entry => !entry.archived)
 	const rooms = [
-		...list.filter(entry => entry.email).slice(-MAILS),
-		...list.filter(entry => !entry.email).slice(-CHATS),
+		...list.filter(entry => entry.email).slice(slow ? -SLOW_MAILS : -MAILS),
+		...list.filter(entry => !entry.email).slice(slow ? -SLOW_CHATS : -CHATS),
 	].map(entry => store.rooms.get(entry.room_id)).filter(room => room !== undefined && lacksNewest(room))
 	const got: RoomStateStore[] = []
 	const fetchSome = async () => {
@@ -43,7 +48,7 @@ export async function prepareChats(client: Client) {
 			}
 		}
 	}
-	await Promise.all([fetchSome(), fetchSome(), fetchSome()])
+	await Promise.all(slow ? [fetchSome()] : [fetchSome(), fetchSome(), fetchSome()])
 	// the names in groups, all in one request
 	await Promise.all(got.flatMap(room => [...new Set(room.timelineCache.map(evt => evt?.sender ?? ""))]
 		.map(sender => sender && client.requestMemberEvent(room, sender))))
