@@ -27,6 +27,20 @@ const REST_ON_BATTERY: u64 = 300;
 /// a graphics card with less room than this (MB) is an old or a small one
 const SMALL: u32 = 5500;
 
+/// whose eyes are written again in 8 bits on this PC, and how many bytes they have before
+const SMALLER_EYES: (&str, u64) = ("gemma4-e4b", 990_372_672);
+
+/// What a model that hardly fits can go without to lie on the card whole with CUDA, which needs more of its memory than
+/// Vulkan does: what costs the person least comes first.
+const LESS_FREE: u8 = 1;
+const NO_HELPER: u8 = 2;
+const SHORTER: u8 = 4;
+const TIGHT: [(u8, &str); 3] = [
+    (LESS_FREE, "CUDA, lebih penuh"),
+    (NO_HELPER, "CUDA, tanpa penebak kata"),
+    (SHORTER, "CUDA, percakapan lebih pendek"),
+];
+
 /// The ways to run a mixture of experts that does not fit on the graphics card. Which one is the fastest depends on the
 /// card, its slot and the PC's memory, so they are tried (`tune`); the first is taken until then.
 /// Measured by others on a GTX 1070: the cache of experts made it slower, guessing words with the model's own head faster.
@@ -141,6 +155,13 @@ struct Cuda {
     engine: Piece,
     /// NVIDIA's own files
     runtime: Piece,
+}
+
+impl Cuda {
+    /// what stands for having tried it: this version, with the ways to fit that there are now
+    fn mark(&self) -> String {
+        format!("{} muat", self.version)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -515,6 +536,8 @@ pub struct State {
     pub eight: Vec<String>,
     /// models that answer sooner here with the engine for older NVIDIA cards
     pub cuda: Vec<String>,
+    /// what a model goes without to fit on the card with that one: `TIGHT`
+    pub tight: BTreeMap<String, u8>,
     /// the engine for older cards that was tried last (`Cuda::version`)
     pub cuda_tried: String,
     /// what was measured last, for the page
@@ -606,6 +629,7 @@ impl Engine {
                 again: serde_json::from_value(known["again"].clone()).unwrap_or_default(),
                 eight: serde_json::from_value(known["eight"].clone()).unwrap_or_default(),
                 cuda: serde_json::from_value(known["cuda"].clone()).unwrap_or_default(),
+                tight: serde_json::from_value(known["tight"].clone()).unwrap_or_default(),
                 cuda_tried: known["cuda_tried"].as_str().unwrap_or("").into(),
                 trials: serde_json::from_value(known["trials"].clone()).unwrap_or_default(),
                 spare: known["spare"].as_bool().unwrap_or(false),
@@ -954,6 +978,7 @@ impl Engine {
             s.again.clear();
             s.eight.clear();
             s.cuda.clear();
+            s.tight.clear();
             s.room = Some(0);
         });
         self.note();
@@ -965,7 +990,7 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "again": s.again, "eight": s.eight, "cuda": s.cuda, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "again": s.again, "eight": s.eight, "cuda": s.cuda, "tight": s.tight, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
@@ -1059,6 +1084,16 @@ impl Engine {
         let of = |w: &str| name.iter().find(|n| file(n).to_lowercase().contains(w));
         let (eyes, quick) = (of("mmproj"), of("mtp-"));
         let quick = quick.filter(|q| self.dir.join(q).is_file());
+        if let Some(e) = eyes.as_ref().filter(|_| model == SMALLER_EYES.0) {
+            let e = self.dir.join(e);
+            if fs::metadata(&e).is_ok_and(|m| m.len() == SMALLER_EYES.1) {
+                match super::eyes::smaller(&e) {
+                    Ok(()) => println!("{}: in 8 bits from now on", name_of(&e)),
+                    // as they are, they see just as well
+                    Err(why) => println!("{}: {why}", name_of(&e)),
+                }
+            }
+        }
         let main = name
             .iter()
             .find(|n| !helper(&file(n)))
@@ -1078,6 +1113,10 @@ impl Engine {
             .cuda_exe()
             .filter(|_| card && self.state().cuda.iter().any(|m| m == model));
         let exe = cuda.as_ref().unwrap_or(&self.exe);
+        let tight = cuda
+            .as_ref()
+            .and_then(|_| self.state().tight.get(model).copied())
+            .unwrap_or(0);
         // what listens to voice notes works on the processor alone: the calls and pages go before it
         let mut c = if std::ptr::eq(self.packs, EARS) {
             crate::util::quiet_command(exe)
@@ -1111,6 +1150,7 @@ impl Engine {
                 let small = self.room() < SMALL;
                 let free = match (self.state().spare, small) {
                     (true, _) => "1000",
+                    (_, true) if tight & LESS_FREE > 0 => "300",
                     (_, true) => "600",
                     _ => "300",
                 };
@@ -1143,7 +1183,7 @@ impl Engine {
             let much = crate::util::memory().is_some_and(|m| m >= 20 << 30);
             c.args([
                 "-c",
-                "16384",
+                if tight & SHORTER > 0 { "8192" } else { "16384" },
                 "--cache-ram",
                 match much {
                     // a mixture fills the PC's memory by itself
@@ -1162,6 +1202,12 @@ impl Engine {
         if let Some(e) = eyes {
             let e = self.dir.join(e);
             let size = fs::metadata(&e).map_or(0, |m| m.len() >> 20) as u32;
+            // (made smaller, they would just fit on a card of 4 GB, and push words off it)
+            let size = if model == SMALLER_EYES.0 {
+                (SMALLER_EYES.1 >> 20) as u32
+            } else {
+                size
+            };
             let takes = self
                 .packs
                 .iter()
@@ -1180,7 +1226,9 @@ impl Engine {
             c.arg("--mmproj").arg(e);
         }
         if !std::ptr::eq(self.packs, EARS) {
-            let quick = quick.filter(|_| !self.state().alone.iter().any(|a| a == model));
+            let quick = quick.filter(|_| {
+                tight & NO_HELPER == 0 && !self.state().alone.iter().any(|a| a == model)
+            });
             if let Some(q) = quick {
                 c.arg("-md").arg(self.dir.join(q));
             }
@@ -1557,6 +1605,7 @@ impl Engine {
             ] {
                 l.retain(|a| a != id);
             }
+            s.tight.remove(id);
         });
         let mut speed = self.measured(id)?;
         let helped = self.packs.iter().find(|p| p.id == id).is_some_and(|p| {
@@ -1642,6 +1691,10 @@ impl Engine {
                 .and_then(|r| self.right_mind().map(|_| r))
                 .map_err(|e| self.why_it_ended(e));
             tried |= what == "CUDA" && r.is_ok();
+            let r = match r {
+                Ok(r) if what == "CUDA" => Ok(self.tighter(id, r, helped, &mut |t| trials.push(t))),
+                r => r,
+            };
             match r {
                 // (a little that is lost in 8 bits has to be worth it)
                 Ok(r)
@@ -1654,6 +1707,11 @@ impl Engine {
                 Ok(r) => {
                     trials.push(say(what, r) + ", tidak lebih cepat");
                     put(false);
+                    if what == "CUDA" {
+                        self.set(|s| {
+                            s.tight.remove(id);
+                        });
+                    }
                 }
                 Err(e) => {
                     trials.push(format!("{what}: tidak jalan di sini ({e})"));
@@ -1672,7 +1730,7 @@ impl Engine {
             s.reads = best.1.round();
             s.phase = Phase::Loading;
             if let Some(c) = cuda.as_ref().filter(|_| tried) {
-                s.cuda_tried = c.version.clone();
+                s.cuda_tried = c.mark();
             }
         });
         if cuda.is_some() && self.state().cuda.is_empty() {
@@ -1681,6 +1739,58 @@ impl Engine {
         self.note();
         self.run(id)?;
         Ok(best.0)
+    }
+
+    /// With CUDA, a model that hardly fits goes without one thing after the other, for as long as it answers sooner for
+    /// it. `r`: how fast it writes and reads so far. What it came to.
+    fn tighter(
+        &self,
+        id: &str,
+        mut r: (f64, f64),
+        helped: bool,
+        tell: &mut dyn FnMut(String),
+    ) -> (f64, f64) {
+        let room = self.room();
+        let takes = self.packs.iter().find(|p| p.id == id).map_or(0, |p| p.card);
+        if room >= SMALL || takes == 0 || takes + 1100 < room {
+            return r;
+        }
+        for (what, name) in TIGHT {
+            if what == NO_HELPER && !helped || what == LESS_FREE && self.state().spare {
+                continue;
+            }
+            let was = self.state().tight.get(id).copied().unwrap_or(0);
+            self.set(|s| {
+                s.tight.insert(id.into(), was | what);
+            });
+            let one = self.turn.lock().unwrap();
+            let n = self.start_on(id, true);
+            drop(one);
+            let n = n
+                .and_then(|_| self.measured_once(id))
+                .and_then(|n| self.right_mind().map(|_| n))
+                .map_err(|e| self.why_it_ended(e));
+            // (a shorter talk has to be worth it)
+            let cost = if what == SHORTER { 1.15 } else { 1.03 };
+            let good = matches!(n, Ok(n) if waits(n.0, n.1) * cost < waits(r.0, r.1));
+            tell(match &n {
+                Ok(n) => format!(
+                    "{name}: menulis {:.1}, membaca {:.0} token/detik{}",
+                    n.0,
+                    n.1,
+                    if good { "" } else { ", tidak lebih cepat" }
+                )
+                .replace('.', ","),
+                Err(e) => format!("{name}: tidak jalan di sini ({e})"),
+            });
+            match n {
+                Ok(n) if good => r = n,
+                _ => self.set(|s| {
+                    s.tight.insert(id.into(), was);
+                }),
+            }
+        }
+        r
     }
 
     /// Guessing from the text itself: kept where a text that is repeated comes clearly sooner, and an ordinary answer no
@@ -1783,7 +1893,7 @@ impl Engine {
         // (whether there is a card is only asked once a model runs)
         self.state().room?;
         let c = self.cuda()?;
-        if self.cuda_exe().is_some() || self.state().cuda_tried == c.version {
+        if self.cuda_exe().is_some() || self.state().cuda_tried == c.mark() {
             return None;
         }
         let runtime = if self.cuda_runtime(&c) {
