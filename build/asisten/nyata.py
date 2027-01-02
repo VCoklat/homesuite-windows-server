@@ -6,7 +6,7 @@ a message in one's name, a shop in the browser, a poster, a voice message. For .
 
 HomeSuite runs already, with ASISTEN_QUIET=5 and ASISTEN_BROWSER_LOCAL=1 in its environment (a chat is read soon after its
 last message, and the shop may be on this computer)."""
-import base64, datetime, http.server, json, os, re, ssl, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, datetime, http.server, json, os, re, ssl, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 ROOT, POSTER, VOICE = sys.argv[1:4]
 # what is hardest for a small model is tried so many times, each in a talk of its own: once may be luck
@@ -65,7 +65,8 @@ class Mx:
 
     def send(self, room, c):
         c = c if isinstance(c, dict) else {"msgtype": "m.text", "body": c}
-        return self("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/n{time.time_ns()}", c)["event_id"]
+        # (not the time: Windows' clock stands still for 15 ms, and two messages of the same number are one to the server)
+        return self("PUT", f"/_matrix/client/v3/rooms/{q(room)}/send/m.room.message/n{uuid.uuid4().hex}", c)["event_id"]
 
     def shown(self, room, n=60):
         """what stands in a chat, the oldest first: (event, sender, content in its last form)"""
