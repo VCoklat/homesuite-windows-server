@@ -12,6 +12,7 @@ mod connect;
 mod dates;
 mod docs;
 mod engine;
+mod eyes;
 mod helper;
 mod lists;
 mod llm;
@@ -1076,6 +1077,8 @@ impl Asisten {
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             self.engine.rest();
+            // (its model has given its memory back long before: asleep after five minutes, `--sleep-idle-seconds`)
+            self.ears.rest();
             if self.engine.busy_talking() || self.choosing.lock().unwrap().is_some() {
                 continue;
             }

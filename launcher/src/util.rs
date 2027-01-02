@@ -402,12 +402,28 @@ pub const VERSION: &str = match option_env!("HOMESUITE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// does something listen on this port of the PC?
 pub fn port_busy(port: u16) -> bool {
+    // Windows asks a port where nobody listens again and again before it says so: each took the whole 400 ms at every
+    // start. One that can be had is free, and that is known at once. (Both: Windows gives one of them away while
+    // somebody has the other. The second does not listen: Windows would ask the person whether it may.)
+    #[cfg(windows)]
+    if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() && free_everywhere(port) {
+        return false;
+    }
     TcpStream::connect_timeout(
         &SocketAddr::from(([127, 0, 0, 1], port)),
         Duration::from_millis(400),
     )
     .is_ok()
+}
+
+#[cfg(windows)]
+fn free_everywhere(port: u16) -> bool {
+    use socket2::{Domain, Socket, Type};
+    Socket::new(Domain::IPV4, Type::STREAM, None)
+        .and_then(|s| s.bind(&SocketAddr::from(([0, 0, 0, 0], port)).into()))
+        .is_ok()
 }
 
 pub fn random_token(bytes: usize) -> String {
@@ -590,5 +606,27 @@ pub fn strip_unc(p: PathBuf) -> PathBuf {
     match s.strip_prefix(r"\\?\") {
         Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
         _ => p,
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn who_listens() {
+        for at in ["127.0.0.1", "0.0.0.0"] {
+            let l = std::net::TcpListener::bind((at, 0)).unwrap();
+            let p = l.local_addr().unwrap().port();
+            assert!(port_busy(p), "{at}");
+            drop(l);
+            let t = std::time::Instant::now();
+            assert!(!port_busy(p), "{at}");
+            assert!(
+                t.elapsed() < Duration::from_millis(200),
+                "{:?}",
+                t.elapsed()
+            );
+        }
     }
 }

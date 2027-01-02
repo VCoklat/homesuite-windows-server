@@ -1,6 +1,6 @@
 //! HomeSuite Server for Windows: chat (WhatsApp), office, PDF, search, a media player,
 //! TubeHaus (YouTube), Reddit, RSS, files and manga, as one portable folder. This program is the
-//! whole front: it starts the apps (most only when first opened), serves every page itself (https
+//! whole front: it starts all the apps and keeps them running (the owner wants it so: AGENTS.md), serves every page itself (https
 //! with its own local certificates), backs everything up and fetches updates.
 mod apps;
 mod asisten;
@@ -531,7 +531,7 @@ async fn serve(root: PathBuf, data: PathBuf, cfg: Cfg, args: Args) -> i32 {
     } else {
         ports.insert("pdf".into(), 0.into());
     }
-    // ---- search: started when first opened
+    // ---- search
     if let Some(spec) = apps::search(&env) {
         let s = Service::new(spec);
         services.push(s.clone());

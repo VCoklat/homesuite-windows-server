@@ -212,7 +212,12 @@ impl Pictures {
         }
         let key = key(&raw, screen, what);
         let tag = format!("\"hs-pic-{key}\"");
-        let made = self.make(&key, &raw, screen, what).await;
+        // (one that the browser has already is not read from the disk, or made, once more)
+        let has = have.contains(&tag);
+        let made = match has {
+            true => Some(Bytes::new()),
+            false => self.make(&key, &raw, screen, what).await,
+        };
         let Some(light) = made else {
             return Resp::from_parts(parts, full(raw));
         };
@@ -230,7 +235,7 @@ impl Pictures {
         if let Ok(v) = HeaderValue::from_str(&tag) {
             h.insert(header::ETAG, v);
         }
-        if have.contains(&tag) {
+        if has {
             h.remove(header::CONTENT_LENGTH);
             parts.status = StatusCode::NOT_MODIFIED;
             return Resp::from_parts(parts, crate::web::empty());

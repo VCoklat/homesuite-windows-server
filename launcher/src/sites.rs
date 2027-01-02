@@ -593,7 +593,7 @@ pub fn pdf(dir: PathBuf) -> Handler {
 }
 
 // ------------------------------------------------------------------------------------- plain proxies
-/// an app behind its own port, started on first use; `proto` is what the app is told the browser used.
+/// an app behind its own port; `proto` is what the app is told the browser used.
 /// Files under /assets/ that are named by their content stay with the browser: Suwayomi has it ask again about each of
 /// its 70 whenever the library is opened, FileBrowser sends its scripts anew every day.
 pub fn proxied(svc: Arc<Service>, proto: &'static str, harden: bool) -> Handler {

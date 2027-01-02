@@ -175,6 +175,7 @@ type Found = (String, Vec<(String, String)>, Vec<String>);
 
 /// asks an online model to search the web. Blocks.
 pub fn search(mind: &Mind, what: &str, today: &str) -> Result<Found, String> {
+    let what = super::llm::hushed(what);
     let say = format!(
         "Hari ini {today}. Cari di web dan jawab dalam bahasa Indonesia, padat dan lengkap dengan angka, nama, dan tanggalnya. Sebutkan kalau tidak ketemu; jangan menebak.\n\nYang dicari: {what}"
     );

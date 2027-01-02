@@ -1,5 +1,5 @@
-//! The apps' processes: started at launch (chat) or on first use (everything else), restarted when
-//! they exit or hang, stopped again after a quiet while. Each app runs in its own Windows job object,
+//! The apps' processes: all started at launch and kept running, however quiet it is (the owner wants it
+//! so: AGENTS.md), restarted when they exit or hang. Each app runs in its own Windows job object,
 //! so stopping it stops whatever it started too, and closing the launcher (even from Task Manager)
 //! stops them all.
 use std::ffi::OsString;
