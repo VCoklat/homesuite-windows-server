@@ -225,6 +225,9 @@ where
         .header_read_timeout(std::time::Duration::from_secs(60));
     b.http2()
         .max_concurrent_streams(250)
+        // (what is sent to us: with 64 KB at a time a photo from far away waited for each answer)
+        .initial_stream_window_size(1 << 20)
+        .initial_connection_window_size(2 << 20)
         .timer(hyper_util::rt::TokioTimer::new());
     let _ = b.serve_connection_with_upgrades(io, svc).await;
 }

@@ -10,4 +10,15 @@
 
   Setiap cara diukur di laptop Anda dan dipakai hanya kalau lebih cepat dan hitungannya tetap benar. Kalau tidak ada yang lebih cepat, atau mesinnya berhenti sendiri, VH AI kembali ke Vulkan.
 
-**Cara mencobanya:** buka VH AI, lalu Setelan, lalu Model. Tekan **Unduh dan ukur** di "Percepat kartu NVIDIA lama ini", atau **Cari setelan tercepat** kalau mesin CUDA-nya sudah ada. Bisa belasan menit. Angkanya ada di "Hasil ukur terakhir di laptop ini".
+**Cara mencobanya:** buka VH AI, lalu cari bagian **AI di laptop ini**. Tekan **Unduh dan ukur** di "Percepat kartu NVIDIA lama ini", atau **Cari setelan tercepat** kalau mesin CUDA-nya sudah ada. Bisa belasan menit. Angkanya ada di "Hasil ukur terakhir di laptop ini".
+
+### Lebih cepat dan lebih hemat
+
+- **Menyala lebih cepat di Windows, sampai sekitar 3 detik.** VH Suite memeriksa apakah port tiap aplikasi kosong. Di Windows, setiap pemeriksaan port kosong memakan 0,4 detik; sekarang langsung terjawab.
+- **Mesin pengenal pesan suara berhenti sepenuhnya** sesudah lama tidak dipakai. Dulu hanya tidur.
+- **Gambar yang sudah ada di HP** tidak lagi dibaca ulang atau dibuat ulang di laptop.
+- **Mengirim foto dan berkas dari luar rumah** lebih lancar saat jaraknya jauh.
+
+### Lebih aman
+
+- Kode OTP dan kata sandi kini juga disamarkan di perintah alat dan pencarian web yang dikirim ke AI online, tidak hanya di isi pesannya.

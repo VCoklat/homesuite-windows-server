@@ -2147,7 +2147,7 @@ impl Engine {
             return 0;
         };
         self.set(|s| s.card = name);
-        m - m / 12 - 150
+        (m - m / 12).saturating_sub(150)
     }
 
     /// how much is fetched before it can begin, in words

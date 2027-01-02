@@ -127,6 +127,35 @@ fn hush(v: &mut Value) {
     }
 }
 
+/// the same in a whole message: what is said, what was thought, and what a tool was asked
+fn hush_all(m: &mut Value) {
+    hush(&mut m["content"]);
+    for k in ["reasoning_content", "reasoning"] {
+        if let Some(v) = m.get_mut(k) {
+            hush(v);
+        }
+    }
+    for c in m
+        .get_mut("tool_calls")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(a) = c["function"].get_mut("arguments").filter(|a| a.is_string()) {
+            // (JSON in a string: each value by itself, so that it stays readable)
+            let mut v: Value =
+                serde_json::from_str(a.as_str().unwrap_or("")).unwrap_or(Value::Null);
+            if let Some(o) = v.as_object_mut() {
+                let before = o.clone();
+                o.values_mut().filter(|v| v.is_string()).for_each(hush);
+                if *o != before {
+                    *a = json!(v.to_string());
+                }
+            }
+        }
+    }
+}
+
 pub fn hushed(s: &str) -> std::borrow::Cow<'_, str> {
     use regex_lite::Regex;
     static ALL: OnceLock<Vec<(Regex, &str)>> = OnceLock::new();
@@ -179,7 +208,7 @@ fn ask_in_form(
     body["stream"] = json!(true);
     if !mind.local {
         if let Some(l) = body["messages"].as_array_mut() {
-            l.iter_mut().for_each(|m| hush(&mut m["content"]));
+            l.iter_mut().for_each(hush_all);
         }
     }
     if mind.local {
@@ -556,6 +585,24 @@ mod tests {
         hush(&mut v);
         assert_eq!(v[0]["text"], "OTP [kode disembunyikan]");
         assert_eq!(v[1]["image_url"]["url"], "data:x");
+        let args = |a: &str| json!({"role": "assistant", "content": null, "tool_calls": [{"id": "a", "function": {"name": "kirim", "arguments": a}}]});
+        let mut m = args(r#"{"teks":"Kode OTP 482913","ke":"Ani","kali":2}"#);
+        hush_all(&mut m);
+        let a: Value = serde_json::from_str(
+            m["tool_calls"][0]["function"]["arguments"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            a,
+            json!({"teks": "Kode OTP [kode disembunyikan]", "ke": "Ani", "kali": 2})
+        );
+        // nothing secret in it: to the letter as it was
+        let mut m = args(r#"{ "apa": "cuaca" }"#);
+        let was = m.clone();
+        hush_all(&mut m);
+        assert_eq!(m, was);
     }
 
     #[test]
