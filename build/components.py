@@ -36,8 +36,8 @@ PARTS = [
     ("whisper", [r"bin/whisper"]),
     ("docs", [r"[^/]+\.(txt|cmd|ps1|example|md)", r"LICENSES"]),
 ]
-# Parts that came after 0.8.1. An update adds nothing that a folder never had (the Lite package has no manga reader on
-# purpose), so each of these brings a file along that every folder has: for the update it is there already.
+# Parts that came after 0.8.1. An update adds nothing that a folder never had (the Lite packages of before 0.14.6 had no manga
+# reader on purpose), so each of these brings a file along that every folder has: for the update it is there already.
 LATER = {"game": "Hotspot.cmd", "asisten": "Hotspot.cmd", "ai": "Hotspot.cmd"}
 SKIP = re.compile(r"^(data|backups|homesuite\.env|components\.json|\.update)$|\.gz$|/\.precompressed$|(^|/)__pycache__/")
 

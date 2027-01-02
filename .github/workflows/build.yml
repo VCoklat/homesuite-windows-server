@@ -779,18 +779,6 @@ jobs:
           # -mx=5: a fifth of the time that -mx=9 takes, for a file about 1 % larger
           7z a -tzip -mx=5 -mmt=on -bd -bso0 HomeSuite-Server-win64.zip HomeSuite-Server
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # Lite: the same file without the manga reader 
-          Copy-Item HomeSuite-Server-win64.zip HomeSuite-Server-win64-lite.zip
-          7z d -tzip -bd -bso0 HomeSuite-Server-win64-lite.zip HomeSuite-Server/bin/koma-server.exe
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          New-Item -ItemType Directory lite/HomeSuite-Server | Out-Null
-          python -c "import json,sys; d=json.load(open(sys.argv[1])); d['components']=[c for c in d['components'] if c['name']!='manga']; json.dump(d,open(sys.argv[2],'w'),indent=1)" HomeSuite-Server/components.json lite/HomeSuite-Server/components.json
-          Push-Location lite
-          7z u -tzip -bd -bso0 ../HomeSuite-Server-win64-lite.zip HomeSuite-Server/components.json
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Pop-Location
-          python -c "import json,zipfile; z=zipfile.ZipFile('HomeSuite-Server-win64-lite.zip'); n=z.namelist(); assert not [x for x in n if 'koma-server' in x] and 'manga' not in z.read('HomeSuite-Server/components.json').decode() and 'HomeSuite-Server/HomeSuite-Server.exe' in n, 'the Lite package is not right'; print('Lite:', len(n), 'files')"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
           Pop-Location
           Get-Item dist/HomeSuite-Server-win64*.zip, dist/components/* | Select-Object Name, Length
 
@@ -807,7 +795,6 @@ jobs:
           name: rilis
           path: |
             dist/HomeSuite-Server-win64.zip
-            dist/HomeSuite-Server-win64-lite.zip
             dist/components/
             dist/HomeSuite-Server/VERSIONS.txt
           compression-level: 0
@@ -846,7 +833,7 @@ jobs:
           find dist -type f | sort
           sh build/release-notes.sh
           if gh release view "$tag" >/dev/null 2>&1; then echo "release $tag exists; bump RELEASE_VERSION for a new one"; exit 0; fi
-          files=(dist/HomeSuite-Server-win64.zip dist/HomeSuite-Server-win64-lite.zip dist/components/* cuda/*.zip)
+          files=(dist/HomeSuite-Server-win64.zip dist/components/* cuda/*.zip)
           versions=dist/HomeSuite-Server/VERSIONS.txt notes=notes.md
           sh build/release-notes.sh > "$notes"
           { echo; echo "<details><summary>Versi komponen</summary>"; echo; echo '```'; cat "$versions"; echo '```'; echo "</details>"; } >> "$notes"

@@ -16,8 +16,6 @@ MENJALANKAN
    (IP-nya tertulis di jendela hitam.)
 4. Windows mungkin bertanya soal firewall: pilih Allow / Izinkan untuk jaringan Private.
 
-Zip "lite" sama persis, hanya tanpa Manga (lebih kecil).
-
 PORT
   9400  halaman awal (http)   9401  Chat      9402  Office    9403  PDF
   9404  Cari                  9406  Pemutar   9407  Game      9408  Aplikasi HomeSuite
