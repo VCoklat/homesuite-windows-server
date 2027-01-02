@@ -12,6 +12,7 @@ mod connect;
 mod dates;
 mod docs;
 mod engine;
+mod eyes;
 mod helper;
 mod lists;
 mod llm;
