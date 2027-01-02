@@ -4,36 +4,34 @@ permissions: { contents: read }
 jobs:
   banding:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: launcher }
       - run: |
-          pip install -q gguf numpy
-          g() { curl -sfL --retry 3 -o "$2" "https://huggingface.co/$1"; }
-          g unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mmproj-F16.gguf g.gguf
-          g unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/mmproj-F16.gguf n.gguf
-          curl -s https://huggingface.co/api/models/abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF | grep -oE '"sha":"[0-9a-f]+"|"license[^,]*' 
-          g abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF/resolve/main/mmproj-Q8_0.gguf q.gguf
-          ls -l *.gguf; sha256sum *.gguf
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core >/dev/null; pip install -q gguf numpy pillow scikit-image pooch
+          U=https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265
+          curl -sfL --retry 3 -o f16.gguf $U/mmproj-F16.gguf; curl -sfL --retry 3 -o model.gguf $U/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf
+          E=$(sed -n 's/^LLAMACPP=//p' UPSTREAM.env); mkdir llama; curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$E/llama-$E-bin-ubuntu-x64.tar.gz" | tar xz -C llama
+          cp f16.gguf q8.gguf; ls -l *.gguf
+          (cd launcher && time MATA=$PWD/../q8.gguf cargo test --release --locked a_real_one -- --ignored)
+          ls -l *.gguf; sha256sum q8.gguf
           python - <<'P'
           import numpy as np, collections
           from gguf import GGUFReader, quants
-          R={k:GGUFReader(k+'.gguf') for k in 'gnq'}
-          T={k:{t.name:t for t in r.tensors} for k,r in R.items()}
-          for k in T: print(k,len(T[k]),collections.Counter(t.tensor_type.name for t in T[k].values()))
-          print('names same',set(T['g'])==set(T['n'])==set(T['q']), set(T['g'])^set(T['q']))
-          d=[a for a in T['g'] if a in T['n'] and not np.array_equal(T['g'][a].data,T['n'][a].data)]
-          print('gemma != nemotron',len(d),d[:20])
-          e=[a for a in T['n'] if a in T['q'] and T['q'][a].tensor_type==T['n'][a].tensor_type and not np.array_equal(T['q'][a].data,T['n'][a].data)]
-          print('kept but other',len(e),e[:10])
-          bad=[];w=0
-          for a,t in T['q'].items():
-            if t.tensor_type.name!='Q8_0' or a not in T['g']: continue
-            s=T['g'][a]; x=quants.dequantize(s.data,s.tensor_type).astype(np.float32); m=quants.quantize(x,t.tensor_type)
-            if not np.array_equal(m,t.data):
-              r=quants.dequantize(t.data,t.tensor_type); z=np.abs(r-x).max()/(np.abs(x).max()+1e-9); bad.append((a,float((m!=t.data).mean()),float(z)))
-          print('q8 differs from g quantized',len(bad)); [print(b) for b in bad[:15]]
-          for t in T['q'].values():
-            if 'blk' not in t.name or 'blk.0.' in t.name: print(t.name,t.tensor_type.name,T['g'][t.name].tensor_type.name if t.name in T['g'] else '-',list(t.shape))
-          f={k:{n:str(x.contents())[:80] for n,x in r.fields.items()} for k,r in R.items()}
-          for n in sorted(set(f['g'])|set(f['q'])):
-            if f['g'].get(n)!=f['q'].get(n): print('meta',n,f['g'].get(n),'|',f['q'].get(n))
+          a,b=[{t.name:t for t in GGUFReader(f).tensors} for f in('f16.gguf','q8.gguf')]
+          assert set(a)==set(b); print(collections.Counter(t.tensor_type.name for t in b.values()), [n for n,t in b.items() if t.tensor_type.name=='F16'])
+          n=0
+          for k,t in b.items():
+            s=a[k]
+            if t.tensor_type==s.tensor_type: assert np.array_equal(t.data,s.data),k
+            else:
+              m=quants.quantize(quants.dequantize(s.data,s.tensor_type).astype(np.float32),t.tensor_type); f=(m!=t.data).mean(); n+=f>0; assert f<1e-4,(k,f)
+          print('tables with a rounding apart:',n)
           P
+          mkdir -p klip; curl -sSfL https://huggingface.co/datasets/google/fleurs/resolve/main/data/id_id/dev.tsv -o id.tsv
+          curl -sSfL https://huggingface.co/datasets/google/fleurs/resolve/main/data/id_id/audio/dev.tar.gz | tar xz -C klip --strip-components=1
+          awk -F'\t' '!s[$1]++ && n++<20' id.tsv | while IFS=$'\t' read -r i f t x; do ffmpeg -nostdin -v error -y -i "klip/$f" -ac 1 -ar 16000 -c:a pcm_s16le "k-$f"; printf '%s\t%s\n' "k-$f" "$t"; done > klip.tsv
+          python uji-mata.py
