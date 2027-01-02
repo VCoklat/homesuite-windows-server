@@ -188,8 +188,8 @@ FIXES = {
         ('''	mux.HandleFunc("/static/{path...}", http.StripPrefix("/static/", staticFS).ServeHTTP)
 ''', '''	mux.HandleFunc("/static/{path...}", s.keptStatic(http.StripPrefix("/static/", staticFS)))
 ''', 1),
-        ('''	mux.HandleFunc("/page", secure(s.handlePageCrawl))
-''', '''	mux.HandleFunc("/page", secure(s.handlePageCrawl))
+        ('''	mux.HandleFunc("/api/items/{id}/crawl", secure(s.handleItemCrawl))
+''', '''	mux.HandleFunc("/api/items/{id}/crawl", secure(s.handleItemCrawl))
 	mux.HandleFunc("/imgproxy", secure(s.handleImageProxy))
 ''', 1),
         # say why instead of an empty answer (the reader then showed a bare "failed")

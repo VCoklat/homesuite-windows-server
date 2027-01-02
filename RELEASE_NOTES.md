@@ -1,4 +1,4 @@
-**Update dari 0.14.5 kira-kira 37 MB** (launcher dan halaman VH Chat), dan ini yang terakhir sebesar itu untuk perubahan seperti ini.
+**Update dari 0.14.5 kira-kira 40 MB** (launcher, halaman VH Chat, TubeHaus, dan RSS), dan ini yang terakhir sebesar itu untuk perubahan seperti ini.
 
 ### Update jauh lebih kecil
 
@@ -7,6 +7,11 @@
 ### VH Chat
 
 - **Lebih tahan di sinyal lemah.** Sambungan tidak lagi diputus padahal balasannya masih di jalan, dan lebih sedikit chat yang diambil di awal.
+
+### VH Tube dan RSS, dari pembuat aslinya
+
+- **VH Tube:** tampilan TV bisa dipakai penuh dengan remote, video yang sudah dihapus tidak lagi meninggalkan baris kosong di playlist, dan durasi siaran yang sudah selesai tampil lagi di Langganan.
+- **RSS:** membuka isi lengkap artikel tetap bekerja untuk tautan yang tidak utuh.
 
 ### VH AI
 
