@@ -125,9 +125,20 @@ const AGAIN: &[&str] = &[
     "--spec-ngram-mod-n-max",
     "8",
 ];
+/// On a 4 GB CUDA card, an 8-word draft pushes the verification batch to 9 tokens and can run the VMM pool out of VRAM;
+/// capping at 4 keeps the batch within 5 tokens (matching the 1-warp Maxwell layout in patches/llama/maxwell.patch).
+const AGAIN_TIGHT: &[&str] = &[
+    "--spec-ngram-mod-n-match",
+    "24",
+    "--spec-ngram-mod-n-min",
+    "2",
+    "--spec-ngram-mod-n-max",
+    "4",
+];
 
-/// how the engine guesses the next words; `helper`: with the small model for it, `most` words at a time
-fn spec_args(helper: bool, again: bool, most: &'static str) -> Vec<&'static str> {
+/// how the engine guesses the next words; `helper`: with the small model for it, `most` words at a time,
+/// `tight_again`: cap ngram drafts on small CUDA cards
+fn spec_args(helper: bool, again: bool, most: &'static str, tight_again: bool) -> Vec<&'static str> {
     let mut l = match (helper, again) {
         (true, true) => vec!["--spec-type", "ngram-mod,draft-mtp"],
         (true, false) => vec!["--spec-type", "draft-mtp"],
@@ -135,7 +146,7 @@ fn spec_args(helper: bool, again: bool, most: &'static str) -> Vec<&'static str>
         (false, false) => return vec![],
     };
     if again {
-        l.extend(AGAIN);
+        l.extend(if tight_again { AGAIN_TIGHT } else { AGAIN });
     }
     if helper {
         l.extend(["--spec-draft-n-max", most]);
@@ -1175,21 +1186,26 @@ impl Engine {
                 }
                 // as much on the graphics card as fits, leaving a little for the screen
                 c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"]);
+                if cuda.is_some() {
+                    // large vocabularies (Gemma 4: 262k) sample faster on the card; llama.cpp disables it by itself for grammars
+                    c.arg("--backend-sampling");
+                }
             } else {
                 c.args(["--device", "none", "--no-mmproj-offload"]);
             }
             // room for a long talk and a document
             // (talks that were read before are kept, more of them where the PC has memory to spare)
-            let much = crate::util::memory().is_some_and(|m| m >= 20 << 30);
+            let ram = crate::util::memory().unwrap_or(0);
             c.args([
                 "-c",
                 if tight & SHORTER > 0 { "8192" } else { "16384" },
                 "--cache-ram",
-                match much {
+                match ram {
                     // a mixture fills the PC's memory by itself
                     _ if mixed => "256",
-                    true => "2048",
-                    false => "1024",
+                    m if m >= 24 << 30 => "4096",
+                    m if m >= 20 << 30 => "2048",
+                    _ => "1024",
                 },
             ])
             // a quarter of an hour unused: its memory goes back
@@ -1239,10 +1255,12 @@ impl Engine {
                     || std::env::var_os("ASISTEN_TEBAK").is_some());
             if quick.is_some() || again {
                 let two = self.state().two.iter().any(|m| m == model);
+                let tight_again = cuda.is_some() && self.room() < SMALL;
                 c.args(spec_args(
                     quick.is_some(),
                     again,
                     if two { "2" } else { "1" },
+                    tight_again,
                 ));
             }
             if card && self.state().eight.iter().any(|m| m == model)
@@ -2334,10 +2352,14 @@ mod tests {
     #[test]
     fn guesses_and_older_cards() {
         assert_eq!(
-            spec_args(true, true, "1").join(" "),
+            spec_args(true, true, "1", false).join(" "),
             "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 8 --spec-draft-n-max 1"
         );
-        assert!(spec_args(false, false, "1").is_empty());
+        assert_eq!(
+            spec_args(true, true, "1", true).join(" "),
+            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 2 --spec-ngram-mod-n-max 4 --spec-draft-n-max 1"
+        );
+        assert!(spec_args(false, false, "1", false).is_empty());
         for n in [
             "NVIDIA GeForce GTX 980M",
             "NVIDIA GeForce GTX 970",

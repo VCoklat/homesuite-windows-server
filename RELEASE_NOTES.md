@@ -1,24 +1,12 @@
-**Update dari 0.14.6 hanya selisih launcher-nya**, sekitar 2 MB.
+### VH AI: Lebih cepat di kartu NVIDIA lama dan pindah percakapan lebih ringan
 
-### VH AI: Gemma 4 E4B
+- **Mesin AI diperbarui ke `llama.cpp` `b13915`.** Saat berpindah antar percakapan atau pekerjaan latar (ringkasan, berita, obrolan lain), percakapan sebelumnya kini ikut disimpan ke cache RAM sehingga tidak perlu dibaca ulang dari awal.
+- **CUDA untuk kartu NVIDIA Maxwell (`sm_52`, GTX 950–980M / Quadro M) dipercepat saat menebak kata:**
+  - Tata letak 1 warp per blok kini juga aktif saat verifikasi penebak kata (`J = 2..5` untuk MTP 1–2 kata dan tebakan dari teks), tidak lagi hanya untuk 1 kata.
+  - Perhitungan dot-product 8-bit kini memakai instruksi PTX `vmad` bawaan Maxwell.
+  - Pemilihan kata akhir (*sampling*) dijalankan langsung di kartu grafis (`--backend-sampling`), mengurangi beban transfer 262 ribu logits Gemma 4 ke CPU; untuk format JSON terstruktur, `llama.cpp` otomatis kembali ke CPU.
+  - Dua patch sementara (`fattn-f16.patch` dan `misaligned.patch`) dihapus karena sudah masuk ke `llama.cpp` resmi.
+- **Tebakan dari teks lebih hemat memori kartu di CUDA 4 GB:** batas tebakan dibatasi menjadi 4 kata (dari 8) pada kartu CUDA kecil agar tidak kehabisan VRAM saat verifikasi.
+- **Cache percakapan di RAM lebih lega di PC ber-RAM besar:** batas atas `--cache-ram` naik ke 4 GB pada PC dengan RAM 24 GB ke atas (dipakai seperlunya dan dilepas lagi saat mesin tidur).
 
-- **Lebih hemat RAM dan disk, sekitar 430 MB.** Bagian yang melihat gambar diperkecil dari 990 MB menjadi 560 MB. Ini dikerjakan di PC Anda dari berkas yang sudah ada, sekali saja saat model dinyalakan, tanpa unduhan baru. Kecepatan menulis tetap sama.
-- **CUDA untuk kartu NVIDIA lama dicoba lebih jauh** (GTX 750 sampai 980M). Sebelumnya Gemma E4B membaca sangat cepat dengan CUDA tetapi menulis lebih lambat, karena modelnya hampir tidak muat di kartu 4 GB. Sekarang VH AI mencoba melonggarkannya satu per satu:
-  1. memakai memori kartu sedikit lebih penuh,
-  2. tanpa model kecil penebak kata,
-  3. percakapan lebih pendek (8 ribu token, biasanya 16 ribu), hanya kalau jelas lebih cepat.
-
-  Setiap cara diukur di laptop Anda dan dipakai hanya kalau lebih cepat dan hitungannya tetap benar. Kalau tidak ada yang lebih cepat, atau mesinnya berhenti sendiri, VH AI kembali ke Vulkan.
-
-**Cara mencobanya:** buka VH AI, lalu cari bagian **AI di laptop ini**. Tekan **Unduh dan ukur** di "Percepat kartu NVIDIA lama ini", atau **Cari setelan tercepat** kalau mesin CUDA-nya sudah ada. Bisa belasan menit. Angkanya ada di "Hasil ukur terakhir di laptop ini".
-
-### Lebih cepat dan lebih hemat
-
-- **Menyala lebih cepat di Windows, sampai sekitar 3 detik.** VH Suite memeriksa apakah port tiap aplikasi kosong. Di Windows, setiap pemeriksaan port kosong memakan 0,4 detik; sekarang langsung terjawab.
-- **Mesin pengenal pesan suara berhenti sepenuhnya** sesudah lama tidak dipakai. Dulu hanya tidur.
-- **Gambar yang sudah ada di HP** tidak lagi dibaca ulang atau dibuat ulang di laptop.
-- **Mengirim foto dan berkas dari luar rumah** lebih lancar saat jaraknya jauh.
-
-### Lebih aman
-
-- Kode OTP dan kata sandi kini juga disamarkan di perintah alat dan pencarian web yang dikirim ke AI online, tidak hanya di isi pesannya.
+**Yang sudah memakai CUDA di 0.14.7:** cukup perbarui VH Suite, lalu buka **VH AI → AI di laptop ini** dan jalankan pembaruan mesin CUDA (hanya mengunduh berkas mesin kecil `ggml-cuda`, runtime NVIDIA 373 MB tidak perlu diunduh ulang) lalu tekan **Cari setelan tercepat**.
