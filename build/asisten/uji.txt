@@ -44,4 +44,10 @@
 # +alat 30 29 / 39 39 / 9 10; nemotron-bolt-e2b (Me-Daniel's Q4_K_M, 3.4 GB) 30 28 / 38 38 / 9 12; sealion-v5-e2b (Q4_K_M)
 # 30 32 / 35 36 / 11 11
 # luar nemotron-bolt-e2b Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF Nemotron-3.5-Bolt-E2B-3.4GB-Q4_K_M.gguf Me-Daniel/Nemotron-3.5-Bolt-E2B-GGUF mmproj-Nemotron-3.5-Bolt-E2B-F16.gguf
-sealion-e2b
+# 2 January 2027: smaller ones of Nemotron Bolt E4B, eyes in 8 bits, and two others of 4B
+luar bolt-gsq-iq3m abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF Nemotron-3.5-Bolt-E4B-GSQ-RCO-IQ3_M.gguf abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF mmproj-Q8_0.gguf
+luar bolt-artemis-q3 turintech/Nemotron-3.5-Bolt-E4B-Artemis-GGUF Nemotron-3.5-Bolt-E4B-Artemis-Q3_K_XL.gguf abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF mmproj-Q8_0.gguf
+luar bolt-artemis-iq3xxs turintech/Nemotron-3.5-Bolt-E4B-Artemis-GGUF Nemotron-3.5-Bolt-E4B-Artemis-IQ3_XXS.gguf abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF mmproj-Q8_0.gguf
+luar gemma4-mata8 unsloth/gemma-4-E4B-it-qat-GGUF gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF mmproj-Q8_0.gguf
+luar occ-4b occ-ai/OCC-4B-GGUF OCC-4B-Q4_K_M.gguf occ-ai/OCC-4B-GGUF mmproj-OCC-4B-F16.gguf
+luar spark-x26-4b XHToken/Spark-X2.6-4B-GGUF Spark-X2.6-4B-Q4_K_M.gguf
