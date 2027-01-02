@@ -1,0 +1,10 @@
+PERCOBAAN: Telegram dengan Rust (grammers), bukan bagian VH Suite
+
+1. Buka https://my.telegram.org, masuk, pilih "API development tools", dan buat api_id dan api_hash Anda sendiri.
+2. Jalankan tg-rust.exe. Isi api_id, api_hash, nomor telepon, lalu kode yang dikirim Telegram ke aplikasi Anda.
+3. Kirim dan terima beberapa pesan, misalnya:  kirim namapengguna halo
+   lalu ketik: ram
+4. Selesai: Telegram > Pengaturan > Perangkat > hentikan sesi ini, lalu hapus foldernya.
+   telegram.session berisi kunci masuk Telegram Anda: jangan dibagikan. Begitu juga api_hash, kode, dan kata sandinya.
+
+Yang belum ada: telepon dan chat rahasia.

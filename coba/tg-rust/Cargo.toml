@@ -1,0 +1,17 @@
+# A trial: Telegram by a library in Rust (grammers, MIT/Apache-2.0). Not a part of VH Suite.
+[package]
+name = "tg-rust"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+grammers-client = "=0.12.0"
+grammers-mtsender = "=0.12.0"
+grammers-session = "=0.12.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "signal"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+
+[profile.release]
+strip = true
+lto = "thin"

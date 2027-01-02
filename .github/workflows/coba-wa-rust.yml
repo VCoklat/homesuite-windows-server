@@ -16,10 +16,13 @@ jobs:
       - uses: actions/checkout@v5
         with: { repository: oxidezap/whatsapp-rust, ref: 16bb356caad98d42c33ffa49f9dcd13dbc3fec53, path: asal }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "coba/wa-rust\nasal" }
+        with: { workspaces: "coba/wa-rust\ncoba/tg-rust\nasal" }
       - name: Messages
         working-directory: coba/wa-rust
         run: cargo build --release
+      - name: Telegram
+        working-directory: coba/tg-rust
+        run: cargo build --release --locked
       - name: Calls
         working-directory: asal
         run: cargo build --release --locked -p whatsapp-rust-voip-cli
@@ -34,3 +37,12 @@ jobs:
           Get-Item paket/* | Select-Object Name, Length
       - uses: actions/upload-artifact@v6
         with: { name: wa-rust-percobaan, path: paket, retention-days: 30 }
+      - name: Telegram by itself
+        shell: pwsh
+        run: |
+          mkdir paket-tg | Out-Null
+          copy coba/tg-rust/target/release/tg-rust.exe, coba/tg-rust/BACA.txt paket-tg
+          ./paket-tg/tg-rust.exe --uji; if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item paket-tg/* | Select-Object Name, Length
+      - uses: actions/upload-artifact@v6
+        with: { name: tg-rust-percobaan, path: paket-tg, retention-days: 30 }
