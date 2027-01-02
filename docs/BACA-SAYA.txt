@@ -340,8 +340,7 @@ lalu Make default). Di Firefox: klik kanan kolom alamat di halaman Cari > Add "C
 Halaman pengaturan: https://<IP-PC>:9404/settings  (kata sandinya ada di jendela hitam dan di
 data\search\settings-password.txt).
 
-GIT
-Git portabel (MinGit) sudah ada di dalamnya, dipakai Cari untuk "Add a repository".
+VS CODE
 VS Code tidak ada lagi sejak versi 0.4.0. Folder data\code dari versi lama boleh dihapus.
 
 TUBEHAUS (YOUTUBE TANPA IKLAN)
@@ -375,8 +374,8 @@ http://<IP-PC>:8585 — login "admin", kata sandinya di jendela hitam dan di
 data\files\admin-password.txt. Yang dibagikan: folder user Windows Anda plus drive lokal lain
 (D:, E:, ...). Ganti dengan FILES_ROOT. Dari luar rumah: jangan buka port di router; pakai Tailscale.
 
-MANGA (Suwayomi-Server)
-http://<IP-PC>:4567 — Suwayomi-Server dengan Java-nya sendiri (ikut di folder suwayomi). Tambah
+MANGA (Koma)
+http://<IP-PC>:4567 — Koma, server Suwayomi yang ditulis ulang dengan Rust, tanpa Java. Tambah
 sumber: Settings > Browse > Extension repositories, isi
 https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json, lalu Browse > Extensions.
 Cara baca bawaannya Webtoon dengan Fit width; ganti di Settings > Reader, atau per judul di dalam pembacanya.
@@ -433,6 +432,6 @@ CEK MASALAH
   - HomeSuite-Server.exe --help     (semua perintah)
 
 Isi folder: HomeSuite-Server.exe (launcher dan web server, ditulis dengan Rust), apps\ (aplikasi web),
-bin\ (bun, ffmpeg, mautrix-whatsapp, redlib, yarr, filebrowser, git), python\ (Python
-portabel + yt-dlp), tubehaus\, suwayomi\ (manga: Suwayomi-Server dengan Java-nya sendiri). Versi tiap komponen: VERSIONS.txt.
+bin\ (bun, ffmpeg, mautrix-whatsapp, redlib, yarr, filebrowser, koma-server), python\ (Python
+portabel + yt-dlp), tubehaus\. Versi tiap komponen: VERSIONS.txt.
 Lisensi: LICENSES\NOTICES.txt

@@ -6,7 +6,6 @@ the HomeSuite repository.
 Chat web app   gomuks                AGPL-3.0           https://github.com/gomuks/gomuks
                changed by HomeSuite (chat list filters, pin, star, archive, layout for phones, kept
                chats, connection, WhatsApp-style look): build/gomuks/patch_gomuks.py, web/gomuks
-Homeserver     Tuwunel               Apache-2.0         https://github.com/matrix-construct/tuwunel
 WhatsApp       mautrix-whatsapp      AGPL-3.0           https://github.com/mautrix/whatsapp
                calls (build/whatsapp): meowcaller (MIT, https://github.com/purpshell/meowcaller, in the version of
                https://github.com/BERNARDO31P/mautrix-whatsapp-call), Pion WebRTC (MIT), gopus (BSD-3-Clause, Opus
@@ -19,8 +18,7 @@ Assistant      llama.cpp             MIT                https://github.com/ggml-
                The models are not part of HomeSuite. They are fetched from Hugging Face when you ask for them, and keep
                their own licenses: Gemma 4 (Google, Apache-2.0), Qwen4 and Qwen3-ASR (Alibaba, Apache-2.0), in files
                made by Unsloth and ggml-org.
-               Searching documents across languages: potion-multilingual-128M (Minish Lab, MIT), made from BGE-M3 (BAAI,
-               MIT); also fetched only when you switch it on.
+               Searching documents across languages: blink-multilingual-64M (Minish Lab, MIT); also fetched only when you switch it on.
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); changed by HomeSuite (offline copy, file types, blank
                documents; no visitor statistics, no remote logo): patches/office, web/office, build/build.py
@@ -40,14 +38,13 @@ RSS            yarr                  MIT                https://github.com/nkana
                changed by HomeSuite ("Auto full text"): build/tubehaus/patch_yarr.py
 Files          FileBrowser Quantum   Apache-2.0         https://github.com/gtsteffaniak/filebrowser
                its icons, Material Symbols (Apache-2.0, https://github.com/google/material-design-icons), in one weight
-Manga          Suwayomi-Server       MPL-2.0            https://github.com/Suwayomi/Suwayomi-Server
-               with an OpenJDK runtime (GPL-2.0 with the Classpath Exception)
+Manga          Koma                  MPL-2.0            https://github.com/koma-reader/koma-server
+               (Suwayomi-Server written anew in Rust)
 Python         CPython (embeddable)  PSF-2.0            https://www.python.org
 Downloader     yt-dlp                Unlicense          https://github.com/yt-dlp/yt-dlp
                with its Python packages (certifi MPL-2.0, requests Apache-2.0, pycryptodomex BSD,
                brotli MIT, websockets BSD, mutagen GPL-2.0, yt-dlp-ejs Unlicense)
 Video          FFmpeg (BtbN build)   GPL-3.0            https://github.com/BtbN/FFmpeg-Builds
-Git            MinGit (Git for Win.) GPL-2.0            https://github.com/git-for-windows/git
 Launcher       HomeSuite-Server.exe  (this repository)  launcher/ in the HomeSuite repository; its
                Rust packages (launcher/Cargo.lock) are under MIT, Apache-2.0, ISC, BSD, Zlib, Unicode-3.0,
                CDLA-Permissive-2.0 (webpki-roots: Mozilla's list of certificate authorities)
