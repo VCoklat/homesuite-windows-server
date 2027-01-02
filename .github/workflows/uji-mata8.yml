@@ -1,0 +1,39 @@
+name: uji-mata8
+on: { push: { branches: [uji-mata8] } }
+permissions: { contents: read }
+jobs:
+  banding:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install -q gguf numpy
+          g() { curl -sfL --retry 3 -o "$2" "https://huggingface.co/$1"; }
+          g unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mmproj-F16.gguf g.gguf
+          g unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/mmproj-F16.gguf n.gguf
+          curl -s https://huggingface.co/api/models/abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF | grep -oE '"sha":"[0-9a-f]+"|"license[^,]*' 
+          g abenzerps/Nemotron-3.5-Bolt-E4B-GSQ-RCO-GGUF/resolve/main/mmproj-Q8_0.gguf q.gguf
+          ls -l *.gguf; sha256sum *.gguf
+          python - <<'P'
+          import numpy as np, collections
+          from gguf import GGUFReader, quants
+          R={k:GGUFReader(k+'.gguf') for k in 'gnq'}
+          T={k:{t.name:t for t in r.tensors} for k,r in R.items()}
+          for k in T: print(k,len(T[k]),collections.Counter(t.tensor_type.name for t in T[k].values()))
+          print('names same',set(T['g'])==set(T['n'])==set(T['q']), set(T['g'])^set(T['q']))
+          d=[a for a in T['g'] if a in T['n'] and not np.array_equal(T['g'][a].data,T['n'][a].data)]
+          print('gemma != nemotron',len(d),d[:20])
+          e=[a for a in T['n'] if a in T['q'] and T['q'][a].tensor_type==T['n'][a].tensor_type and not np.array_equal(T['q'][a].data,T['n'][a].data)]
+          print('kept but other',len(e),e[:10])
+          bad=[];w=0
+          for a,t in T['q'].items():
+            if t.tensor_type.name!='Q8_0' or a not in T['g']: continue
+            s=T['g'][a]; x=quants.dequantize(s.data,s.tensor_type).astype(np.float32); m=quants.quantize(x,t.tensor_type)
+            if not np.array_equal(m,t.data):
+              r=quants.dequantize(t.data,t.tensor_type); z=np.abs(r-x).max()/(np.abs(x).max()+1e-9); bad.append((a,float((m!=t.data).mean()),float(z)))
+          print('q8 differs from g quantized',len(bad)); [print(b) for b in bad[:15]]
+          for t in T['q'].values():
+            if 'blk' not in t.name or 'blk.0.' in t.name: print(t.name,t.tensor_type.name,T['g'][t.name].tensor_type.name if t.name in T['g'] else '-',list(t.shape))
+          f={k:{n:str(x.contents())[:80] for n,x in r.fields.items()} for k,r in R.items()}
+          for n in sorted(set(f['g'])|set(f['q'])):
+            if f['g'].get(n)!=f['q'].get(n): print('meta',n,f['g'].get(n),'|',f['q'].get(n))
+          P
