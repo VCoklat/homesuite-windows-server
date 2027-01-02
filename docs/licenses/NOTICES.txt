@@ -17,8 +17,9 @@ Assistant      llama.cpp             MIT                https://github.com/ggml-
                https://github.com/Escher2112/llama.cpp-maxwell, https://github.com/xznhj8129/llama.cpp-maxwell), and
                NVIDIA's CUDA runtime and cuBLAS (NVIDIA's CUDA EULA) as llama.cpp publishes them
                The models are not part of HomeSuite. They are fetched from Hugging Face when you ask for them, and keep
-               their own licenses: Gemma 4 (Google, Apache-2.0), Qwen4 and Qwen3-ASR (Alibaba, Apache-2.0), in files
-               made by Unsloth and ggml-org.
+               their own licenses: Gemma 4 (Google, Apache-2.0), NVIDIA Nemotron 3.5 Bolt (NVIDIA Open Model License),
+               SEA-LION v5 (AI Singapore, Apache-2.0), Qwen4 and Qwen3-ASR (Alibaba, Apache-2.0), in GGUF files packaged
+               by Unsloth, ggml-org, bartowski, AtomicChat, nerun, AI Singapore, and getonit.
                Searching documents across languages: blink-multilingual-64M (Minish Lab, MIT); also fetched only when you switch it on.
 Office         newoffice (Insuite)   AGPL-3.0           https://github.com/InledGroup/newoffice
                includes ONLYOFFICE web editors (AGPL-3.0); changed by HomeSuite (offline copy, file types, blank

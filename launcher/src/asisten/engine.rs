@@ -75,6 +75,12 @@ const WAYS: &[Way] = &[
         guess: true,
     },
     Way {
+        id: "bagi-polos",
+        cache: true,
+        share: "0.9",
+        guess: false,
+    },
+    Way {
         id: "cache",
         cache: true,
         share: "",
@@ -94,8 +100,8 @@ fn guesses(name: &str) -> bool {
     name.to_lowercase().starts_with("qwen4-")
 }
 
-/// what the engine is told for a way; `spare`: the card gave up once
-fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
+/// batch and expert-cache flags for a MoE way; `spare`: the card gave up once
+fn way_cache_args(w: &Way, spare: bool) -> Vec<&'static str> {
     // each piece of a prompt takes the experts along to the card once: larger ones cost less
     let mut l = if spare {
         vec!["-b", "512", "-ub", "320"]
@@ -108,8 +114,15 @@ fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
             l.extend(["--moe-cache-cpu-share", w.share]);
         }
     }
+    l
+}
+
+/// what the engine is told for a way; `spare`: the card gave up once
+#[cfg_attr(not(test), allow(dead_code))]
+fn way_args(w: &Way, spare: bool) -> Vec<&'static str> {
+    let mut l = way_cache_args(w, spare);
     if w.guess {
-        l.extend(["--spec-type", "draft-mtp", "--spec-draft-n-max", "1"]);
+        l.extend(["--spec-type", "draft-mtp", "--spec-draft-n-max", "1", "--spec-draft-p-min", "0.5"]);
     }
     l
 }
@@ -125,7 +138,7 @@ const AGAIN: &[&str] = &[
     "--spec-ngram-mod-n-max",
     "8",
 ];
-/// On a 4 GB CUDA card, an 8-word draft pushes the verification batch to 9 tokens and can run the VMM pool out of VRAM;
+/// On a 4 GB CUDA card or a MoE model, an 8-word draft pushes verification batches too high (VRAM / expert-union cost);
 /// capping at 4 keeps the batch within 5 tokens (matching the 1-warp Maxwell layout in patches/llama/maxwell.patch).
 const AGAIN_TIGHT: &[&str] = &[
     "--spec-ngram-mod-n-match",
@@ -136,9 +149,24 @@ const AGAIN_TIGHT: &[&str] = &[
     "4",
 ];
 
-/// how the engine guesses the next words; `helper`: with the small model for it, `most` words at a time,
-/// `tight_again`: cap ngram drafts on small CUDA cards
-fn spec_args(helper: bool, again: bool, most: &'static str, tight_again: bool) -> Vec<&'static str> {
+fn draft_str(n: u8) -> &'static str {
+    match n {
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        _ => "1",
+    }
+}
+
+/// how the engine guesses the next words; `helper`: with a small MTP drafter (external or built-in), `most` words at a time,
+/// `tight_again`: cap ngram drafts on small CUDA cards and MoE models, `p_min`: skip low-confidence MoE drafts
+fn spec_args(
+    helper: bool,
+    again: bool,
+    most: &'static str,
+    tight_again: bool,
+    p_min: bool,
+) -> Vec<&'static str> {
     let mut l = match (helper, again) {
         (true, true) => vec!["--spec-type", "ngram-mod,draft-mtp"],
         (true, false) => vec!["--spec-type", "draft-mtp"],
@@ -150,6 +178,9 @@ fn spec_args(helper: bool, again: bool, most: &'static str, tight_again: bool) -
     }
     if helper {
         l.extend(["--spec-draft-n-max", most]);
+        if p_min {
+            l.extend(["--spec-draft-p-min", "0.5"]);
+        }
     }
     l
 }
@@ -240,6 +271,20 @@ pub static PACKS: &[Pack] = &[
         ],
     },
     Pack {
+        id: "gemma4-26b",
+        name: "Gemma 4 26B A4B",
+        about: "jauh lebih pintar dari E4B (26 miliar parameter, 4 miliar aktif per kata, format Q4_0 + penebak kata): perlu RAM 16 GB ke atas, lancar di kartu grafis 4 GB. Bisa melihat gambar",
+        card: 2150,
+        reads: 2350,
+        ram: 16,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf", 14_249_047_104, "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891"),
+            ("https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/mmproj-F16.gguf", 1_193_058_784, "d00f211a7d4f7fb19bd9b75d8e9342eccffb5920b08fd9562167560fdfcc5dd1"),
+            ("https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/mtp-gemma-4-26B-A4B-it.gguf", 251_939_328, "7272d97595f0d4c74bd7b623492b7dbdaafd8b7c72f329a8270ba4eca68f768a"),
+        ],
+    },
+    Pack {
         id: "gemma4-e4b",
         name: "Gemma 4 E4B",
         about: "pilihan utama untuk kartu grafis 4 GB: lancar berbahasa Indonesia, bisa melihat gambar",
@@ -251,6 +296,20 @@ pub static PACKS: &[Pack] = &[
             ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf", 4_215_695_776, "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3"),
             ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mmproj-F16.gguf", 990_372_672, "6a255159ee4b01b304f633a57f017dd7d5a69d30fff52abb2614bf0813cef034"),
             ("https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mtp-gemma-4-E4B-it.gguf", 59_678_016, "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605"),
+        ],
+    },
+    Pack {
+        id: "nemotron-bolt-e4b-q4",
+        name: "Nemotron 3.5 Bolt E4B (Q4_0)",
+        about: "dari NVIDIA, format Q4_0 yang muat penuh dan paling kencang di kartu grafis 4 GB (termasuk NVIDIA Maxwell) dengan penebak kata: lebih teliti memakai alat dan mencatat dari chat, bisa melihat gambar",
+        card: 3350,
+        reads: 2800,
+        ram: 0,
+        asked: true,
+        files: &[
+            ("https://huggingface.co/bartowski/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/7a243bc11b80212594a71d2ecddde5798a43e265/NVIDIA-Nemotron-3.5-Bolt-E4B-Q4_0.gguf", 5_223_863_648, "576045a32183bd9945ecf4b7b007592da8eaa9f277beb7de566101571b1b6628"),
+            ("https://huggingface.co/nerun/Nemotron-3.5-Bolt-E4B-MTP-Drafter-GGUF/resolve/8257b4650a422f63f61705566887bc852ad2331f/Nemotron-3.5-Bolt-E4B-MTP-Q8_0.gguf", 98_674_208, "ee04f06471f441ce7ea58457f27d2b0cae6465d956460ed72fe5acf77ae97d7c"),
+            ("https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/b738967d6da3441a7d1c71fcec15e49e32e16ecd/mmproj-F16.gguf", 990_373_568, "6bc77b7ac2b62cf61bc86757605e45e39f6345373f0a6b76cc5b1ed97f2e233e"),
         ],
     },
     Pack {
@@ -318,13 +377,13 @@ pub static EARS: &[Pack] = &[
     Pack {
         id: "pendengaran-besar",
         name: "Qwen3-ASR 1.7B",
-        about: "mengubah pesan suara menjadi tulisan, 30 bahasa",
+        about: "mengubah pesan suara menjadi tulisan, 30 bahasa (4-bit: hampir 2x lebih cepat dan 1 GB lebih hemat RAM)",
         card: 0,
         reads: 0,
         ram: 0,
         asked: false,
         files: &[
-            ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/Qwen3-ASR-1.7B-Q8_0.gguf", 2_165_035_232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
+            ("https://huggingface.co/getonit/Qwen3-ASR-1.7B-Q4_0-GGUF/resolve/bdff9f9b31f387d6eb797a8d827c08904048c57c/Qwen3-ASR-1.7B-Q4_0.gguf", 1_229_449_152, "adf2c487fcce3993bb30c9406748f5ef111a3a28b0a6c26f34223185011427c7"),
             ("https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/3b2c29585c2180452ccb14d3b6b58127f352400d/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", 355_709_376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883"),
         ],
     },
@@ -348,7 +407,7 @@ pub fn gb(n: u64) -> String {
     format!("{:.1} GB", n as f64 / 1e9).replace('.', ",")
 }
 
-/// which of them hears on this PC: the better one takes 2.5 GB of memory while it listens
+/// which of them hears on this PC: the better one takes about 1.6 GB of memory while it listens
 pub fn ears_here() -> &'static Pack {
     let much = crate::util::memory().is_some_and(|m| m >= 12_000_000_000);
     &EARS[usize::from(!much)]
@@ -539,8 +598,10 @@ pub struct State {
     pub ways: BTreeMap<String, String>,
     /// how many tokens a second it reads, as last seen; 0: not known yet
     pub reads: f64,
-    /// models that answer sooner here when their helper guesses two words at a time
+    /// models that answer sooner here when their helper guesses two words at a time (kept for older kecepatan.json)
     pub two: Vec<String>,
+    /// how many words a model's MTP helper guesses at a time here (2..=4); absent falls back to `two` or 1
+    pub draft: BTreeMap<String, u8>,
     /// models that write sooner here when words of the text itself are guessed
     pub again: Vec<String>,
     /// models that answer sooner here with their talk in 8 bits
@@ -610,6 +671,12 @@ fn better_thinking(model: &str) -> bool {
             .any(|n| model.to_lowercase().contains(n))
 }
 
+/// Thinking first also helps larger models when this PC writes fast enough for it (>= 35 tok/s) and is plugged in;
+/// on battery only the small models above keep thinking so extra tokens do not drain the laptop.
+fn may_think_here(model: &str, speed: f64, on_battery: bool) -> bool {
+    better_thinking(model) || (!on_battery && speed >= 35.0)
+}
+
 impl Engine {
     pub fn new(
         packs: &'static [Pack],
@@ -637,6 +704,7 @@ impl Engine {
                 ways: serde_json::from_value(known["ways"].clone()).unwrap_or_default(),
                 reads: known["reads"].as_f64().unwrap_or(0.0),
                 two: serde_json::from_value(known["two"].clone()).unwrap_or_default(),
+                draft: serde_json::from_value(known["draft"].clone()).unwrap_or_default(),
                 again: serde_json::from_value(known["again"].clone()).unwrap_or_default(),
                 eight: serde_json::from_value(known["eight"].clone()).unwrap_or_default(),
                 cuda: serde_json::from_value(known["cuda"].clone()).unwrap_or_default(),
@@ -717,7 +785,13 @@ impl Engine {
         let mut l: Vec<String> = models_in(&self.dir, 0)
             .iter()
             .filter_map(|p| p.file_name().map(PathBuf::from))
-            .filter(|n| !ours.contains(n))
+            .filter(|n| {
+                !ours.contains(n)
+                    && !n
+                        .to_string_lossy()
+                        .to_lowercase()
+                        .starts_with("qwen3-asr-")
+            })
             .map(|n| n.to_string_lossy().into_owned())
             .collect();
         l.sort();
@@ -816,12 +890,16 @@ impl Engine {
     }
 
     fn mind(&self) -> Mind {
+        let s = self.state();
+        let speed = s.speeds.get(&s.model).copied().unwrap_or(0.0);
+        let thinks = self.thinks.load(Ordering::Relaxed)
+            && may_think_here(&s.model, speed, crate::util::on_battery());
         Mind {
             url: format!("http://127.0.0.1:{}/v1", self.port),
             key: self.key.clone(),
-            model: self.state().model,
+            model: s.model,
             local: true,
-            thinks: self.thinks.load(Ordering::Relaxed) && better_thinking(&self.state().model),
+            thinks,
         }
     }
 
@@ -986,6 +1064,7 @@ impl Engine {
             s.alone.clear();
             s.ways.clear();
             s.two.clear();
+            s.draft.clear();
             s.again.clear();
             s.eight.clear();
             s.cuda.clear();
@@ -1001,10 +1080,19 @@ impl Engine {
         let _ = fs::write(
             self.dir.join("kecepatan.json"),
             serde_json::to_vec_pretty(
-                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "again": s.again, "eight": s.eight, "cuda": s.cuda, "tight": s.tight, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
+                &json!({"speeds": s.speeds, "alone": s.alone, "ways": s.ways, "two": s.two, "draft": s.draft, "again": s.again, "eight": s.eight, "cuda": s.cuda, "tight": s.tight, "cuda_tried": s.cuda_tried, "trials": s.trials, "spare": s.spare, "reads": s.reads, "no_card": s.no_card}),
             )
             .unwrap_or_default(),
         );
+    }
+
+    /// how many words a model's external MTP helper should draft (falls back to legacy `two` from older kecepatan.json)
+    fn draft_of(&self, id: &str) -> u8 {
+        let s = self.state();
+        s.draft
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| if s.two.iter().any(|m| m == id) { 2 } else { 1 })
     }
 
     /// the ways that there are for a model; none where all goes on the card or to the processor
@@ -1139,11 +1227,11 @@ impl Engine {
             .args(["--host", "127.0.0.1", "--port", &self.port.to_string()])
             .args(["--api-key", &self.key])
             .args(["-np", "1", "--jinja", "--no-ui"]);
+        let mixed = !std::ptr::eq(self.packs, EARS) && is_mixture(&file(main));
         if std::ptr::eq(self.packs, EARS) {
             c.args(["-c", "4096", "--device", "none", "--no-mmproj-offload"])
                 .args(["--cache-ram", "0", "--sleep-idle-seconds", "300"]);
         } else {
-            let mixed = is_mixture(&file(main));
             if card && mixed {
                 let w = self.way_of(model, &file(main));
                 let spare = self.state().spare;
@@ -1156,7 +1244,10 @@ impl Engine {
                 let free = if spare { "1000" } else { "400" };
                 // what does not fit stays in the PC's memory, the experts first
                 c.args(["--fit", "on", "--fit-target", free, "--fit-ctx", "8192"])
-                    .args(way_args(&w, spare));
+                    .args(way_cache_args(&w, spare));
+                if cuda.is_some() {
+                    c.arg("--backend-sampling");
+                }
             } else if card {
                 let small = self.room() < SMALL;
                 let free = match (self.state().spare, small) {
@@ -1236,7 +1327,8 @@ impl Engine {
                 fs::metadata(self.dir.join(main)).map_or(0, |m| m.len() >> 20) as u32 + 500
             };
             // its eyes only look now and then: they do not take the card's memory from what is read for every word
-            if card && takes + size > self.room() {
+            // (on a small card running a MoE model, every spare MB goes to the hot-expert cache instead)
+            if card && (takes + size > self.room() || (mixed && self.room() < SMALL)) {
                 c.arg("--no-mmproj-offload");
             }
             c.arg("--mmproj").arg(e);
@@ -1248,20 +1340,19 @@ impl Engine {
             if let Some(q) = quick {
                 c.arg("-md").arg(self.dir.join(q));
             }
-            // (a mixture has its own ways to guess, `way_args`, and pays for long wrong ones with its slow memory)
+            let builtin_mtp = card && mixed && self.way_of(model, &file(main)).guess;
+            let has_mtp = quick.is_some() || builtin_mtp;
             // ASISTEN_TEBAK, ASISTEN_KV8: for the trial
-            let again = !is_mixture(&file(main))
-                && (self.state().again.iter().any(|a| a == model)
-                    || std::env::var_os("ASISTEN_TEBAK").is_some());
-            if quick.is_some() || again {
-                let two = self.state().two.iter().any(|m| m == model);
-                let tight_again = cuda.is_some() && self.room() < SMALL;
-                c.args(spec_args(
-                    quick.is_some(),
-                    again,
-                    if two { "2" } else { "1" },
-                    tight_again,
-                ));
+            let again = self.state().again.iter().any(|a| a == model)
+                || std::env::var_os("ASISTEN_TEBAK").is_some();
+            if has_mtp || again {
+                let most = if quick.is_some() {
+                    draft_str(self.draft_of(model))
+                } else {
+                    "1"
+                };
+                let tight_again = mixed || (cuda.is_some() && self.room() < SMALL);
+                c.args(spec_args(has_mtp, again, most, tight_again, mixed));
             }
             if card && self.state().eight.iter().any(|m| m == model)
                 || std::env::var_os("ASISTEN_KV8").is_some()
@@ -1565,6 +1656,10 @@ impl Engine {
                 return Err(e);
             }
         }
+        if id == "pendengaran-besar" {
+            let _ = fs::remove_file(self.dir.join("Qwen3-ASR-1.7B-Q8_0.gguf"));
+            let _ = fs::remove_file(self.dir.join("Qwen3-ASR-1.7B-Q8_0.part"));
+        }
         self.set(|s| {
             s.phase = was.phase;
             s.model = was.model;
@@ -1607,6 +1702,10 @@ impl Engine {
             let _ = fs::remove_file(self.dir.join(&f));
             let _ = fs::remove_file(self.dir.join(&f).with_extension("part"));
         }
+        if id == "pendengaran-besar" {
+            let _ = fs::remove_file(self.dir.join("Qwen3-ASR-1.7B-Q8_0.gguf"));
+            let _ = fs::remove_file(self.dir.join("Qwen3-ASR-1.7B-Q8_0.part"));
+        }
     }
 
     /// how fast it writes here; with its helper and without, if it has one
@@ -1623,6 +1722,7 @@ impl Engine {
             ] {
                 l.retain(|a| a != id);
             }
+            s.draft.remove(id);
             s.tight.remove(id);
         });
         let mut speed = self.measured(id)?;
@@ -1664,8 +1764,9 @@ impl Engine {
         r
     }
 
-    /// Tries two guessed words at a time, the talk in 8 bits, and the engine for older NVIDIA cards where it was fetched, each on top of what was best
-    /// so far, and keeps what answers sooner. What was fetched and helps no model goes from the disk again.
+    /// Tries the engine for older NVIDIA cards (where fetched), 8-bit KV (Nemotron only), and 2..=4 guessed MTP words
+    /// at a time, each on top of what was best so far, and keeps what answers sooner. What was fetched and helps no model
+    /// goes from the disk again.
     fn quicker(&self, id: &str, speed: f64, helped: bool) -> Result<f64, String> {
         let mut best = (speed, self.state().reads);
         let say = |what: &str, r: (f64, f64)| {
@@ -1675,65 +1776,126 @@ impl Engine {
         let cuda = self.cuda().filter(|_| self.cuda_exe().is_some());
         // it was slower, and not only kept from running by an old driver: not offered again
         let mut tried = false;
-        // (CUDA first: the other two are then tried with whichever engine was quicker)
-        for what in ["CUDA", "Tebakan 2 kata", "Ingatan 8 bit"] {
-            if what == "Tebakan 2 kata" && !helped {
-                continue;
-            }
-            // Gemma used its tools worse with that (31 December 2026: 28 and 25 of 32, else 30 and 31), Nemotron did not
-            if what == "Ingatan 8 bit" && !id.contains("nemotron") {
-                continue;
-            }
-            if what == "CUDA" && cuda.is_none() {
-                continue;
-            }
-            let put = |on: bool| {
-                self.set(|s| {
-                    let l = match what {
-                        "CUDA" => &mut s.cuda,
-                        "Ingatan 8 bit" => &mut s.eight,
-                        _ => &mut s.two,
-                    };
-                    l.retain(|a| a != id);
-                    if on {
-                        l.push(id.into());
-                    }
-                })
-            };
-            put(true);
+        let run_one = || {
             let one = self.turn.lock().unwrap();
             let r = self.start_on(id, true);
             drop(one);
-            let r = r
-                .and_then(|_| self.measured_once(id))
+            r.and_then(|_| self.measured_once(id))
                 .and_then(|r| self.right_mind().map(|_| r))
-                .map_err(|e| self.why_it_ended(e));
-            tried |= what == "CUDA" && r.is_ok();
+                .map_err(|e| self.why_it_ended(e))
+        };
+        // 1. CUDA first: subsequent trials run on whichever backend won
+        if cuda.is_some() {
+            let old_way = self.state().ways.get(id).cloned();
+            self.set(|s| {
+                s.cuda.retain(|a| a != id);
+                s.cuda.push(id.into());
+            });
+            let r = run_one();
+            tried |= r.is_ok();
             let r = match r {
-                Ok(r) if what == "CUDA" => Ok(self.tighter(id, r, helped, &mut |t| trials.push(t))),
+                Ok(r) if self.ways_for(id).len() >= 2 => {
+                    Ok(self.tune_cuda(id, r, &mut |t| trials.push(t)))
+                }
+                Ok(r) => Ok(self.tighter(id, r, helped, &mut |t| trials.push(t))),
                 r => r,
             };
             match r {
-                // (a little that is lost in 8 bits has to be worth it)
-                Ok(r)
-                    if waits(r.0, r.1) * if what == "Ingatan 8 bit" { 1.05 } else { 1.0 }
-                        < waits(best.0, best.1) =>
-                {
-                    trials.push(say(what, r) + ", dipakai");
+                Ok(r) if waits(r.0, r.1) < waits(best.0, best.1) => {
+                    trials.push(say("CUDA", r) + ", dipakai");
                     best = r;
                 }
                 Ok(r) => {
-                    trials.push(say(what, r) + ", tidak lebih cepat");
-                    put(false);
-                    if what == "CUDA" {
-                        self.set(|s| {
-                            s.tight.remove(id);
-                        });
-                    }
+                    trials.push(say("CUDA", r) + ", tidak lebih cepat");
+                    self.set(|s| {
+                        s.cuda.retain(|a| a != id);
+                        s.tight.remove(id);
+                        match &old_way {
+                            Some(w) => {
+                                s.ways.insert(id.into(), w.clone());
+                            }
+                            None => {
+                                s.ways.remove(id);
+                            }
+                        }
+                    });
                 }
                 Err(e) => {
-                    trials.push(format!("{what}: tidak jalan di sini ({e})"));
-                    put(false);
+                    trials.push(format!("CUDA: tidak jalan di sini ({e})"));
+                    self.set(|s| {
+                        s.cuda.retain(|a| a != id);
+                        s.tight.remove(id);
+                        match &old_way {
+                            Some(w) => {
+                                s.ways.insert(id.into(), w.clone());
+                            }
+                            None => {
+                                s.ways.remove(id);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        // 2. 8-bit KV cache before MTP stepping so VRAM is freed first on 4 GB cards.
+        // Gemma used its tools worse with 8-bit KV (31 December 2026: 28 and 25 of 32, else 30 and 31), Nemotron did not.
+        if id.contains("nemotron") {
+            self.set(|s| {
+                s.eight.retain(|a| a != id);
+                s.eight.push(id.into());
+            });
+            match run_one() {
+                // (a little that is lost in 8 bits has to be worth it)
+                Ok(r) if waits(r.0, r.1) * 1.05 < waits(best.0, best.1) => {
+                    trials.push(say("Ingatan 8 bit", r) + ", dipakai");
+                    best = r;
+                }
+                Ok(r) => {
+                    trials.push(say("Ingatan 8 bit", r) + ", tidak lebih cepat");
+                    self.set(|s| s.eight.retain(|a| a != id));
+                }
+                Err(e) => {
+                    trials.push(format!("Ingatan 8 bit: tidak jalan di sini ({e})"));
+                    self.set(|s| s.eight.retain(|a| a != id));
+                }
+            }
+        }
+        // 3. Step external MTP draft length (2..=4); stop as soon as deeper drafting does not shorten waits()
+        if helped && self.state().tight.get(id).copied().unwrap_or(0) & NO_HELPER == 0 {
+            let mut best_draft = 1u8;
+            for n in 2u8..=4 {
+                let what = format!("Tebakan {n} kata");
+                self.set(|s| {
+                    s.draft.insert(id.into(), n);
+                });
+                match run_one() {
+                    Ok(r) if waits(r.0, r.1) < waits(best.0, best.1) => {
+                        trials.push(say(&what, r) + ", dipakai");
+                        best = r;
+                        best_draft = n;
+                    }
+                    Ok(r) => {
+                        trials.push(say(&what, r) + ", tidak lebih cepat");
+                        self.set(|s| {
+                            if best_draft > 1 {
+                                s.draft.insert(id.into(), best_draft);
+                            } else {
+                                s.draft.remove(id);
+                            }
+                        });
+                        break;
+                    }
+                    Err(e) => {
+                        trials.push(format!("{what}: tidak jalan di sini ({e})"));
+                        self.set(|s| {
+                            if best_draft > 1 {
+                                s.draft.insert(id.into(), best_draft);
+                            } else {
+                                s.draft.remove(id);
+                            }
+                        });
+                        break;
+                    }
                 }
             }
         }
@@ -1757,6 +1919,57 @@ impl Engine {
         self.note();
         self.run(id)?;
         Ok(best.0)
+    }
+
+    /// With CUDA on a mixture of experts, tries the other ways (`WAYS`) on top of the current one so MoE caching
+    /// and built-in MTP are picked specifically for CUDA's memory and prefill speed.
+    fn tune_cuda(
+        &self,
+        id: &str,
+        mut r: (f64, f64),
+        tell: &mut dyn FnMut(String),
+    ) -> (f64, f64) {
+        let ways = self.ways_for(id);
+        if ways.len() < 2 {
+            return r;
+        }
+        let file = self.main_file(id).unwrap_or_default();
+        let now = self.way_of(id, &file);
+        let mut best_way = now;
+        for w in ways.into_iter().filter(|w| *w != now) {
+            self.set(|s| {
+                s.ways.insert(id.into(), w.id.into());
+            });
+            let one = self.turn.lock().unwrap();
+            let n = self.start_on(id, true);
+            drop(one);
+            let n = n
+                .and_then(|_| self.measured_once(id))
+                .and_then(|n| self.right_mind().map(|_| n))
+                .map_err(|e| self.why_it_ended(e));
+            let good = matches!(n, Ok(n) if waits(n.0, n.1) < waits(r.0, r.1));
+            tell(match &n {
+                Ok(n) => format!(
+                    "CUDA ({}): menulis {:.1}, membaca {:.0} token/detik{}",
+                    w.id,
+                    n.0,
+                    n.1,
+                    if good { "" } else { ", tidak lebih cepat" }
+                )
+                .replace('.', ","),
+                Err(e) => format!("CUDA ({}): tidak jalan di sini ({e})", w.id),
+            });
+            match n {
+                Ok(n) if good => {
+                    r = n;
+                    best_way = w;
+                }
+                _ => self.set(|s| {
+                    s.ways.insert(id.into(), best_way.id.into());
+                }),
+            }
+        }
+        r
     }
 
     /// With CUDA, a model that hardly fits goes without one thing after the other, for as long as it answers sooner for
@@ -1814,9 +2027,6 @@ impl Engine {
     /// Guessing from the text itself: kept where a text that is repeated comes clearly sooner, and an ordinary answer no
     /// later. `speed`: of the ordinary answer without it.
     fn from_text(&self, id: &str, speed: f64) -> Option<String> {
-        if self.main_file(id).is_some_and(|m| is_mixture(&m)) {
-            return None;
-        }
         self.run(id).ok()?;
         let before = self.repeated().ok()?;
         self.set(|s| s.again.push(id.into()));
@@ -2335,11 +2545,15 @@ mod tests {
         assert!(!guesses("gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"));
         assert_eq!(
             way_args(&WAYS[0], false).join(" "),
-            "-b 1024 -ub 1024 --spec-type draft-mtp --spec-draft-n-max 1"
+            "-b 1024 -ub 1024 --spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-p-min 0.5"
         );
         assert_eq!(
             way_args(&WAYS[2], true).join(" "),
-            "-b 512 -ub 320 --moe-cache-fit --moe-cache-cpu-share 0.9 --spec-type draft-mtp --spec-draft-n-max 1"
+            "-b 512 -ub 320 --moe-cache-fit --moe-cache-cpu-share 0.9 --spec-type draft-mtp --spec-draft-n-max 1 --spec-draft-p-min 0.5"
+        );
+        assert_eq!(
+            way_cache_args(&WAYS[3], false).join(" "),
+            "-b 1024 -ub 1024 --moe-cache-fit --moe-cache-cpu-share 0.9"
         );
         // reading counts as well: what writes a little slower and reads twice as fast wins
         assert!(waits(9.0, 200.0) < waits(10.0, 60.0));
@@ -2352,14 +2566,44 @@ mod tests {
     #[test]
     fn guesses_and_older_cards() {
         assert_eq!(
-            spec_args(true, true, "1", false).join(" "),
+            spec_args(true, true, "1", false, false).join(" "),
             "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 4 --spec-ngram-mod-n-max 8 --spec-draft-n-max 1"
         );
         assert_eq!(
-            spec_args(true, true, "1", true).join(" "),
-            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 2 --spec-ngram-mod-n-max 4 --spec-draft-n-max 1"
+            spec_args(true, true, "3", true, false).join(" "),
+            "--spec-type ngram-mod,draft-mtp --spec-ngram-mod-n-match 24 --spec-ngram-mod-n-min 2 --spec-ngram-mod-n-max 4 --spec-draft-n-max 3"
         );
-        assert!(spec_args(false, false, "1", false).is_empty());
+        assert_eq!(
+            spec_args(true, false, "2", true, true).join(" "),
+            "--spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-p-min 0.5"
+        );
+        assert!(spec_args(false, false, "1", false, false).is_empty());
+        assert_eq!(
+            (0..=5).map(draft_str).collect::<Vec<_>>(),
+            ["1", "1", "2", "3", "4", "1"]
+        );
+        assert!(may_think_here("gemma4-e2b", 18.0, true));
+        assert!(may_think_here("gemma4-e4b", 49.8, false));
+        assert!(may_think_here("nemotron-bolt-e4b-q4", 35.0, false));
+        assert!(!may_think_here("gemma4-e4b", 49.8, true));
+        assert!(!may_think_here("gemma4-e4b", 25.0, false));
+        // new Q4_0 packs have distinct local filenames and valid SHA-256 hex strings
+        for id in ["gemma4-26b", "nemotron-bolt-e4b-q4"] {
+            let p = PACKS.iter().find(|p| p.id == id).expect(id);
+            let files = Engine::files_of(p);
+            assert_eq!(files.len(), 3, "{id}");
+            assert!(files.iter().any(|f| name_of(&f.0).starts_with("mmproj-")));
+            assert!(files.iter().any(|f| name_of(&f.0).starts_with("mtp-")));
+            assert!(files.iter().all(|f| f.2 > 0 && f.3.len() == 64));
+        }
+        // legacy Qwen3-ASR Q8_0 left in data\asisten\model never shows up as a user chat model
+        let d = std::env::temp_dir().join(format!("hs-asr-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("Qwen3-ASR-1.7B-Q8_0.gguf"), "GGUF").unwrap();
+        let e = Engine::new(PACKS, d.join("x"), d.clone(), d.join("log"), 1);
+        assert!(e.own().is_empty());
+        let _ = fs::remove_dir_all(&d);
         for n in [
             "NVIDIA GeForce GTX 980M",
             "NVIDIA GeForce GTX 970",
