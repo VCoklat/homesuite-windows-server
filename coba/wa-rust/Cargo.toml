@@ -1,0 +1,16 @@
+# A trial: WhatsApp by a library in Rust (whatsapp-rust, MIT) instead of mautrix-whatsapp in Go. Not a part of VH Suite.
+[package]
+name = "wa-rust"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "16bb356caad98d42c33ffa49f9dcd13dbc3fec53" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "signal"] }
+qrcode = { version = "0.14", default-features = false }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+
+[profile.release]
+strip = true
+lto = "thin"

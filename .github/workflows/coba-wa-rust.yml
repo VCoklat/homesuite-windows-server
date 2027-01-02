@@ -1,0 +1,36 @@
+# A trial on its own branch: nothing of it goes into a release (coba/wa-rust/BACA.txt)
+name: coba-wa-rust
+on:
+  push:
+    branches: [coba-wa-rust]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: coba-wa-rust, cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: { repository: oxidezap/whatsapp-rust, ref: 16bb356caad98d42c33ffa49f9dcd13dbc3fec53, path: asal }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "coba/wa-rust\nasal" }
+      - name: Messages
+        working-directory: coba/wa-rust
+        run: cargo build --release
+      - name: Calls
+        working-directory: asal
+        run: cargo build --release --locked -p whatsapp-rust-voip-cli
+      - name: Together
+        shell: pwsh
+        run: |
+          mkdir paket | Out-Null
+          copy coba/wa-rust/target/release/wa-rust.exe, coba/wa-rust/BACA.txt paket
+          copy asal/LICENSE paket/LICENSE-whatsapp-rust.txt
+          copy (Get-ChildItem asal/target/release/*voip-cli.exe | Select-Object -First 1).FullName paket/telepon.exe
+          ./paket/wa-rust.exe --uji; if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item paket/* | Select-Object Name, Length
+      - uses: actions/upload-artifact@v6
+        with: { name: wa-rust-percobaan, path: paket, retention-days: 30 }

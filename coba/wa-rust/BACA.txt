@@ -1,0 +1,17 @@
+PERCOBAAN: WhatsApp dengan Rust (whatsapp-rust), bukan bagian VH Suite
+
+Yang mau dijawab: apakah ini bisa menggantikan mautrix-whatsapp (Go), dan seberapa hemat RAM-nya.
+
+1. Taruh folder ini di tempat kosong, lalu jalankan wa-rust.exe. Scan QR-nya dari HP.
+   Ini perangkat tertaut baru; VH Chat tetap jalan seperti biasa.
+2. Kirim dan terima beberapa pesan, lalu ketik: ram
+   Bandingkan dengan mautrix-whatsapp.exe di Task Manager.
+3. Telepon: tutup wa-rust.exe dulu, lalu di folder yang sama jalankan
+      telepon.exe listen accept          lalu telepon nomor Anda dari HP lain
+      telepon.exe call 62...@s.whatsapp.net
+   Tekan q untuk menutup. Video perlu ffmpeg dan ffplay, tambahkan --video.
+   Selama "listen accept" berjalan, SEMUA telepon masuk diangkat otomatis.
+4. Selesai: HP > Perangkat tertaut > keluarkan perangkat ini, lalu hapus foldernya.
+   whatsapp.db berisi kunci masuk WhatsApp Anda: jangan dibagikan.
+
+Ini klien tidak resmi, sama seperti jembatan yang sekarang. WhatsApp bisa membatasi akunnya; kalau ragu, pakai nomor cadangan.
