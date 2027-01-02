@@ -629,6 +629,20 @@ pub const USE_IT: &str =
 pub const LOOK_IT_UP: &str =
     "\n[Petunjuk: jawabannya bisa berubah, jadi panggil cari_web dulu, jangan jawab dari ingatan.]";
 
+/// it can look on the web itself, and tells the person to
+const LOOK_YOURSELF: &str = "[Pesan sistem, bukan dari pemilik: jangan menyuruh ia mencari sendiri di internet. Panggil cari_web sekarang, lalu jawab dari hasilnya.]";
+
+/// "Saya sarankan untuk mencari informasi ini di internet."
+pub fn sends_him_to_look(text: &str) -> bool {
+    static IT: OnceLock<Regex> = OnceLock::new();
+    text.chars().count() < 600
+        && IT
+            .get_or_init(|| {
+                Regex::new(r"(?i)\b(?:sarankan|disarankan|coba|silakan|sebaiknya|bisa|perlu)\b[^.!?\n]{0,60}\b(?:cari|mencari\w*|cek|mengecek|periksa|memeriksa|telusuri|googling)\b[^.!?\n]{0,60}\b(?:internet|web|google|online|daring|mesin pencari)\b").unwrap()
+            })
+            .is_match(text)
+}
+
 /// Does it say that it did something? If no tool was called, that is not true.
 pub fn claims(text: &str) -> bool {
     static DID: OnceLock<Regex> = OnceLock::new();
@@ -2508,7 +2522,7 @@ impl Asisten {
             let l = msgs.iter().filter(|m| m["role"] == "assistant");
             l.map(|m| words_of(m).to_lowercase() + "\n").collect()
         };
-        let (mut filled, mut relinked) = (false, false);
+        let (mut filled, mut relinked, mut pointed) = (false, false, false);
         let sends = matches!(needs_tool(asked), Some(["kirim_chat" | "kirim_email", ..]));
         let (mut sent, mut kept_back) = (false, false);
         // why a message did not go out
@@ -2592,7 +2606,15 @@ impl Asisten {
                     && !leave.refused
                     && blames_a_sign_in(&said.text)
                     && self.browser.password() == Some(Password::Besides);
+                let could = !pointed
+                    && has(&tools, "cari_web")
+                    && !looked_up(&used)
+                    && sends_him_to_look(&said.text);
                 let n = nudge(asked, missing, &said.text, &used, did, &read)
+                    .or_else(|| {
+                        pointed |= could;
+                        could.then(|| LOOK_YOURSELF.into())
+                    })
                     .or_else(|| early.then(|| NOT_ORDERED.into()))
                     .or_else(|| shy.then(|| NO_SIGN_IN.into()))
                     .or_else(|| {
@@ -3784,6 +3806,15 @@ mod tests {
             "Pesan yang dihapus tidak bisa dikembalikan.",
         ] {
             assert!(!claims(s), "{s}");
+        }
+        assert!(sends_him_to_look("Saya tidak menemukannya di catatan. Saya sarankan untuk mencari informasi ini di internet."));
+        assert!(sends_him_to_look("Coba cek langsung di Google ya."));
+        for s in [
+            "Saya sudah mencari di internet: tahunnya 1814.",
+            "Mau saya cari di internet?",
+            "Coba kata kunci lain ya.",
+        ] {
+            assert!(!sends_him_to_look(s), "{s}");
         }
     }
 
